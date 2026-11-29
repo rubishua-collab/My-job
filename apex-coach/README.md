@@ -20,7 +20,7 @@ npm start          # http://localhost:8080
 |---|---|
 | `public/js/engine/plan.js` | מנוע התוכניות: חלוקה, ימים, תרגילים, סטים, זמן, נפח, קיצור, החלפה והשוואת תוכניות |
 | `public/js/engine/progression.js` | התקדמות כפולה עם בלמים לכאב, לכשל ולטכניקה; זיהוי עייפות |
-| `public/js/engine/exercises.js` | 66 תרגילים עם הדרכה מקורית |
+| `public/js/engine/exercises.js` | 67 תרגילים עם הדרכה מקורית |
 | `public/js/engine/sources.js` | המקורות, מסווגים כממצא מחקרי, שיטת מאמן או ברירת מחדל |
 | `public/js/engine/coach.js` | המאמן: תשובות מתוך הנתונים והצעות לשינוי שמוצגות לאישור |
 | `public/js/ui/anim.js` | הדגמה מונפשת פרמטרית: עצירה, האטה, גרירה והדגשת שריר |
