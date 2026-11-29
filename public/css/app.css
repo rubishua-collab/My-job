@@ -103,7 +103,13 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:60
 .li:first-child{border-top:0}
 .li.link{cursor:pointer} .li.link:hover{background:var(--accent-soft)}
 .li .ck{width:26px;height:26px;margin:0;accent-color:var(--wa)}
-.li .t{font-weight:700;overflow-wrap:anywhere}
+.li .t{font-weight:700;overflow-wrap:break-word;word-break:normal;min-width:0}
+/* כרטיס גבייה (איסוף יום): תיבת סימון מימין · שעה ושם (כל הרוחב הפנוי) · סכום משמאל. כל פס נוסף בכרטיס (״ממתין לבדיקה״,
+   פירוט נגבה חלקית / יותר, פיצול, עריכה, כפתורים) מתפרס על כל הרוחב מתחת לכותרת — כדי שלא ירחיב את עמודת תיבת הסימון וידחוס את השם */
+.li[data-row]>:not(.ck):not(.t):not(.a):not(.m):not(.wnotes){grid-column:1/-1;min-width:0}
+.li[data-row]>.ck{grid-column:1}.li[data-row]>.t{grid-column:2}.li[data-row]>.a{grid-column:3}.li[data-row]>.m{grid-column:2/-1}
+.li .t .num,.li .t .ef,.li .a,.li .a .money,.li .m a[href^="tel:"],.dgline .money,.dgline>span{white-space:nowrap}
+.li .t .pill{white-space:nowrap;display:inline-block}
 .li .m{grid-column:2;font-size:13px;color:var(--muted);display:flex;gap:4px 10px;flex-wrap:wrap}
 .li .a{grid-row:1/span 2;grid-column:3;text-align:end;font-weight:800}
 .li.noc{grid-template-columns:minmax(0,1fr) auto}
@@ -233,7 +239,7 @@ tr.mgpart td{background:color-mix(in srgb,var(--accent-soft) 25%,transparent)}
 .delent{grid-column:1/-1;display:flex;justify-content:flex-end;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
 .delent .btn{min-height:40px}
 .li.flash{box-shadow:0 0 0 3px var(--gold)}
-.delent{gap:8px}
+.delent{gap:8px;flex-wrap:wrap}
 button.ef{all:unset;cursor:pointer;border-bottom:1px dashed var(--muted);padding:2px 0;min-height:24px}
 button.ef:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .ied{grid-column:1/-1;margin-top:8px;padding:10px;border:2px solid var(--accent);border-radius:10px;background:var(--field);cursor:default}

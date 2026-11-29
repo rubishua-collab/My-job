@@ -28,7 +28,7 @@ const CSS = `#cev-toasts{position:fixed;top:calc(8px + env(safe-area-inset-top,0
 .cev-h{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-weight:700}.cev-h .num{color:var(--muted)}
 .cev-x{font-size:14px}.cev-v{font-size:13px;color:var(--muted)}.cev-b{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .cev-hist .cev-i{background:var(--field)}
-.cev-rp{display:flex;flex-direction:column;gap:4px;margin-top:6px;width:100%;flex-basis:100%}.cev-rpi{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:#fff7e6;border:1px solid #f0c674;border-radius:8px;padding:5px 8px}
+.cev-rp{grid-column:1/-1;display:flex;flex-direction:column;gap:4px;margin-top:6px;min-width:0}.cev-rpi{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:#fff7e6;border:1px solid #f0c674;border-radius:8px;padding:5px 8px}
 .cev-i.hl{outline:3px solid var(--gold,#b8913f);outline-offset:1px}
 .cev-push{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}.cev-pbody{display:flex;flex-direction:column;gap:6px;margin-top:6px}.cev-ph{align-items:center;gap:6px;flex-wrap:nowrap}.cev-ph b{flex:1}
 .cev-push .cev-pb{display:flex;gap:6px;flex-wrap:wrap}.cev-push ul{margin:0;padding-inline-start:18px;font-size:14px}.cev-push ol{margin:4px 0;padding-inline-start:20px;font-size:14px}
@@ -142,7 +142,8 @@ function rowMarks(view, L) {
     const el = document.createElement('div'); el.className = 'cev-rp no-print'; el.setAttribute('role', 'status');
     el.innerHTML = xs.map(x => `<div class="cev-rpi"><span class="pill warn">ממתין לבדיקה</span><span class="small"><span class="num">${esc(x.hh)}</span> · ${esc(x.text)}</span>${x.kind === 'req' ? '<span class="small muted">אישור / דחייה ב״עדכוני גובים״</span>' : `<button class="btn ghost sm" type="button" data-rseen="${x.id}">בדקתי</button>`}</div>`).join('');
     el.addEventListener('click', async (ev) => { ev.stopPropagation(); const b = ev.target.closest('[data-rseen]'); if (!b) return; b.disabled = true; try { await save('POST', '/api/cev/' + b.dataset.rseen + '/seen', {}, { queue: false, label: 'בדקתי' }); } catch (x) { toast(x.message); b.disabled = false; return; } refreshPanels(); });
-    row.appendChild(el);
+    const ref = row.querySelector(':scope > .st, :scope > .delent'); // מתחת לכותרת ולפרטים — לפני שורות הכפתורים
+    if (ref) row.insertBefore(el, ref); else row.appendChild(el);
   });
 }
 
