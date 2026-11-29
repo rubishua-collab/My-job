@@ -41,8 +41,8 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
   const nLoanExp = (a) => (a.expenses || []).filter(x => x.lr).length;
   let pdf1, html, htmlNoLoans;
   const genPdf = async (file) => {
-    await p.goto(URL + '/#/acc/' + W); await p.reload(); await p.waitForSelector('[data-wpdf-all]');
-    const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('[data-wpdf-all]')]);
+    await p.goto(URL + '/#/acc/' + W); await p.reload(); await p.waitForSelector('[data-wpdf-file]');
+    const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('[data-wpdf-file]')]);
     const f = path.join(OUT, file); await dl.saveAs(f); return f;
   };
 

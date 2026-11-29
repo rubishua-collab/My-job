@@ -124,7 +124,7 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     assert.match(H, /מאיר טל: נמחקה מהגבייה של .* · 500 ₪ · מחק: בעל התוכנה/);
     await o.click('#sheet [data-close]');
     await o.evaluate(() => { window.__pdf = []; new MutationObserver(() => { const s = document.getElementById('wt-pdf-stage'); if (s && s.innerHTML) window.__pdf.push(s.innerHTML); }).observe(document.body, { childList: true, subtree: true }); });
-    await o.click('[data-wpdf-all]'); await o.waitForFunction(() => window.__pdf.length > 0, null, { timeout: 20000 });
+    await o.click('[data-wpdf-file]'); await o.waitForFunction(() => window.__pdf.length > 0, null, { timeout: 20000 });
     const txt = (await o.evaluate(() => window.__pdf[window.__pdf.length - 1])).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
     assert.ok(!/איציק לחמני|מאיר טל/.test(txt)); assert.match(txt, /בן דבש/); assert.match(txt, /צפוי \(2 לקוחות\) 4,050 ₪/);
   });

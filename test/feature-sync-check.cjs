@@ -75,7 +75,7 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
   let pdf = '';
   await step('״PDF לוואטסאפ״ (המסך מסונן לבן): קובץ חדש לכל הגובים — 17:10, נגבה חלקית, צפוי 600, נגבה 450, יתרה 150; ✓ וקו דק; תאריך ושעת הפקה', async () => {
     await o.evaluate(() => { window.__pdf = []; new MutationObserver(() => { const s = document.getElementById('wt-pdf-stage'); if (s && s.innerHTML) window.__pdf.push(s.innerHTML); }).observe(document.body, { childList: true, subtree: true }); });
-    await o.click('[data-wpdf-all]');
+    await o.click('[data-wpdf-file]');
     await o.waitForFunction(() => window.__pdf.length > 0, null, { timeout: 20000 });
     pdf = await o.evaluate(() => window.__pdf[window.__pdf.length - 1]);
     const txt = pdf.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');

@@ -108,7 +108,7 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     assert.match((await o.locator('.li[data-key="A"]').textContent()).replace(/\s+/g, ' '), /נגבה בפועל 400 ₪/);
     assert.ok((await o.locator('#cev-card .cev-i.new').count()) >= 2, 'הבקשות של 29.11 ממתינות לבדיקה');
     await o.evaluate(() => { window.__pdf = []; new MutationObserver(() => { const s = document.getElementById('wt-pdf-stage'); if (s && s.innerHTML) window.__pdf.push(s.innerHTML); }).observe(document.body, { childList: true, subtree: true }); });
-    await o.click('[data-wpdf-all]'); await o.waitForFunction(() => window.__pdf.length > 0, null, { timeout: 20000 });
+    await o.click('[data-wpdf-file]'); await o.waitForFunction(() => window.__pdf.length > 0, null, { timeout: 20000 });
     const txt = (await o.evaluate(() => window.__pdf[window.__pdf.length - 1])).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
     assert.match(txt, /תאריך הדוח: .*29\.11\.2026/); assert.match(txt, /19:00 ✓ איציק לחמני נגבה חלקית 1,650 ₪ 400 ₪/); assert.match(txt, /הוצאות \(דלק 50\)/);
     assert.ok(!/גל רון/.test(txt), 'רק 29.11');

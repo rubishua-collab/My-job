@@ -70,7 +70,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     assert.deepStrictEqual(await loanExp(), ['Qd1', 'Qd2', 'Qliot', 'Qnew', 'Qold', 'Qron']);
   });
   await step('״PDF לוואטסאפ״ (איסוף יום) → הקובץ מחלון השיתוף: ״פירוט הלוואות שנמסרו״ עם 10,000 ״1650 כפול 10״ ו-3,200 ״חידוש״, כל הלוואה פעם אחת, לפי מזהה', async () => {
-    await p.reload(); await p.waitForSelector('[data-wpdf-all]'); await p.click('[data-wpdf-all]');
+    await p.reload(); await p.waitForSelector('[data-wpdf-file]'); await p.click('[data-wpdf-file]');
     const { f, name } = await sharedPdf('work.pdf'); assert.strictEqual(fs.readFileSync(f).slice(0, 5).toString(), '%PDF-'); assert.match(name, /\.pdf$/);
     box1 = await boxOf(await lastStage()); assert.ok(box1, 'התיבה בקובץ');
     assert.strictEqual(box1.title, 'פירוט הלוואות שנמסרו (6)');

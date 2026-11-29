@@ -40,6 +40,26 @@ export async function register(ctx) {
     return { date, items: shared.concat(collOnly) };
   });
 
+  // תיקון הוצאה (סכום / תיאור) — ברשימת האיסוף ובעותק המקושר בחשבון הגובים, יחד; מי ומתי נרשם בהיסטוריה
+  r.post('/api/day-expense/edit', (req, res, { user, body }) => {
+    need(can.finance(user), 'רק בעלים או מנהל יכולים לתקן הוצאה');
+    return tx(() => once(body.opId, user, () => {
+      const date = ISO.test(body.date || '') ? body.date : null, key = String(body.key || ''); if (!date || !key) throw err(400, 'חסרים פרטים');
+      const a = r2(num(body.a)); if (!(a > 0)) throw err(400, 'חסר סכום להוצאה');
+      const n = String(body.n || '').trim().slice(0, 80); if (!n) throw err(400, 'כתוב תיאור להוצאה');
+      let hit = null;
+      for (const d of listDocs('accounts').filter(x => x.data.date === date && (x.data.kind === 'work' || x.data.kind === 'collectors'))) {
+        const data = JSON.parse(JSON.stringify(d.data)); let ch = false;
+        if (d.data.kind === 'work') (data.expenses || []).forEach(x => { if (x && x._k === key) { hit = hit || { before: { a: x.a, n: x.n }, c: x.c, work: d.id }; x.a = a; x.n = n; ch = true; } });
+        else (data.entries || []).forEach(x => { if (x && x.k === 'e' && (x.xk === key || x._k === key)) { x.a = a; x.n = n; ch = true; } });
+        if (ch) { data.updatedAt = now(); putDoc('accounts', d.id, data, { user, action: 'תיקון הוצאה', item: n, note: a + ' ₪' }); }
+      }
+      if (!hit) throw err(404, 'ההוצאה לא נמצאה (אולי נמחקה). רענן.');
+      ctx.logAudit({ user, action: 'עריכת גבייה', col: 'accounts', doc_id: hit.work, item: key, before: {}, after: { _t: `תיקון הוצאה של ${hit.c}: ${hit.before.n} ${hit.before.a} ₪ ← ${n} ${a} ₪` }, note: 'הוצאה' });
+      return { ok: true, expense: { _k: key, n, a, c: hit.c } };
+    }));
+  });
+
   // הסרת הוצאה משותפת: מרשימת האיסוף (expenses._k) ומחשבון הגובים (entries.xk) של אותו תאריך — יחד
   r.post('/api/day-expense/remove', (req, res, { user, body }) => {
     need(can.finance(user));

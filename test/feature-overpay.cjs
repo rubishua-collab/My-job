@@ -84,9 +84,9 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
   });
 
   await step('PDF חדש לוואטסאפ: 1,850 נגבו בפועל, מתוכם 200 מעבר למתוכנן; הסיכומים לפי הנגבה בפועל, פעם אחת', async () => {
-    await o.reload(); await o.waitForSelector('[data-wpdf-all]');
+    await o.reload(); await o.waitForSelector('[data-wpdf-file]');
     await o.evaluate(() => { window.__pdf = []; new MutationObserver(() => { const s = document.getElementById('wt-pdf-stage'); if (s && s.innerHTML) window.__pdf.push(s.innerHTML); }).observe(document.body, { childList: true, subtree: true }); });
-    await o.click('[data-wpdf-all]'); await o.waitForFunction(() => window.__pdf.length > 0, null, { timeout: 20000 });
+    await o.click('[data-wpdf-file]'); await o.waitForFunction(() => window.__pdf.length > 0, null, { timeout: 20000 });
     const txt = (await o.evaluate(() => window.__pdf[window.__pdf.length - 1])).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
     assert.match(txt, /19:00 ✓ איציק לחמני נגבה יותר 1,650 ₪ 1,850 ₪ מעבר למתוכנן 200 ₪/);
     assert.match(txt, /סה״כ בן \(2 לקוחות · 1 נגבו\) 2,100 ₪ 1,850 ₪ נשאר לגבייה 450 ₪ מתוכם שולם מעבר למתוכנן 200 ₪/);

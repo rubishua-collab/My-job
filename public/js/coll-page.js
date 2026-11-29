@@ -1,13 +1,16 @@
 // דף הגבייה של הגובה (נפתח מה-PDF או מהודעת הוואטסאפ): הרשימה שלו לתאריך, ממוינת לפי שעה.
 // סימון ״נאסף״ / ביטול, תיקון סכום ושעה — כל פעולה נשמרת מיד לפי המזהה של הלקוח (לא לפי המקום ברשימה).
 // בלי חיבור: הפעולה נשמרת בטלפון (״ממתינה לסנכרון״) ונשלחת שוב כשהחיבור חוזר, עם אותו מזהה פעולה — לא נרשמת פעמיים.
-import { normTime, timeMin, r2, num } from './calc.js';
+import { normTime, timeMin, r2, num, normStatus, cleanColl, collKey } from './calc.js';
 
 // קישור ליום מסוים (#token — מה-PDF / הוואטסאפ) או קישור קבוע ״הגבייה שלי״ (?k=token — הסמל במסך הבית, נפתח תמיד להיום)
 const QS = new URLSearchParams(location.search);
-const tok = QS.get('k') || decodeURIComponent((location.hash || '').slice(1));
-const QK = 'clq:' + tok;
-const S = { perm: false, home: QS.get('add') === '1', c: '', date: '', es: [], x: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '', xf: false, xd: { a: '', n: '' }, xerr: '', xmsg: '' };
+// ״איסוף כללי״ (?all=<רשימה>): אותו דף, לכל הגובים יחד, לעריכה של המנהל (כניסה עם הרשאת מנהל) — מול אותה רשומת גבייה
+const ALL = QS.get('all') || '';
+const tok = ALL ? '' : (QS.get('k') || decodeURIComponent((location.hash || '').slice(1)));
+const QK = 'clq:' + (ALL ? 'all:' + ALL : tok);
+const NOC = 'ללא גובה';
+const S = { perm: false, home: QS.get('add') === '1', c: '', date: '', es: [], x: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '', xf: false, xd: { a: '', n: '' }, xerr: '', xmsg: '', pend: new Map(), xpend: new Map(), xe: null };
 const hhNow = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -22,7 +25,10 @@ function status(cls, text) { const el = $('#cp-st'); if (!el) return; el.hidden 
 const ent = (k) => S.es.find(e => e._k === k);
 function applyLocal(op) {
   // הוצאה שעוד לא אושרה בשרת — מוצגת מיד ברשימה (״ממתינה לסנכרון״), פעם אחת לכל פעולה
-  if (op.op === 'expense') { if (!S.x.some(x => x._op === op.opId)) S.x.push({ _k: 'tmp:' + op.opId, _op: op.opId, n: op.n, a: r2(num(op.a)), t: op.t || hhNow(), pending: true }); return; }
+  if (op.op === 'expense') { if (!S.x.some(x => x._op === op.opId)) S.x.push({ _k: 'tmp:' + op.opId, _op: op.opId, n: op.n, a: r2(num(op.a)), t: op.t || hhNow(), c: op.c || '', pending: true }); return; }
+  if (op.op === 'expEdit') { const x = S.x.find(y => y._k === op.key); if (x) { x.a = r2(num(op.a)); x.n = op.n; } return; }
+  if (op.op === 'del') { S.es = S.es.filter(x => x._k !== op.key); return; }
+  if (op.op === 'set') { const e = ent(op.key); if (!e) return; for (const [k, v] of Object.entries(op.set)) { if (k === 'g') { const g = r2(num(v)); if (g > 0) { e.s = GOT; if (g === r2(num(op.set.a ?? e.a))) delete e.ga; else e.ga = g; } else { e.s = ''; delete e.ga; } } else if (k === 'a') e.a = r2(num(v)); else if (k === 't') e.t = normTime(v) || ''; else e[k] = v; } return; }
   const e = ent(op.key); if (!e) return;
   if (op.op === 'mark') { e.s = GOT; delete e.ga; }
   else if (op.op === 'unmark') { e.s = ''; delete e.ga; }
@@ -46,7 +52,13 @@ function totals() {
 const gotOf = (e) => e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0;
 function rowHTML(e) {
   const got = e.s === GOT, part = got && e.ga != null && num(e.ga) < num(e.a), over = got && e.ga != null && num(e.ga) > num(e.a), ed = S.edit && S.edit.key === e._k ? S.edit : null, H = S.hist && S.hist.key === e._k ? S.hist : null;
-  const form = !ed ? '' : ed.f === 'd'
+  const form = !ed ? '' : ed.f === 'm'
+    ? `<div class="cp-ed cp-col"><b>תיקון סכום · ${esc(e.n)}</b><div class="cp-xr"><label class="small">הסכום הצפוי (מתוכנן)<input class="in num" id="cp-in-a" inputmode="decimal" value="${esc(ed.va ?? String(r2(num(e.a))))}"></label><label class="small">הסכום שנגבה בפועל<input class="in num" id="cp-in-g" inputmode="decimal" value="${esc(ed.vg ?? String(gotOf(e)))}"></label></div><span class="small">0 בסכום שנגבה = לא נאסף. כל שדה נשמר לחוד — שינוי של הגובה בשדה אחר לא יידרס.</span><div class="row"><button type="button" class="btn" data-eok>שמור</button><button type="button" class="btn ghost" data-eno>ביטול</button></div></div>`
+    : ed.f === 'full'
+    ? `<div class="cp-ed cp-col"><b>עריכת גבייה · ${esc(e.n)}</b><div class="cp-xr"><label class="small">שם הלקוח<input class="in" id="cp-in-n" value="${esc(e.n || '')}"></label><label class="small">טלפון<input class="in num" id="cp-in-p" type="tel" value="${esc(e.p || '')}"></label><label class="small">שעה<input class="in num" id="cp-in-t" inputmode="numeric" maxlength="5" value="${esc(e.t || '')}"></label><label class="small">סכום צפוי<input class="in num" id="cp-in-a" inputmode="decimal" value="${esc(String(r2(num(e.a))))}"></label><label class="small">נגבה בפועל<input class="in num" id="cp-in-g" inputmode="decimal" value="${esc(String(gotOf(e)))}"></label></div><div class="row"><button type="button" class="btn" data-eok>שמור</button><button type="button" class="btn ghost" data-eno>ביטול</button></div></div>`
+    : ed.f === 'dd'
+    ? `<div class="cp-ed cp-col cp-del"><b>למחוק מהגבייה של ${esc(dmy(S.date))}?</b><span>לקוח: <b>${esc(e.n)}</b> · גובה: ${esc(cleanColl(e.c) || NOC)} · מתוכנן: <b class="num">${fmt(e.a)} ₪</b></span><span class="small">רק השורה הזו יוצאת מרשימת היום. כרטיס הלקוח, החוב וההיסטוריה נשמרים.</span><div class="row"><button type="button" class="btn danger" data-eok>מחק מהגבייה של היום</button><button type="button" class="btn ghost" data-eno>ביטול</button></div></div>`
+    : ed.f === 'd'
     ? `<div class="cp-ed cp-col cp-del"><b>בקשה למחוק מהגבייה של היום</b><span>לקוח: <b>${esc(e.n)}</b> · תאריך: <span class="num">${esc(dmy(S.date))}</span> · מתוכנן: <b class="num">${fmt(e.a)} ₪</b></span><span class="small">השורה תימחק רק אחרי אישור המנהל. עד אז היא נשארת ברשימה ובסיכומי היום. כרטיס הלקוח והחוב לא משתנים.</span><div class="row"><button type="button" class="btn danger" data-eok>שלח בקשה למנהל</button><button type="button" class="btn ghost" data-eno>ביטול</button></div></div>`
     : ed.f === 't'
     ? `<div class="cp-ed"><input class="in num" id="cp-in" inputmode="numeric" placeholder="HH:MM" maxlength="5" value="${esc(ed.v)}" aria-label="שעה חדשה (24 שעות)"><button type="button" class="btn" data-eok>שמור</button><button type="button" class="btn ghost" data-eno>ביטול</button></div>`
@@ -59,20 +71,22 @@ function rowHTML(e) {
     <button type="button" class="cp-ck" role="checkbox" aria-checked="${got}" data-ck="${esc(e._k)}" aria-label="${got ? 'בטל סימון ״נאסף״ של' : 'סמן ״נאסף״ —'} ${esc(e.n)}"></button>
     <button type="button" class="cp-t${e.t ? '' : ' none'}" data-et="${esc(e._k)}" aria-label="שעה של ${esc(e.n)}">${e.t ? esc(e.t) : 'שעה'}</button>
     <div class="cp-n"><b>${esc(e.n)}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</b>${e.p ? `<a href="tel:${esc(e.p)}">${esc(e.p)}</a>` : ''}${got ? ` <span class="small" style="color:#1e7a3c;font-weight:700">${part ? 'נגבה חלקית' : over ? 'נגבה יותר' : 'נאסף'}</span>` : ''}</div>
-    <button type="button" class="cp-a" data-ea="${esc(e._k)}" aria-label="בקשה לשינוי הסכום של ${esc(e.n)}">${fmt(e.a)} ₪</button>
+    <button type="button" class="cp-a" data-ea="${esc(e._k)}" aria-label="${ALL ? 'תיקון הסכום הצפוי או הנגבה של' : 'בקשה לשינוי הסכום של'} ${esc(e.n)}">${fmt(e.a)} ₪</button>
     ${part ? `<div class="cp-pl">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | נותר לגבייה ${fmt(r2(num(e.a) - num(e.ga)))} ₪</div>` : ''}
     ${over ? `<div class="cp-pl cp-over">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | שולם מעבר למתוכנן ${fmt(r2(num(e.ga) - num(e.a)))} ₪</div>` : ''}
     ${e.dreq ? `<div class="cp-pl cp-req" role="status">ממתין לאישור מחיקה — השורה נשארת ברשימה עד החלטת המנהל</div>` : ''}
     ${!e.dreq && e.drej ? `<div class="cp-pl cp-rej" role="status">בקשת המחיקה נדחתה — השורה נשארת פעילה</div>` : ''}
-    ${e.areq ? `<div class="cp-pl cp-req">בקשה לשינוי סכום ל-${fmt(e.areq.a)} ₪ ממתינה לאישור המשרד</div>` : ''}
-    <div class="cp-acts"><button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eo="${esc(e._k)}">נגבה יותר</button><button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button>${gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר לבקש מחיקה">בקש מחיקה מהיום</button>` : e.dreq ? '' : `<button type="button" class="btn ghost sm cp-delb" data-ed="${esc(e._k)}">בקש מחיקה מהיום</button>`}</div>
+    ${e.areq && !ALL ? `<div class="cp-pl cp-req">בקשה לשינוי סכום ל-${fmt(e.areq.a)} ₪ ממתינה לאישור המשרד</div>` : ''}
+    ${ALL ? pendHTML(e) : ''}
+    <div class="cp-acts"><button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eo="${esc(e._k)}">נגבה יותר</button><button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button>${ALL ? `<button type="button" class="btn ghost sm" data-efull="${esc(e._k)}">ערוך גבייה</button>${gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר למחוק מהיום">מחק מהגבייה של היום</button>` : `<button type="button" class="btn ghost sm cp-delb" data-edd="${esc(e._k)}">מחק מהגבייה של היום</button>`}` : gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר לבקש מחיקה">בקש מחיקה מהיום</button>` : e.dreq ? '' : `<button type="button" class="btn ghost sm cp-delb" data-ed="${esc(e._k)}">בקש מחיקה מהיום</button>`}</div>
     ${form}${ed && ed.err ? `<div class="cp-err">${esc(ed.err)}</div>` : ''}
     ${H ? `<div class="cp-hist">${H.items ? (H.items.length ? H.items.map(h => `<div><span class="num">${esc(h.hh)}</span> · ${esc(h.text)}${h.status === 'pending' ? ' <b>(ממתין לאישור)</b>' : h.status === 'approved' ? ' (אושר)' : h.status === 'rejected' ? ' (נדחה)' : ''}</div>`).join('') : '<div class="small">אין עדיין שינויים בשורה הזו</div>') : '<div class="small">טוען…</div>'}</div>` : ''}
   </div>`;
 }
 function render() {
   const root = $('#cp'); if (!root) return;
-  if (S.state === 'err') { root.innerHTML = `<div class="cp-hd"><h1>דף הגבייה</h1></div><div class="note err" style="margin-top:12px">${esc(S.err)}</div>`; return; }
+  if (S.state === 'err') { root.innerHTML = S.err === 'login' ? `<div class="cp-hd"><div class="cp-my">איסוף כללי</div><h1>צריך להתחבר</h1></div><div class="note warn" style="margin-top:12px">הדף הכללי פתוח רק למנהל. התחבר לתוכנה ואז פתח שוב את הקישור.</div><a class="btn" style="margin-top:10px;display:inline-flex" href="/#/login">כניסה לתוכנה</a>` : `<div class="cp-hd"><h1>${ALL ? 'איסוף כללי' : 'דף הגבייה'}</h1></div><div class="note err" style="margin-top:12px">${esc(S.err)}</div>`; return; }
+  if (ALL) return renderAll();
   const T = totals(), list = sorted(), y = window.scrollY;
   const ae = document.activeElement, fid = ae && (ae.id === 'cp-xa' || ae.id === 'cp-xn') ? ae.id : '', sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
   root.innerHTML = `<div class="cp-hd">${S.perm ? '<div class="cp-my">הגבייה שלי</div>' : ''}<h1>${esc(S.c)}</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
@@ -85,19 +99,57 @@ function render() {
   if (fid) { const i = document.getElementById(fid); if (i) { i.focus(); try { i.setSelectionRange(sel[0], sel[1]); } catch { /* */ } } }
   if (S.edit) { const i = $('#cp-in'); if (i) { i.focus(); try { i.setSelectionRange(0, i.value.length); } catch { /* */ } } }
 }
+// ---- ״איסוף כללי״: סיכום היום, ובלוק לכל גובה (הלקוחות לפי שעה, ההוצאות שלו ונטו למסירה) ----
+function groups() {
+  const G = new Map(); const g = (c) => { const k = collKey(c) || '~'; if (!G.has(k)) G.set(k, { c: c || NOC, es: [], x: [] }); return G.get(k); };
+  sorted().forEach(e => g(cleanColl(e.c)).es.push(e)); S.x.forEach(x => g(cleanColl(x.c)).x.push(x));
+  return [...G.values()].map(B => { const exp = r2(B.es.reduce((s, e) => s + num(e.a), 0)), got = r2(B.es.reduce((s, e) => s + gotOf(e), 0)), xp = r2(B.x.reduce((s, x) => s + num(x.a), 0));
+    return { ...B, exp, got, xp, net: r2(got - xp), left: r2(B.es.reduce((s, e) => s + Math.max(0, num(e.a) - gotOf(e)), 0)), nGot: B.es.filter(e => e.s === GOT).length };
+  }).sort((p, q) => (p.c === NOC) - (q.c === NOC) || p.c.localeCompare(q.c, 'he'));
+}
+function renderAll() {
+  const root = $('#cp'), T = totals(), y = window.scrollY;
+  const ae = document.activeElement, fid = ae && (ae.id === 'cp-xa' || ae.id === 'cp-xn') ? ae.id : '', sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
+  const wa = 'https://wa.me/?text=' + encodeURIComponent(`איסוף כללי · ${dmy(S.date)}\nדף חי לעדכון (כניסת מנהל): ${location.origin}/coll.html?all=${encodeURIComponent(ALL)}`);
+  root.innerHTML = `<div class="cp-hd"><div class="cp-my">כל הגובים</div><h1>איסוף כללי</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
+    ${homeHTML()}
+    <div class="cp-share"><a class="btn wa" href="${esc(wa)}" target="_blank" rel="noopener" data-allwa>שתף קישור בוואטסאפ</a><button type="button" class="btn ghost" data-allpdf>PDF מעודכן</button></div><div id="cp-pdfbox"></div>
+    <div class="cp-sum"><div><span>סה״כ לגבייה</span><b id="cp-s-exp">${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b id="cp-s-got">${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b id="cp-s-left">${fmt(T.left)} ₪</b></div></div>
+    <div class="cp-sum cp-sum2"><div><span>סה״כ הוצאות</span><b id="cp-s-xp">${fmt(T.xp)} ₪</b></div><div class="g"><span>נטו למסירה</span><b id="cp-s-net">${fmt(T.net)} ₪</b></div></div>
+    ${groups().map(B => `<section class="cp-blk" data-c="${esc(B.c)}"><div class="cp-bh"><h2>${esc(B.c)}</h2><span>${B.es.length} לקוחות · נאסף ${fmt(B.got)} ₪ מתוך ${fmt(B.exp)} ₪ · נשאר ${fmt(B.left)} ₪</span></div>
+      <div class="cp-list">${B.es.map(rowHTML).join('') || '<div class="small muted">אין גביות</div>'}</div>${xpHTML(null, B)}</section>`).join('') || '<div class="empty cp-empty">אין עדיין גביות ברשימה של היום</div>'}
+    <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ (לחיצה נוספת מבטלת). לחיצה על השעה — תיקון השעה. לחיצה על הסכום — תיקון הסכום הצפוי או הסכום שנגבה בפועל. כל עריכה נשמרת מיד ומופיעה אצל הגובה.</p>`;
+  window.scrollTo(0, y);
+  if (fid) { const i = document.getElementById(fid); if (i) { i.focus(); try { i.setSelectionRange(sel[0], sel[1]); } catch { /* */ } } }
+  if (S.edit) { const i = $('#cp-in') || $('#cp-in-a') || $('#cp-in-n'); if (i) { i.focus(); try { i.setSelectionRange(0, i.value.length); } catch { /* */ } } }
+}
+// שינויים של הגובה שממתינים לבדיקה (גבייה / סכום), עם מה השתנה, מי ומתי; בקשות — אישור / דחייה
+const Fm = (n) => fmt(n) + ' ₪';
+function pendHTML(e) {
+  const L = S.pend.get(e._k) || []; if (!L.length) return '';
+  return `<div class="cp-pends">${L.map(x => { const b = x.before || {}, a = x.after || {};
+    const was = x.kind === 'req' ? `סכום מתוכנן: ${Fm(b.a)} ← מבוקש: ${Fm(a.a)}` : x.kind === 'delreq' ? `מתוכנן ${Fm(a.a)}` : `קודם: ${b.s === GOT ? 'נגבו ' + Fm(b.got) : 'לא נגבה'} · עכשיו: ${a.s === GOT ? 'נגבו ' + Fm(a.got) : 'לא נגבה'}`;
+    const btns = x.kind === 'req' ? `<button type="button" class="btn sm" data-dec="${x.id}" data-ok="1">אשר שינוי</button><button type="button" class="btn ghost sm" data-dec="${x.id}" data-ok="">דחה</button>`
+      : x.kind === 'delreq' ? `<button type="button" class="btn danger sm" data-dec="${x.id}" data-ok="1">אשר מחיקה</button><button type="button" class="btn ghost sm" data-dec="${x.id}" data-ok="">דחה בקשה</button>`
+        : `<button type="button" class="btn ghost sm" data-seen="${x.id}">בדקתי</button>`;
+    return `<div class="cp-pend" data-cev="${x.id}"><span class="pill warn">${x.kind === 'delreq' ? 'ממתין לאישור מחיקה' : x.kind === 'req' ? 'ממתין לאישור' : 'ממתין לבדיקה'}</span><span class="small"><span class="num">${esc(x.hh)}</span> · ${esc(x.text)}</span><span class="small cp-was">${was}</span><span class="cp-pb">${btns}</span></div>`; }).join('')}</div>`;
+}
+
 // ״＋ הוסף הוצאה״ וטופס ההוצאה (באותו דף), ״ההוצאות שלי״, סה״כ הוצאות ונטו למסירה
-function xpHTML(T) {
-  const form = !S.xf ? `<button type="button" class="btn ghost cp-xadd" data-xopen>＋ הוסף הוצאה</button>`
-    : `<form class="cp-xf" id="cp-xf" novalidate><b>הוצאה חדשה</b>
+function xpHTML(T, B) {
+  const me = B ? B.c : true, open = B ? S.xf === B.c : S.xf === true;
+  const form = !open ? `<button type="button" class="btn ghost cp-xadd" data-xopen="${B ? esc(B.c) : ''}">＋ הוסף הוצאה${B ? ' ל' + esc(B.c) : ''}</button>`
+    : `<form class="cp-xf" id="cp-xf" novalidate><b>${S.xe ? 'תיקון הוצאה' : 'הוצאה חדשה'}${B ? ' · ' + esc(B.c) : ''}</b>
         <div class="cp-xr"><label class="small">סכום בש״ח<input class="in num" id="cp-xa" name="a" inputmode="decimal" autocomplete="off" required value="${esc(S.xd.a)}" placeholder="0"></label>
         <label class="small cp-xn">תיאור ההוצאה<input class="in" id="cp-xn" name="n" autocomplete="off" maxlength="80" required value="${esc(S.xd.n)}" placeholder="למשל דלק או חניה"></label></div>
         ${S.xerr ? `<div class="cp-err" role="alert">${esc(S.xerr)}</div>` : ''}${S.xmsg ? `<div class="cp-xok" role="status">${esc(S.xmsg)}</div>` : ''}
-        <div class="row"><button type="submit" class="btn" data-xsave>שמור הוצאה</button><button type="button" class="btn ghost" data-xclose>סגור</button></div></form>`;
-  const list = S.x.slice().sort((x, y) => String(x.t).localeCompare(String(y.t)));
-  return `<section class="cp-x" aria-label="ההוצאות שלי">${form}
-    <h2 class="cp-xh">ההוצאות שלי</h2>
-    ${list.length ? `<div class="cp-xl">${list.map(x => `<div class="cp-xi${x.pending ? ' pend' : ''}"><span class="num">${esc(x.t)}</span><span class="cp-xd">${esc(x.n)}${x.pending ? ' <small>ממתינה לסנכרון</small>' : ''}</span><b class="num">${fmt(x.a)} ₪</b></div>`).join('')}</div>` : '<div class="small muted">עוד לא נרשמו הוצאות היום</div>'}
-    <div class="cp-sum cp-sum2"><div><span>סה״כ הוצאות</span><b id="cp-s-xp">${fmt(T.xp)} ₪</b></div><div class="g"><span>נטו למסירה</span><b id="cp-s-net">${fmt(T.net)} ₪</b></div></div></section>`;
+        <div class="row"><button type="submit" class="btn" data-xsave>${S.xe ? 'שמור תיקון' : 'שמור הוצאה'}</button><button type="button" class="btn ghost" data-xclose>סגור</button></div></form>`;
+  const list = (B ? B.x : S.x).slice().sort((x, y) => String(x.t).localeCompare(String(y.t)));
+  const xp = B ? B.xp : T.xp, net = B ? B.net : T.net;
+  return `<section class="cp-x" aria-label="${B ? 'ההוצאות של ' + esc(B.c) : 'ההוצאות שלי'}">${form}
+    <h2 class="cp-xh">${B ? 'ההוצאות של ' + esc(B.c) : 'ההוצאות שלי'}</h2>
+    ${list.length ? `<div class="cp-xl">${list.map(x => `<div class="cp-xi${x.pending ? ' pend' : ''}" data-xk="${esc(x._k)}"><span class="num">${esc(x.t)}</span><span class="cp-xd">${esc(x.n)}${x.pending ? ' <small>ממתינה לסנכרון</small>' : ''}</span><b class="num">${fmt(x.a)} ₪</b>${ALL && !x.pending ? `<button type="button" class="btn plain sm" data-xedit="${esc(x._k)}">תקן</button>` : ''}${ALL ? (S.xpend.get(x._k) || []).map(p => `<span class="cp-xpend"><span class="pill warn">ממתין לבדיקה</span> <button type="button" class="btn ghost sm" data-seen="${p.id}">בדקתי</button></span>`).join('') : ''}</div>`).join('')}</div>` : `<div class="small muted">עוד לא נרשמו הוצאות היום</div>`}
+    <div class="cp-sum cp-sum2"><div><span>סה״כ הוצאות</span><b${B ? '' : ' id="cp-s-xp"'}>${fmt(xp)} ₪</b></div><div class="g"><span>נטו למסירה</span><b${B ? '' : ' id="cp-s-net"'}>${fmt(net)} ₪</b></div></div></section>`;
 }
 function saveExpense() {
   const a = r2(num(S.xd.a)), n = String(S.xd.n || '').trim();
@@ -107,10 +159,34 @@ function saveExpense() {
   if (!n) { S.xerr = 'כתוב תיאור להוצאה, למשל דלק או חניה'; render(); return focusX('cp-xn'); }
   S.xerr = ''; S.xd = { a: '', n: '' }; // השדות מתנקים והטופס נשאר פתוח — אפשר להזין הוצאה נוספת ברצף
   S.xmsg = `שומר הוצאה: ${n} ${fmt(a)} ₪…`;
-  S.xlast = Date.now(); push({ op: 'expense', a, n, t: hhNow() });
+  S.xlast = Date.now();
+  if (S.xe) { const k = S.xe; S.xe = null; S.xf = false; S.xmsg = ''; push({ op: 'expEdit', key: k, a, n }); return; }
+  push({ op: 'expense', a, n, t: hhNow(), ...(ALL ? { c: S.xf } : {}) });
   focusX('cp-xa');
 }
 const focusX = (id) => { const i = document.getElementById(id); if (i) i.focus(); };
+const HN = { n: 'שם', p: 'טלפון', a: 'סכום צפוי', g: 'נגבה בפועל', ga: 'נגבה בפועל', t: 'שעה', c: 'גובה', s: 'סטטוס', by: 'אסף בפועל', h: 'קושי' };
+async function histAll(k) {
+  const W = encodeURIComponent(ALL);
+  const [ev, au] = await Promise.all([fetch(`/api/cev/row?work=${W}&key=${encodeURIComponent(k)}`, { cache: 'no-store' }).then(r => r.ok ? r.json() : []), fetch(`/api/accounts/${W}/history`, { cache: 'no-store' }).then(r => r.ok ? r.json() : [])]);
+  const hh = (t) => new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
+  const desk = (au || []).filter(h => h.item === k && !/דף הגבייה/.test(h.user_name || '')).map(h => { const b = JSON.parse(h.before || '{}'), a = JSON.parse(h.after || '{}');
+    const t = a._t || Object.keys(a).filter(x => x !== '_e' && String(b[x] ?? '') !== String(a[x] ?? '')).map(x => `${HN[x] || x}: ${b[x] === '' || b[x] == null ? '—' : b[x]} ← ${a[x] === '' || a[x] == null ? '—' : a[x]}`).join(' · ');
+    return { at: h.at, hh: hh(h.at), text: (h.user_name || '') + ': ' + t, status: '' }; });
+  return (ev || []).map(x => ({ at: x.at, hh: x.hh, text: x.text, status: x.kind === 'req' || x.kind === 'delreq' ? x.status : '' })).concat(desk).sort((p, q) => p.at - q.at);
+}
+// ״PDF מעודכן״ מהדף הכללי: תמיד מהנתונים האחרונים שנשמרו בשרת — אותו דוח יומי כמו באיסוף יום (תאריך הדוח ושעת ההפקה)
+async function allPdf(btn) {
+  btn.disabled = true; status('', 'מכין PDF מעודכן…');
+  try {
+    const [D, P, LB] = await Promise.all([import('/js/features/work-day-pdf.js'), import('/js/features/work-tools-pdf.js'), import('/js/features/loans-box.js')]);
+    const r = await fetch('/api/accounts/' + encodeURIComponent(ALL), { cache: 'no-store' }); const src = await r.json(); if (!r.ok) throw new Error(src.error || 'שגיאה');
+    if (!document.getElementById('dr-css')) { const st = document.createElement('style'); st.id = 'dr-css'; st.textContent = D.DR_CSS; document.head.appendChild(st); }
+    const a = { kind: 'work', date: src.date, entries: (src.entries || []).filter(e => e && (e.n || e.a)), expenses: (src.expenses || []).filter(x => x && (x.n || x.a)), loans: LB.givenOf ? LB.givenOf(src) : [] }, at = Date.now();
+    await P.sharePdf(D.dayReportHTML(a, { at }), a, D.dayReportText(a, at), $('#cp-pdfbox'), btn);
+    status('ok', 'ה-PDF מוכן ✓');
+  } catch (e) { status('err', 'לא הצלחנו להכין PDF: ' + (e.message || e)); } finally { btn.disabled = false; }
+}
 // ---- ״הוסף את הגבייה שלי למסך הבית״ ----
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isAndroid = () => /Android/i.test(navigator.userAgent);
@@ -125,8 +201,9 @@ function permHead() { // שם וסמל לקיצור במסך הבית (לפי ה
 }
 function homeHTML() {
   if (standalone()) return '';
-  const btn = `<button type="button" class="btn ghost cp-homeb" data-home aria-expanded="${S.home}">＋ הוסף את הגבייה שלי למסך הבית</button>`;
-  if (!S.home || !S.perm) return btn;
+  const NM = ALL ? 'האיסוף הכללי' : 'הגבייה שלי';
+  const btn = `<button type="button" class="btn ghost cp-homeb" data-home aria-expanded="${S.home}">＋ הוסף את ${NM} למסך הבית</button>`;
+  if (!S.home || !(S.perm || ALL)) return btn;
   const steps = isIOS()
     ? `<ol><li>אם הדף נפתח מתוך וואטסאפ — לחץ על ⋯ ובחר ״פתח ב-Safari״.</li><li>ב-Safari לחץ על כפתור <b>השיתוף</b> (ריבוע עם חץ למעלה).</li><li>בחר <b>״הוסף למסך הבית״</b> — השם ״הגבייה שלי״ והסמל של התוכנה כבר מופיעים — ולחץ <b>״הוסף״</b>.</li></ol>`
     : isAndroid()
@@ -135,11 +212,12 @@ function homeHTML() {
   return `<section class="cp-home" aria-label="הוספה למסך הבית"><b>הוסף פעם אחת — ובכל יום לחיצה על הסמל תפתח את הגבייה שלך להיום</b>${steps}<button type="button" class="btn plain sm" data-homex>סגור</button></section>`;
 }
 async function goHome() {
-  if (S.perm) { S.home = !S.home; return render(); }
+  if (S.perm || ALL) { S.home = !S.home; return render(); }
   try { const r = await fetch('/api/public/coll/' + encodeURIComponent(tok) + '/home', { method: 'POST' }); const j = await r.json(); if (r.ok && j.url) { location.href = j.url + '&add=1'; return; } status('err', (j && j.error) || 'לא הצלחנו להכין את הקישור'); }
   catch { status('wait', 'אין חיבור — נסה שוב כשיש קליטה'); }
 }
-function push(op) { if (S.perm) op.date = S.date; op.opId = uid(); S.q.push(op); saveQ(); applyLocal(op); render(); flush(); }
+const baseOf = (e) => e ? { a: String(r2(num(e.a))), g: String(gotOf(e)), t: e.t || '', n: e.n || '', p: e.p || '' } : {};
+function push(op) { if (S.perm) op.date = S.date; if (ALL && op.key && !op.base) op.base = baseOf(ent(op.key)); op.opId = uid(); S.q.push(op); saveQ(); applyLocal(op); render(); flush(); }
 
 let retryT = null;
 async function flush() {
@@ -148,18 +226,55 @@ async function flush() {
     while (S.q.length) {
       const op = S.q[0]; status('', 'שומר…');
       let r, j = null;
-      try { r = await fetch('/api/public/coll/' + encodeURIComponent(tok) + '/op', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(op) }); try { j = await r.json(); } catch { /* */ } }
+      const [url, body] = opReq(op);
+      try { r = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); try { j = await r.json(); } catch { /* */ } }
       catch { status('wait', 'ממתינה לסנכרון — אין חיבור. הפעולה נשמרה בטלפון ותישלח פעם אחת כשהחיבור יחזור'); clearTimeout(retryT); retryT = setTimeout(flush, 8000); return; }
       if (r.status >= 500) { status('wait', 'ממתינה לסנכרון — השרת לא זמין. ננסה שוב'); clearTimeout(retryT); retryT = setTimeout(flush, 8000); return; }
       S.q.shift(); saveQ();
-      if (!r.ok) { status('err', 'לא נשמר: ' + ((j && j.error) || 'שגיאה')); await load(true); return; }
+      if (r.status === 401 && ALL) { status('err', 'צריך להתחבר כמנהל — הפעולה לא נשמרה'); S.state = 'err'; S.err = 'login'; render(); return; }
+      if (!r.ok) { status('err', (r.status === 409 ? '' : 'לא נשמר: ') + ((j && j.error) || 'שגיאה')); await load(true); return; }
       if (op.op === 'expense' && j && j.expense) { S.x = S.x.filter(x => x._op !== op.opId && x._k !== j.expense._k).concat([j.expense]); S.xmsg = `ההוצאה נשמרה ✓ — ${j.expense.n} ${fmt(j.expense.a)} ₪`; }
       if (j && j.entry) { const e = ent(j.entry._k); if (e && !S.q.some(x => x.key === e._k)) Object.keys(e).forEach(k => { if (!(k in j.entry)) delete e[k]; }), Object.assign(e, j.entry); }
     }
-    status('ok', 'נשמר ✓'); render();
+    status('ok', 'נשמר ✓'); if (ALL) await load(true); else render();
   } finally { S.busy = false; }
 }
+// הדף הכללי (מנהל) עובד מול אותה רשומת גבייה דרך הפעולות הקיימות של המנהל; דף הגובה — דרך הקישור שלו
+function opReq(op) {
+  if (!ALL) return ['/api/public/coll/' + encodeURIComponent(tok) + '/op', op];
+  const W = encodeURIComponent(ALL), b = { opId: op.opId }, E = `/api/accounts/${W}/entry`, B = op.base || {};
+  switch (op.op) {
+    case 'mark': return [`/api/accounts/${W}/mark`, { ...b, key: op.key, s: GOT, ga: '' }];
+    case 'unmark': return [`/api/accounts/${W}/mark`, { ...b, key: op.key, s: '', ga: '' }];
+    case 'partial': case 'over': return [E, { ...b, key: op.key, set: { g: op.v }, base: { g: B.g } }];
+    case 'time': return [E, { ...b, key: op.key, set: { t: op.v }, base: { t: B.t } }];
+    case 'set': return [E, { ...b, key: op.key, set: op.set, base: Object.fromEntries(Object.keys(op.set).map(k => [k, B[k]])) }];
+    case 'del': return [`/api/accounts/${W}/del-entry`, { ...b, key: op.key }];
+    case 'expense': return ['/api/day-expense', { ...b, date: S.date, c: op.c, a: op.a, n: op.n, workId: ALL }];
+    case 'expEdit': return ['/api/day-expense/edit', { ...b, date: S.date, key: op.key, a: op.a, n: op.n }];
+    default: return [E, { ...b, key: op.key, set: {} }];
+  }
+}
+async function loadAll(silent) {
+  let r, a, cv = { items: [] };
+  try {
+    r = await fetch('/api/accounts/' + encodeURIComponent(ALL), { cache: 'no-store', credentials: 'same-origin' }); a = await r.json().catch(() => null);
+    if (r.ok) { const r2_ = await fetch('/api/cev?work=' + encodeURIComponent(ALL) + '&limit=300', { cache: 'no-store', credentials: 'same-origin' }); if (r2_.ok) cv = await r2_.json(); }
+  } catch { if (!S.es.length) { S.state = 'err'; S.err = 'אין חיבור לאינטרנט. נסה שוב כשיש קליטה.'; render(); } return; }
+  if (r.status === 401 || r.status === 403) { S.state = 'err'; S.err = 'login'; return render(); }
+  if (!r.ok || !a || a.kind !== 'work') { S.state = 'err'; S.err = (a && a.error) || 'רשימת האיסוף לא נמצאה'; return render(); }
+  S.state = 'on'; S.c = 'איסוף כללי'; S.date = a.date;
+  S.es = (a.entries || []).filter(e => e && (e.n || num(e.a))).map(e => ({ ...e, c: cleanColl(e.c), t: normTime(e.t) || '', s: normStatus(e.s) || '' }));
+  S.x = (a.expenses || []).filter(x => x && (x.n || num(x.a))).map(x => ({ _k: x._k, n: x.n || '', a: r2(num(x.a)), t: x.t || '', c: cleanColl(x.c) }));
+  S.order = new Map(S.es.map((e, i) => [e._k, i]));
+  S.pend = new Map(); S.xpend = new Map();
+  (cv.items || []).slice().reverse().forEach(x => { if (x.seen || !x.key || ['approve', 'reject', 'delok', 'delno', 'time'].includes(x.kind)) return; if ((x.kind === 'req' || x.kind === 'delreq') && x.status !== 'pending') return; const m = x.kind === 'exp' ? S.xpend : S.pend; if (!m.has(x.key)) m.set(x.key, []); m.get(x.key).push(x); });
+  document.title = 'איסוף כללי · ' + dmy(a.date);
+  S.q = loadQ(); S.q.forEach(applyLocal);
+  render(); if (S.q.length) flush(); else if (!silent) status('', '');
+}
 async function load(silent) {
+  if (ALL) return loadAll(silent);
   if (!tok) { S.state = 'err'; S.err = 'הקישור לא שלם. פתח אותו שוב מהקובץ או מההודעה.'; return render(); }
   let r, j;
   try { r = await fetch('/api/public/coll/' + encodeURIComponent(tok), { cache: 'no-store' }); j = await r.json(); }
@@ -171,12 +286,23 @@ async function load(silent) {
   S.q = loadQ(); S.q.forEach(applyLocal); // פעולות שעוד לא נשמרו — מוצגות מיד
   render(); if (S.q.length) flush(); else if (!silent) status('', '');
 }
-function startEdit(key, f) { const e = ent(key); if (!e) return; S.hist = null; S.edit = { key, f, v: f === 'a' ? '' : f === 'p' ? (e.s === GOT ? String(gotOf(e)) : '') : f === 'o' ? (e.s === GOT && gotOf(e) > num(e.a) ? String(gotOf(e)) : '') : (e.t || ''), r: '', err: '' }; if (f === 'p') S.edit.calc = calcTxt(e, S.edit.v); if (f === 'o') S.edit.calc = overTxt(e, S.edit.v); render(); }
+function startEdit(key, f) { const e = ent(key); if (!e) return; S.hist = null; if (ALL && f === 'a') f = 'm'; S.edit = { key, f, v: f === 'a' ? '' : f === 'p' ? (e.s === GOT ? String(gotOf(e)) : '') : f === 'o' ? (e.s === GOT && gotOf(e) > num(e.a) ? String(gotOf(e)) : '') : (e.t || ''), r: '', err: '' }; if (f === 'p') S.edit.calc = calcTxt(e, S.edit.v); if (f === 'o') S.edit.calc = overTxt(e, S.edit.v); render(); }
 const overTxt = (e, v) => { const g = r2(num(v)), a = r2(num(e.a)); if (!String(v).trim()) return `כתוב את מלוא הסכום שהתקבל בתשלום הזה (מתוכנן ${fmt(a)} ₪)`; if (!(g > 0)) return 'הסכום לא מובן'; if (g === a) return 'זה בדיוק הסכום המתוכנן — סמן ✓ ״נאסף״'; if (g < a) return 'נמוך מהמתוכנן — השתמש ב״נגבה חלקית״'; return `נגבה בפועל ${fmt(g)} ₪ · שולם מעבר למתוכנן ${fmt(r2(g - a))} ₪`; };
 const calcTxt = (e, v) => { const g = r2(num(v)), a = r2(num(e.a)); if (!String(v).trim()) return 'כתוב כמה התקבל מהלקוח'; if (!(g > 0)) return 'הסכום לא מובן'; if (g > a) return 'גבוה מהמתוכנן — אם הלקוח שילם יותר, שלח ״בקשה לשינוי סכום״'; return g === a ? 'נגבה במלואו' : `נגבה בפועל ${fmt(g)} ₪ · נותר לגבייה ${fmt(r2(a - g))} ₪`; };
 function commitEdit() {
   const E = S.edit; if (!E) return; const i = $('#cp-in'); const v = i ? i.value.trim() : E.v; const e = ent(E.key);
   if (E.f === 'a') { const a = r2(num(v)), rs = ($('#cp-rs') || {}).value || ''; E.v = v; E.r = rs; if (!(a > 0)) { E.err = 'כתוב את הסכום המבוקש, למשל 400'; return render(); } if (a === r2(num(e.a))) { E.err = 'זה כבר הסכום המתוכנן'; return render(); } if (!rs.trim()) { E.err = 'כתוב סיבה לבקשה'; return render(); } S.edit = null; push({ key: E.key, op: 'amountReq', v: a, reason: rs.trim() }); }
+  else if (E.f === 'm' || E.f === 'full') {
+    const val = (id) => { const i = $('#' + id); return i ? i.value.trim() : null; };
+    const cur = { a: val('cp-in-a'), g: val('cp-in-g'), t: val('cp-in-t'), n: val('cp-in-n'), p: val('cp-in-p') }, B = baseOf(e), set = {};
+    if (cur.a != null) { const v = r2(num(cur.a)); if (cur.a === '' || !(v >= 0) || !/\d/.test(cur.a)) { E.err = 'הסכום הצפוי לא מובן'; E.va = cur.a; E.vg = cur.g; return render(); } if (String(v) !== B.a) set.a = v; }
+    if (cur.g != null) { const v = cur.g === '' ? 0 : r2(num(cur.g)); if (!(v >= 0) || (cur.g !== '' && !/\d/.test(cur.g))) { E.err = 'הסכום שנגבה לא מובן'; E.va = cur.a; E.vg = cur.g; return render(); } if (String(v) !== B.g) set.g = v; }
+    if (cur.t != null) { const t = cur.t ? normTime(cur.t) : ''; if (cur.t && !t) { E.err = 'כתוב שעה בפורמט 24 שעות, למשל 09:30'; return render(); } if (t !== B.t) set.t = t; }
+    if (cur.n != null) { if (!cur.n) { E.err = 'שם הלקוח לא יכול להיות ריק'; return render(); } if (cur.n !== B.n) set.n = cur.n; }
+    if (cur.p != null && cur.p !== B.p) set.p = cur.p;
+    S.edit = null; if (!Object.keys(set).length) return render(); push({ key: E.key, op: 'set', set, base: B });
+  }
+  else if (E.f === 'dd') { S.edit = null; if (gotOf(e) > 0) { status('err', `בשורה הזו כבר נגבו ${fmt(gotOf(e))} ₪ — אי אפשר למחוק מהגבייה של היום`); return render(); } push({ key: E.key, op: 'del' }); }
   else if (E.f === 'd') { S.edit = null; if (gotOf(e) > 0) { status('err', 'כבר נגבה כסף בשורה הזו — אי אפשר לבקש מחיקה'); return render(); } push({ key: E.key, op: 'delReq' }); }
   else if (E.f === 'o') { const g = r2(num(v)), a = r2(num(e.a)); E.v = v; if (!(g > a)) { E.err = !(g > 0) ? 'כתוב כמה נגבה בפועל, למשל ' + fmt(a + 200) : g === a ? 'זה בדיוק הסכום המתוכנן — סמן ✓ ״נאסף״' : 'הסכום נמוך מהמתוכנן — השתמש ב״נגבה חלקית״'; return render(); } S.edit = null; if (e.s === GOT && gotOf(e) === g) return render(); push({ key: E.key, op: 'over', v: g }); }
   else if (E.f === 'p') { const g = r2(num(v)), a = r2(num(e.a)); E.v = v; if (!(g > 0) || g > a) { E.err = g > a ? 'הסכום גבוה מהמתוכנן. אם הלקוח שילם יותר — שלח ״בקשה לשינוי סכום״ (לחיצה על הסכום)' : 'כתוב כמה נגבה בפועל'; return render(); } S.edit = null; if (e.s === GOT && gotOf(e) === g) return render(); push({ key: E.key, op: 'partial', v: g }); }
@@ -189,8 +315,14 @@ document.addEventListener('click', (ev) => {
 });
 document.addEventListener('submit', (ev) => { if (ev.target.id === 'cp-xf') { ev.preventDefault(); saveExpense(); } });
 document.addEventListener('click', (ev) => {
-  if (ev.target.closest('[data-xopen]')) { S.xf = true; S.xerr = ''; S.xmsg = ''; render(); return focusX('cp-xa'); }
-  if (ev.target.closest('[data-xclose]')) { S.xf = false; S.xerr = ''; S.xmsg = ''; render(); return; }
+  const xo = ev.target.closest('[data-xopen]'); if (xo) { S.xf = ALL ? xo.dataset.xopen : true; S.xe = null; S.xd = { a: '', n: '' }; S.xerr = ''; S.xmsg = ''; render(); return focusX('cp-xa'); }
+  if (ev.target.closest('[data-xclose]')) { S.xf = false; S.xe = null; S.xerr = ''; S.xmsg = ''; render(); return; }
+  const xe = ev.target.closest('[data-xedit]'); if (xe) { const x = S.x.find(y => y._k === xe.dataset.xedit); if (!x) return; S.xf = x.c || NOC; S.xe = x._k; S.xd = { a: String(x.a), n: x.n }; S.xerr = ''; S.xmsg = ''; render(); return focusX('cp-xa'); }
+  const sn = ev.target.closest('[data-seen]'); if (sn) { sn.disabled = true; fetch('/api/cev/' + sn.dataset.seen + '/seen', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(() => load(true)).catch(() => { sn.disabled = false; status('wait', 'אין חיבור — נסה שוב'); }); return; }
+  const dc = ev.target.closest('[data-dec]'); if (dc) { const ok = !!dc.dataset.ok; dc.disabled = true; fetch('/api/cev/' + dc.dataset.dec + '/decide', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approve: ok, opId: uid() }) }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) status('err', j.error || 'לא בוצע'); else status('ok', j.deleted ? 'המחיקה אושרה ✓' : j.status === 'rejected' ? 'הבקשה נדחתה' : 'אושר ✓'); load(true); }).catch(() => { dc.disabled = false; status('wait', 'אין חיבור — נסה שוב'); }); return; }
+  const ef = ev.target.closest('[data-efull]'); if (ef) { S.hist = null; S.edit = { key: ef.dataset.efull, f: 'full', err: '' }; return render(); }
+  const edd = ev.target.closest('[data-edd]'); if (edd) { const e = ent(edd.dataset.edd); if (!e || gotOf(e) > 0) return; S.hist = null; S.edit = { key: e._k, f: 'dd', err: '' }; return render(); }
+  if (ev.target.closest('[data-allpdf]')) { allPdf(ev.target.closest('[data-allpdf]')); return; }
   const ck = ev.target.closest('[data-ck]'); if (ck) { const e = ent(ck.dataset.ck); if (e) push({ key: e._k, op: e.s === GOT ? 'unmark' : 'mark' }); return; }
   const et = ev.target.closest('[data-et]'); if (et) return startEdit(et.dataset.et, 't');
   const ea = ev.target.closest('[data-ea]'); if (ea) return startEdit(ea.dataset.ea, 'a');
@@ -200,7 +332,7 @@ document.addEventListener('click', (ev) => {
   const eo = ev.target.closest('[data-eo]'); if (eo) return startEdit(eo.dataset.eo, 'o');
   const ed0 = ev.target.closest('[data-ed]'); if (ed0) { const e = ent(ed0.dataset.ed); if (!e || gotOf(e) > 0 || e.dreq) return; S.hist = null; S.edit = { key: e._k, f: 'd', v: '', err: '' }; return render(); }
   const eh = ev.target.closest('[data-eh]'); if (eh) { const k = eh.dataset.eh; if (S.hist && S.hist.key === k) { S.hist = null; return render(); } S.edit = null; S.hist = { key: k, items: null }; render();
-    fetch('/api/public/coll/' + encodeURIComponent(tok) + '/hist?key=' + encodeURIComponent(k), { cache: 'no-store' }).then(r => r.json()).then(items => { if (S.hist && S.hist.key === k) { S.hist.items = Array.isArray(items) ? items : []; render(); } }).catch(() => { if (S.hist) { S.hist.items = []; render(); } }); }
+    (ALL ? histAll(k) : fetch('/api/public/coll/' + encodeURIComponent(tok) + '/hist?key=' + encodeURIComponent(k), { cache: 'no-store' }).then(r => r.json())).then(items => { if (S.hist && S.hist.key === k) { S.hist.items = Array.isArray(items) ? items : []; render(); } }).catch(() => { if (S.hist) { S.hist.items = []; render(); } }); }
 });
 document.addEventListener('keydown', (ev) => { if (ev.target.id !== 'cp-in') return; if (ev.key === 'Enter') { ev.preventDefault(); commitEdit(); } else if (ev.key === 'Escape') { S.edit = null; render(); } });
 // שעה בפורמט 24 שעות: ״0930״ → ״09:30״ בזמן ההקלדה
@@ -213,10 +345,10 @@ setInterval(() => { if (!document.hidden && !S.edit && !S.hist && !S.q.length &&
 // עריכה של המשרד (או אישור / דחייה) מופיעה מיד בדף שכבר פתוח: ערוץ עדכונים לרשימה של הגובה הזה בלבד
 let es = null, liveT = null;
 function live() {
-  if (es || !tok || document.hidden) return;
+  if (es || (!tok && !ALL) || document.hidden) return;
   try {
-    es = new EventSource('/api/public/coll/' + encodeURIComponent(tok) + '/events');
-    es.onmessage = () => { clearTimeout(liveT); liveT = setTimeout(() => { if (!S.edit && !S.q.length && !S.busy) load(true); else S.pendingLoad = true; }, 150); };
+    es = new EventSource(ALL ? '/api/events' : '/api/public/coll/' + encodeURIComponent(tok) + '/events');
+    es.onmessage = (m) => { if (ALL) { let e = {}; try { e = JSON.parse(m.data); } catch { /* */ } if (!((e.col === 'accounts' && e.id === ALL) || (e.col === 'cev' && (!e.work || e.work === ALL)))) return; } clearTimeout(liveT); liveT = setTimeout(() => { if (!S.edit && !S.q.length && !S.busy) load(true); else S.pendingLoad = true; }, 150); };
     es.onerror = () => { if (es && es.readyState === 2) { es = null; setTimeout(live, 3000); } };
   } catch { es = null; }
 }

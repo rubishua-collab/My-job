@@ -48,7 +48,7 @@ accountPanel('work', (ctx) => {
   return `<div class="card no-print" id="wt-per-panel"><div class="row sp"><h2>PDF או העתקה נפרדת לכל גובה</h2><span class="small muted">כל גובה מקבל רק את הרשימה שלו</span></div>
     <p class="small muted" style="margin:0 0 8px">כל גובה מקבל את הבלוק שלו בלבד, עם הרשימה וההוצאות שלו. לחץ על שם הגובה ל־PDF, או על ״העתק״ כדי להעתיק את הבלוק שלו כטקסט ולהדביק לו בוואטסאפ.</p>
     <div class="wt-per">${list.map(g => `<span class="wt-perg"><button class="btn ghost sm" type="button" data-wper="${esc(g.name)}">PDF · ${esc(g.name || 'כל הרשימה')}${g.n ? ' (' + g.n + ')' : ''}</button><button class="btn ghost sm" type="button" data-wcp="${esc(g.name)}" aria-label="העתק את הרשימה של ${esc(g.name || 'כל הרשימה')}">העתק</button><a class="btn wa sm" data-wwa="${esc(g.name)}" href="https://wa.me/?text=${encodeURIComponent(txt(g.name))}" target="_blank" rel="noopener" aria-label="שלח בוואטסאפ את הרשימה של ${esc(g.name || 'כל הרשימה')}">וואטסאפ</a></span>`).join('')}</div>
-    ${gs ? `<div class="row" style="margin-top:10px"><button class="btn ghost sm" type="button" data-wcp-all="1">העתק רשימה</button><button class="btn ghost sm" type="button" data-wpdf-all="1">PDF לוואטסאפ</button></div>` : ''}
+    ${gs ? `<div class="row" style="margin-top:10px"><button class="btn ghost sm" type="button" data-wcp-all="1">העתק רשימה</button><button class="btn sm" type="button" data-wpdf-all="1">PDF לוואטסאפ</button><button class="btn ghost sm" type="button" data-wpdf-file="1">קובץ PDF מיידי</button></div>` : ''}
     <div id="wt-share" style="margin-top:8px"></div></div>`;
 }, (ctx) => {
   const p = $('#wt-per-panel', ctx.view); if (!p) return;
@@ -66,7 +66,9 @@ accountPanel('work', (ctx) => {
       let link = ''; if (n && n !== NOC_SP) { try { link = (await save('POST', '/api/clinks', { workId: ctx.a.id, c: n }, { queue: false, label: 'קישור לדף הגבייה' })).url; } catch { /* בלי קליטה — PDF בלי קישור */ } }
       await sharePdf(workHTML(a, link ? { link } : undefined), a, workText(a) + (link ? '\n\nפתח ועדכן את דף הגבייה: ' + link : ''), box, b); return;
     }
-    const all = e.target.closest('[data-wpdf-all]');
+    // ״PDF לוואטסאפ״: פותח את הדף החי ״איסוף כללי״ לתאריך הזה — כל הגובים, עריכה ישירה, שיתוף קישור ו-PDF מעודכן מתוכו
+    if (e.target.closest('[data-wpdf-all]')) { location.href = '/coll.html?all=' + encodeURIComponent(ctx.a.id); return; }
+    const all = e.target.closest('[data-wpdf-file]');
     if (all) { // PDF של כל החשבון: מהנתונים השמורים בשרת, עם ״הלוואות שנמסרו ללקוחות״
       // דוח האיסוף הכללי של היום (כל הגובים, גם כשהמסך מסונן): תמיד קובץ חדש מהנתונים האחרונים שנשמרו בשרת
       let src = ctx.a, stale = ''; try { src = await get('/api/accounts/' + ctx.a.id); } catch { stale = 'אין חיבור לשרת — הדוח הופק מהנתונים שבמסך, ייתכן שאינם עדכניים.'; }
