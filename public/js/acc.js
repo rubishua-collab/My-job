@@ -461,7 +461,7 @@ async function runMark(ctx, key, s, reason, opId) {
 }
 const EF_NAMES = { n: 'שם', p: 'טלפון', a: 'סכום', g: 'נגבה בפועל', t: 'שעה', h: 'קושי', c: 'גובה' };
 // טקסט שינוי להיסטוריה: כל שדה ששונה — שם השדה, הערך הקודם והערך החדש (סימון, סכום, נגבה בפועל, שעה, גובה...)
-const H_NAMES = { ...EF_NAMES, s: 'סטטוס', ga: 'נגבה בפועל', by: 'אסף בפועל', pmt: 'אמצעי תשלום', nt: 'הערה', got: 'נגבה בפועל' };
+const H_NAMES = { ...EF_NAMES, c: 'גובה אחראי', s: 'סטטוס', ga: 'נגבה בפועל', by: 'אסף בפועל', pmt: 'אמצעי תשלום', nt: 'הערה', got: 'נגבה בפועל' };
 const hVal = (k, v) => { if (k === 's') return v || 'ממתין'; if (k === 'by') return v === '@' ? 'הגובה' : (v || '—'); if (k === 'c') return v || 'ללא גובה'; return (v === '' || v == null) ? '—' : String(v); };
 const hTxt = (b, af) => { const ks = [...new Set(Object.keys(af).concat(Object.keys(b)))].filter(k => k !== '_e' && String(b[k] ?? '') !== String(af[k] ?? '')); return ks.length ? ks.map(k => `${H_NAMES[k] || k}: ${esc(hVal(k, b[k]))} ← ${esc(hVal(k, af[k]))}`).join(' · ') : `${esc(hVal('s', b.s))} ← ${esc(hVal('s', af.s))}`; };
 // ---------- ״פיצול / תשלום חלקי״ ----------

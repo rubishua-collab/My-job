@@ -173,7 +173,7 @@ const pushSrv = http.createServer((req, res) => {
     await o.waitForTimeout(2500);
     const ids = await o.locator('#cev-card .cev-i').evaluateAll(l => l.map(x => x.dataset.cev));
     assert.strictEqual(new Set(ids).size, ids.length, 'אין כפילויות'); assert.strictEqual(ids.length, before + 2);
-    const all = await api('GET', '/api/cev?work=' + W + '&limit=200'); assert.strictEqual(all.items.length, 6); assert.strictEqual(all.unseen, 6); // 400, 350, שעה, סימון, 450, ביטול — אף אחד עוד לא סומן ״בדקתי״
+    const all = await api('GET', '/api/cev?work=' + W + '&limit=200'); assert.strictEqual(all.items.length, 6); assert.strictEqual(all.unseen, 5); // 400, 350, סימון, 450, ביטול — שינוי השעה לא דורש ״בדקתי״
     assert.deepStrictEqual(await kpis(o), [1500, 450, 1050]); // ליאור 450 מתוך 500; מאיר 300 חזר לגבייה; אחר 700
     const toasts = await o.locator('.cev-t').evaluateAll(l => l.map(x => x.dataset.ev)); assert.strictEqual(new Set(toasts).size, toasts.length);
   });

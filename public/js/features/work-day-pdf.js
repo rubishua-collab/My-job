@@ -53,7 +53,7 @@ export function dayReportHTML(acc, { at = Date.now(), stale = '' } = {}) {
     '<tr class="tot"><td>צפוי (' + T.n + ' לקוחות)</td><td class="a">' + money(T.exp) + '</td></tr>' +
     '<tr class="tot2"><td>נגבה בפועל (' + T.nGot + ' לקוחות, כולל גבייה חלקית)</td><td class="a">' + money(T.got) + '</td></tr>' +
     '<tr class="tot2"><td>נשאר לגבייה</td><td class="a">' + money(T.left) + '</td></tr>' +
-    (T.xp ? '<tr class="tot2"><td>הוצאות</td><td class="a">' + money(T.xp) + '</td></tr><tr class="tot2"><td>נטו למסירה</td><td class="a">' + money(T.net) + '</td></tr>' : '') +
+    (T.xp ? '<tr class="tot2"><td>סה״כ הוצאות (' + gs.reduce((n, g) => n + g.x.length, 0) + ')</td><td class="a">' + money(T.xp) + '</td></tr><tr class="tot2"><td>נטו למסירה</td><td class="a">' + money(T.net) + '</td></tr>' : '') +
     '</tbody></table></section>';
   h += loansGivenHTML(acc.loans);
   return h;
