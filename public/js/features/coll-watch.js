@@ -11,7 +11,7 @@ const LK = 'cev:last';
 const lastGet = () => { try { return +localStorage.getItem(LK) || 0; } catch { return 0; } };
 const lastSet = (v) => { try { localStorage.setItem(LK, String(v)); } catch { /* */ } };
 const fin = () => !!(App.me && App.can && App.can.finance);
-const KIND = { exp: 'הוצאה', mark: 'נאסף', unmark: 'ביטול ״נאסף״', partial: 'נגבה חלקית', time: 'שינוי שעה', req: 'בקשה לשינוי סכום', approve: 'אושר שינוי סכום', reject: 'נדחתה בקשה' };
+const KIND = { over: 'נגבה יותר', exp: 'הוצאה', mark: 'נאסף', unmark: 'ביטול ״נאסף״', partial: 'נגבה חלקית', time: 'שינוי שעה', req: 'בקשה לשינוי סכום', approve: 'אושר שינוי סכום', reject: 'נדחתה בקשה' };
 const F = (n) => (Math.round((+n || 0) * 100) / 100).toLocaleString('he-IL', { maximumFractionDigits: 2 }) + ' ₪';
 const dmy = (d) => String(d || '').split('-').reverse().join('.');
 

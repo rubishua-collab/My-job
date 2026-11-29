@@ -213,11 +213,11 @@ r.post('/api/accounts/:id/entry', (req, res, { user, params, body }) => {
     const before = {}, after = {};
     if ('g' in nv) {
       const g0 = gOf(e), a1 = 'a' in nv ? nv.a : r2(num(e.a)), g = nv.g; delete nv.g;
-      if (g > a1) throw err(400, `הסכום שנגבה (${g}) גבוה מהסכום הצפוי (${a1}). אם הלקוח שילם יותר — תקן קודם את הסכום הצפוי.`);
-      if (g !== g0) { before.g = g0; after.g = g; if (g > 0) { e.s = 'נאסף'; if (g < a1) e.ga = g; else delete e.ga; } else { if (e.s === 'נאסף') e.s = ''; delete e.ga; } }
+      // סכום גבוה מהצפוי = הלקוח שילם יותר (״שולם מעבר למתוכנן״); הסכום הצפוי נשמר בנפרד
+      if (g !== g0) { before.g = g0; after.g = g; if (g > 0) { e.s = 'נאסף'; if (g !== a1) e.ga = g; else delete e.ga; } else { if (e.s === 'נאסף') e.s = ''; delete e.ga; } }
     }
     for (const k of Object.keys(nv)) { const old = e[k] ?? ''; if (String(old) !== String(nv[k])) { before[k] = old; after[k] = nv[k]; e[k] = nv[k]; if (nv[k] === '' && k !== 'n') delete e[k]; } }
-    if ('a' in after && !('g' in after) && e.ga != null && num(e.ga) >= num(e.a)) delete e.ga; // הסכום הצפוי ירד לסכום שנגבה — נגבה במלואו
+    if ('a' in after && !('g' in after) && e.ga != null && num(e.ga) === num(e.a)) delete e.ga; // הסכום הצפוי שווה לסכום שנגבה — נגבה במלואו
     if (!Object.keys(after).length) return { ok: true, version: d.version, entry: e, same: true };
     e.ed = { u: user.name, at: now() };
     d.data.updatedAt = now();

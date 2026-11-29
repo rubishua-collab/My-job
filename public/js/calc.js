@@ -125,7 +125,10 @@ export function calcWork(entries){
   rows.sort((x,y)=>(rank(x)-rank(y))||(rank(x)===0?timeMin(x.t)-timeMin(y.t):0)||(x.i-y.i));
   const noAns=rows.filter(r=>r.s===ST_NA), timed=rows.filter(r=>rank(r)===0), pass=rows.filter(r=>r.s===ST_PASS), noTime=rows.filter(r=>rank(r)===2), notGot=rows.filter(r=>r.s===ST_NOT), got=rows.filter(r=>r.s===ST_GOT);
   const total=sum(rows.map(r=>r.a)), gotTotal=sum(got.map(r=>r.ga!==null?r.ga:r.a)), notTotal=sum(notGot.map(r=>r.a));
-  return {rows,noAns,timed,pass,noTime,notGot,got,total,gotTotal,notTotal,left:r2(total-gotTotal),count:rows.length};
+  /* ״נשאר״ לפי כל לקוח: תשלום מעבר למתוכנן אצל לקוח אחד לא מקטין את מה שנשאר לגבות מאחרים; העודף נספר בנפרד (over) */
+  const gotOfR=r=>r.s===ST_GOT?(r.ga!==null?r.ga:r.a):0;
+  const left=r2(sum(rows.map(r=>Math.max(0,r.a-gotOfR(r))))), over=r2(sum(rows.map(r=>Math.max(0,gotOfR(r)-r.a))));
+  return {rows,noAns,timed,pass,noTime,notGot,got,total,gotTotal,notTotal,left,over,count:rows.length};
 }
 // מקור: שורה 2653
 export const wExpList=acc=>(acc.expenses||[]).filter(x=>x&&(x.n||x.a)).map(x=>({n:String(x.n||'').trim()||'(ללא שם)',a:num(x.a),c:cleanColl(x.c)}));

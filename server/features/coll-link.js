@@ -89,7 +89,7 @@ export async function register(ctx) {
       if (!W || W.deleted) throw err(404, 'רשימת האיסוף לא נמצאה');
       const data = JSON.parse(JSON.stringify(W.data)), e = (data.entries || []).find(z => z && z._k === x.key); if (!e) throw err(404, 'השורה כבר לא ברשימה');
       const A = JSON.parse(x.after || '{}'), before = { a: r2(num(e.a)), got: gotOf(e) };
-      if (ok) { e.a = r2(num(A.a)); if (e.ga != null && num(e.ga) >= e.a) delete e.ga; }
+      if (ok) { e.a = r2(num(A.a)); if (e.ga != null && num(e.ga) === e.a) delete e.ga; } // נגבה יותר מהמתוכנן החדש — נשאר כתשלום עודף
       delete e.areq; data.updatedAt = t;
       putDoc('accounts', W.id, data, { user, action: ok ? 'אישור שינוי סכום' : 'דחיית שינוי סכום', item: e.n + ' (' + e._k + ')', note: before.a + ' ← ' + A.a });
       db.prepare('UPDATE cev SET status=?, seen=1, seen_by=?, seen_at=? WHERE id=?').run(ok ? 'approved' : 'rejected', user.name, t, x.id);
@@ -129,11 +129,21 @@ export async function register(ctx) {
       if (body.op === 'mark') { e.s = ST_GOT; delete e.ga; e.by = '@'; e.mk = { u: who.name, at: t }; text = st0 === ST_GOT ? `${cn} תיקן לגבייה מלאה — הסכום שנגבה השתנה מ־${F(g0)} ל־${F(a)}, נותרו 0 ₪` : `${cn} דיווח על גבייה מלאה — תוכנן ${F(a)}, נגבה ${F(a)}, נותרו 0 ₪`; }
       else if (body.op === 'unmark') { if (st0 !== ST_GOT) return { ok: true, entry: pub(e), noop: true }; e.s = ''; delete e.ga; if (e.by === '@') delete e.by; e.mk = { u: who.name, at: t }; text = `${cn} ביטל את סימון ״נאסף״ (היה: נגבה ${F(g0)}) — ${F(a)} חזרו לגבייה`; }
       else if (body.op === 'partial') { // נגבה בפועל פחות מהמתוכנן; סכום שווה למתוכנן = נגבה במלואו
-        const v = r2(num(body.v)); if (!(v > 0)) throw err(400, 'כתוב כמה נגבה בפועל'); if (v > a) throw err(400, `הסכום שנגבה (${F(v)}) גבוה מהמתוכנן (${F(a)}). אם הלקוח שילם יותר — שלח ״בקשה לשינוי סכום״.`);
+        const v = r2(num(body.v)); if (!(v > 0)) throw err(400, 'כתוב כמה נגבה בפועל'); if (v > a) throw err(400, `הסכום שנגבה (${F(v)}) גבוה מהמתוכנן (${F(a)}). אם הלקוח שילם יותר — השתמש ב״נגבה יותר״.`);
         e.s = ST_GOT; e.by = '@'; e.mk = { u: who.name, at: t }; if (v === a) delete e.ga; else e.ga = v;
         const left = r2(a - v); kind = 'partial';
         text = st0 === ST_GOT ? `${cn} תיקן את הסכום שנגבה מ־${F(g0)} ל־${F(v)} — תוכנן ${F(a)}, נותרו ${F(left)}`
           : left > 0 ? `${cn} דיווח על גבייה חלקית — תוכנן ${F(a)}, נגבה ${F(v)}, נותרו ${F(left)}` : `${cn} דיווח על גבייה מלאה — תוכנן ${F(a)}, נגבה ${F(v)}, נותרו 0 ₪`;
+      }
+      else if (body.op === 'over') { // ״נגבה יותר״: הלקוח שילם יותר מהמתוכנן — הסכום המתוכנן נשמר בנפרד, הגבייה לפי מה שנגבה בפועל
+        const v = r2(num(body.v)); if (!(v > 0)) throw err(400, 'כתוב כמה נגבה בפועל');
+        if (v <= a) throw err(400, v === a ? 'זה בדיוק הסכום המתוכנן — סמן ✓ ״נאסף״' : 'הסכום נמוך מהמתוכנן — השתמש ב״נגבה חלקית״');
+        if (v > a * 20 + 100000) throw err(400, 'הסכום גבוה מאוד — בדוק את המספר');
+        e.s = ST_GOT; e.by = '@'; e.mk = { u: who.name, at: t }; e.ga = v; kind = 'over';
+        const ov = r2(v - a);
+        text = st0 === ST_GOT && g0 !== v ? `${cn} תיקן את הסכום שנגבה מ־${F(g0)} ל־${F(v)} — תוכנן ${F(a)}, שולם מעבר למתוכנן ${F(ov)}`
+          : `${cn} דיווח על גבייה מעבר למתוכנן — תוכנן ${F(a)}, נגבה ${F(v)}, שולם מעבר למתוכנן ${F(ov)}`;
+        if (st0 === ST_GOT && g0 === v) return { ok: true, entry: pub(e), noop: true };
       }
       else if (body.op === 'time') { const raw = String(body.v ?? '').trim(); const v = raw ? normTime(raw) : ''; if (raw && !v) throw err(400, 'השעה לא מובנת. כתוב למשל 09:30'); if (v === t0) return { ok: true, entry: pub(e), noop: true }; if (v) e.t = v; else delete e.t; text = `${cn} שינה את שעת האיסוף מ־${t0 || '—'} ל־${v || '—'}`; }
       else if (body.op === 'amountReq') { // לא משנה את הסכום — רק בקשה שממתינה לאישור המנהל
@@ -148,7 +158,7 @@ export async function register(ctx) {
       if (kind === 'req') e.areq = { ev: evId, a: after.a, reason, at: t };
       data.updatedAt = t; workId = W.id;
       const out = putDoc('accounts', W.id, data, { user: who, action: 'עדכון מדף הגבייה', item: e.n + ' (' + e._k + ')', note: text });
-      logAudit({ user: who, action: kind === 'mark' || kind === 'unmark' || kind === 'partial' ? 'שינוי סטטוס' : 'עריכת גבייה', col: 'accounts', doc_id: W.id, item: e._k, before: { s: before.s, a: before.a, t: before.t, ga: before.got }, after: { s: after.s ?? before.s, a: after.a, t: after.t ?? before.t, ga: after.got }, note: e.n });
+      logAudit({ user: who, action: kind === 'mark' || kind === 'unmark' || kind === 'partial' || kind === 'over' ? 'שינוי סטטוס' : 'עריכת גבייה', col: 'accounts', doc_id: W.id, item: e._k, before: { s: before.s, a: before.a, t: before.t, ga: before.got }, after: { s: after.s ?? before.s, a: after.a, t: after.t ?? before.t, ga: after.got }, note: e.n });
       return { ok: true, entry: pub(e), version: out.version, ev: evId };
     }));
     if (evId) ping(evId, workId);
