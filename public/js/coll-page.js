@@ -1,6 +1,6 @@
 // דף הגבייה של הגובה (נפתח מה-PDF או מהודעת הוואטסאפ): הרשימה שלו לתאריך, ממוינת לפי שעה.
 // סימון ״נאסף״ / ביטול, תיקון סכום ושעה — כל פעולה נשמרת מיד לפי המזהה של הלקוח (לא לפי המקום ברשימה).
-// בלי חיבור: הפעולה נשמרת בטלפון (״ממתין לשמירה״) ונשלחת שוב כשהחיבור חוזר, עם אותו מזהה פעולה — לא נרשמת פעמיים.
+// בלי חיבור: הפעולה נשמרת בטלפון (״ממתינה לסנכרון״) ונשלחת שוב כשהחיבור חוזר, עם אותו מזהה פעולה — לא נרשמת פעמיים.
 import { normTime, timeMin, r2, num } from './calc.js';
 
 const tok = decodeURIComponent((location.hash || '').slice(1));
@@ -74,8 +74,8 @@ async function flush() {
       const op = S.q[0]; status('', 'שומר…');
       let r, j = null;
       try { r = await fetch('/api/public/coll/' + encodeURIComponent(tok) + '/op', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(op) }); try { j = await r.json(); } catch { /* */ } }
-      catch { status('wait', 'ממתין לשמירה — אין חיבור. הפעולה תישמר כשהחיבור יחזור'); clearTimeout(retryT); retryT = setTimeout(flush, 8000); return; }
-      if (r.status >= 500) { status('wait', 'ממתין לשמירה — השרת לא זמין. ננסה שוב'); clearTimeout(retryT); retryT = setTimeout(flush, 8000); return; }
+      catch { status('wait', 'ממתינה לסנכרון — אין חיבור. הפעולה נשמרה בטלפון ותישלח פעם אחת כשהחיבור יחזור'); clearTimeout(retryT); retryT = setTimeout(flush, 8000); return; }
+      if (r.status >= 500) { status('wait', 'ממתינה לסנכרון — השרת לא זמין. ננסה שוב'); clearTimeout(retryT); retryT = setTimeout(flush, 8000); return; }
       S.q.shift(); saveQ();
       if (!r.ok) { status('err', 'לא נשמר: ' + ((j && j.error) || 'שגיאה')); await load(true); return; }
       if (j && j.entry) { const e = ent(j.entry._k); if (e && !S.q.some(x => x.key === e._k)) Object.keys(e).forEach(k => { if (!(k in j.entry)) delete e[k]; }), Object.assign(e, j.entry); }

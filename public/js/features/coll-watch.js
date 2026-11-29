@@ -27,7 +27,11 @@ const CSS = `#cev-toasts{position:fixed;top:calc(8px + env(safe-area-inset-top,0
 .cev-i.new{border-color:#c62828;box-shadow:inset 4px 0 0 #c62828;background:#fff7f7}.cev-i.req.new{border-color:#e08a00;box-shadow:inset 4px 0 0 #e08a00;background:#fffaf0}
 .cev-h{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-weight:700}.cev-h .num{color:var(--muted)}
 .cev-x{font-size:14px}.cev-v{font-size:13px;color:var(--muted)}.cev-b{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-.cev-hist .cev-i{background:var(--field)}`;
+.cev-hist .cev-i{background:var(--field)}
+.cev-i.hl{outline:3px solid var(--gold,#b8913f);outline-offset:1px}
+.cev-push{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}.cev-pbody{display:flex;flex-direction:column;gap:6px;margin-top:6px}.cev-ph{align-items:center;gap:6px;flex-wrap:nowrap}.cev-ph b{flex:1}
+.cev-push .cev-pb{display:flex;gap:6px;flex-wrap:wrap}.cev-push ul{margin:0;padding-inline-start:18px;font-size:14px}.cev-push ol{margin:4px 0;padding-inline-start:20px;font-size:14px}
+.cev-ps{font-size:13.5px;display:grid;grid-template-columns:auto 1fr;gap:2px 10px}.cev-ps b{font-weight:700}.cev-ps .y{color:var(--ok-fg,#1e7a3c)}.cev-ps .n{color:#c62828}`;
 let styled = false; const style = () => { if (styled) return; styled = true; const s = document.createElement('style'); s.textContent = CSS; document.head.appendChild(s); };
 
 // ---- התראות ----
@@ -35,8 +39,8 @@ function toastEv(x) {
   style();
   let box = document.getElementById('cev-toasts'); if (!box) { box = document.createElement('div'); box.id = 'cev-toasts'; box.setAttribute('aria-live', 'polite'); document.body.appendChild(box); }
   const t = document.createElement('div'); t.className = 'cev-t' + (x.kind === 'req' ? ' req' : ''); t.setAttribute('role', 'status'); t.dataset.ev = x.id;
-  t.innerHTML = `${esc(x.hh)} | ${esc(x.c)} | ${esc(x.n)} | ${esc(x.text)}<small>לחיצה פותחת את השורה של הלקוח</small>`;
-  t.onclick = () => { t.remove(); location.hash = '#/acc/' + encodeURIComponent(x.work) + '?hl=' + encodeURIComponent(x.key); };
+  t.innerHTML = `${esc(x.hh)} | ${esc(x.n)} | ${esc(x.text)}<small>לחיצה פותחת את השורה של הלקוח</small>`;
+  t.onclick = () => { t.remove(); location.hash = '#/acc/' + encodeURIComponent(x.work) + '?hl=' + encodeURIComponent(x.key) + '&ev=' + x.id; };
   box.prepend(t); while (box.children.length > 4) box.lastChild.remove();
   setTimeout(() => t.remove(), x.kind === 'req' ? 15000 : 9000);
 }
@@ -59,14 +63,22 @@ function offBar(show) { style(); let el = document.getElementById('cev-off'); if
 // ״מושהים״ מוצג רק כשהחיבור באמת תקוע — מנותק יותר מ-8 שניות בזמן שהמסך פתוח. מזעור קצר (למשל מעבר לוואטסאפ) לא מציג הודעה;
 // כשחוזרים — החיבור נפתח מחדש (app.js) ועדכונים שפוספסו מושלמים.
 let wasOff = false, offT = null;
-const goneOff = () => { wasOff = true; clearTimeout(offT); offT = setTimeout(() => { if (!document.hidden && fin() && (!App.liveOk || navigator.onLine === false)) offBar(true); }, 8000); };
-const backOn = () => { clearTimeout(offT); offBar(false); if (wasOff) { wasOff = false; pull(true); } };
+// ניסיונות החיבור החוזרים (כל כמה שניות) לא מאפסים את הספירה — אחרת ההודעה לא הייתה מופיעה בניתוק ארוך
+const goneOff = () => { wasOff = true; if (offT) return; offT = setTimeout(() => { offT = null; if (!document.hidden && fin() && (!App.liveOk || navigator.onLine === false)) offBar(true); }, 8000); };
+const stopT = () => { clearTimeout(offT); offT = null; };
+const backOn = () => { stopT(); offBar(false); if (wasOff) { wasOff = false; pull(true); } };
 window.addEventListener('live-state', (e) => { if (!fin()) return; if (!e.detail.ok) goneOff(); else backOn(); });
 window.addEventListener('offline', () => { if (fin()) goneOff(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(offT); offBar(false); } else if (fin()) { if (App.live && App.live.readyState === 1 && navigator.onLine !== false) backOn(); else goneOff(); pull(true); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { stopT(); offBar(false); } else if (fin()) { if (App.live && App.live.readyState === 1 && navigator.onLine !== false) backOn(); else goneOff(); pull(true); } });
 // החיבור חזר: אם ערוץ העדכונים החיים עדיין פתוח (לא נותק בפועל) — אין אירוע ״התחבר״, אז מסירים את ההודעה ומשלימים כאן
 window.addEventListener('online', () => { if (!fin()) return; setTimeout(() => { if (App.live && App.live.readyState === 1) { offBar(false); if (wasOff) { wasOff = false; pull(true); } } }, 1500); });
 setTimeout(() => onLive((e) => { if (e.col === 'cev') pull(false); }), 0); // אחרי שהאפליקציה סיימה להיטען (app.js)
+// התראת דחיפה הגיעה כשהתוכנה פתוחה — משלימים מיד; לחיצה על התראה — פותחים את העדכון המדויק
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
+  const m = e.data || {};
+  if (m.type === 'cev-push') pull(false);
+  if (m.type === 'cev-open' && m.url) { try { const u = new URL(m.url); if (u.origin === location.origin && u.hash) location.hash = u.hash; } catch { /* */ } pull(false); }
+});
 // בפתיחה: השלמת מה שקרה בזמן שהתוכנה הייתה סגורה
 let started = false;
 setInterval(() => { if (!started && fin()) { started = true; pull(true); } }, 700);
@@ -94,16 +106,21 @@ accountPanel('work', () => '', (ctx) => {
   style();
   const id = ctx.a.id;
   let box = ctx.view.querySelector('#cev-card');
-  if (!box) { box = document.createElement('div'); box.className = 'card cev-card no-print'; box.id = 'cev-card'; const k = ctx.view.querySelector('.kpis'); (k || ctx.view.firstElementChild).insertAdjacentElement(k ? 'beforebegin' : 'afterend', box); }
+  if (!box) { box = document.createElement('div'); box.className = 'card cev-card no-print'; box.id = 'cev-card'; box.innerHTML = '<div class="cev-main"></div><div class="cev-push" id="cev-push"></div>'; const k = ctx.view.querySelector('.kpis'); (k || ctx.view.firstElementChild).insertAdjacentElement(k ? 'beforebegin' : 'afterend', box); pushBox(box.querySelector('#cev-push')); }
+  const main = box.querySelector('.cev-main');
   const st = ctx.cev || (ctx.cev = { all: false });
   const load = async () => {
     if (!box.isConnected) { panels.delete(load); return; }
     let r; try { r = await get('/api/cev?work=' + encodeURIComponent(id) + '&limit=200'); } catch { return; }
     const L = r.items || [], shown = st.all ? L : L.filter((x, i) => !x.seen || i < 8);
-    box.innerHTML = `<div class="row sp"><h2>עדכוני גובים <span class="cev-n${r.unseen ? '' : ' z'}" aria-label="${r.unseen} עדכונים שטרם נבדקו">${r.unseen}</span></h2><span class="small muted">${r.unseen ? 'טרם נבדקו' : 'הכול נבדק'}</span></div>
+    main.innerHTML = `<div class="row sp"><h2>עדכוני גובים <span class="cev-n${r.unseen ? '' : ' z'}" aria-label="${r.unseen} עדכונים שטרם נבדקו">${r.unseen}</span></h2><span class="small muted">${r.unseen ? 'טרם נבדקו' : 'הכול נבדק'}</span></div>
       ${L.length ? `<div class="cev-list">${shown.map(itemHTML).join('')}</div>${L.length > shown.length ? `<button class="btn plain sm" type="button" data-call>הצג את כל ${L.length} העדכונים</button>` : ''}` : '<div class="small muted">אין עדיין עדכונים מדפי הגבייה של הגובים ברשימה הזו.</div>'}`;
+    // נפתח מהתראה: מדגישים את העדכון המדויק
+    const ev = new URLSearchParams((location.hash.split('?')[1] || '')).get('ev');
+    const it = ev && main.querySelector(`[data-cev="${window.CSS.escape(ev)}"]`);
+    if (it && st.hlEv !== ev) { st.hlEv = ev; it.classList.add('hl'); it.scrollIntoView({ block: 'center' }); }
   };
-  box.onclick = async (e) => {
+  main.onclick = async (e) => {
     const s1 = e.target.closest('[data-cseen]'); if (s1) { s1.disabled = true; try { await save('POST', '/api/cev/' + s1.dataset.cseen + '/seen', {}, { queue: false, label: 'בדקתי' }); } catch (x) { toast(x.message); } return load(); }
     const ok = e.target.closest('[data-cok]'), no = e.target.closest('[data-cno]');
     if (ok || no) { const b = ok || no; b.disabled = true; try { await save('POST', '/api/cev/' + b.dataset[ok ? 'cok' : 'cno'] + '/decide', { approve: !!ok, opId: uid() }, { queue: false, label: ok ? 'אישור שינוי סכום' : 'דחיית שינוי סכום' }); toast(ok ? 'השינוי אושר — הסכום המתוכנן עודכן' : 'הבקשה נדחתה — הסכום לא השתנה'); await ctx.reload(); } catch (x) { toast(x.message); b.disabled = false; } return; }
@@ -121,4 +138,82 @@ export async function rowHistory(workId, key, name) {
   const fromDesk = (au || []).filter(h => h.item === key && !/דף הגבייה/.test(h.user_name || '')).map(h => { const b = JSON.parse(h.before || '{}'), a = JSON.parse(h.after || '{}'); return { at: h.at, hh: new Date(h.at).toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }), who: h.user_name, text: a._e ? Object.keys(a).filter(k => k !== '_e').map(k => `${k}: ${b[k] ?? '—'} ← ${a[k]}`).join(' · ') : `${b.s || 'ממתין'} ← ${a.s || 'ממתין'}` }; });
   const all = (ev || []).map(x => ({ at: x.at, hh: x.hh, who: x.c, text: x.text + (x.kind === 'req' ? (x.status === 'pending' ? ' (ממתין לאישור)' : x.status === 'approved' ? ' (אושר)' : ' (נדחה)') : '') })).concat(fromDesk).sort((x, y) => x.at - y.at);
   s.el.querySelector('#cevh').innerHTML = all.length ? all.map(x => `<div class="cev-i"><div class="cev-h"><span class="num">${esc(x.hh)}</span><span>${esc(x.who || '')}</span></div><div class="cev-x">${esc(x.text)}</div></div>`).join('') : '<div class="small muted">אין עדיין שינויים בשורה הזו</div>';
+}
+
+// ---- התראות לטלפון (Web Push) — גם כשהתוכנה סגורה או האייפון נעול ----
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => !!(window.navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
+const supported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const keyBytes = (k) => { const b = atob(k.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((k.length + 3) % 4)); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+async function curSub() { if (!supported()) return null; try { const reg = await navigator.serviceWorker.ready; return await reg.pushManager.getSubscription(); } catch { return null; } }
+async function subscribe() {
+  const reg = await navigator.serviceWorker.ready;
+  const { key } = await get('/api/push/key');
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && sub.options && sub.options.applicationServerKey && b64u(sub.options.applicationServerKey) !== key) { await sub.unsubscribe().catch(() => {}); sub = null; } // מפתח השרת השתנה
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+  await save('POST', '/api/push/sub', { sub: sub.toJSON(), ua: navigator.userAgent }, { queue: false, label: 'הפעלת התראות' });
+  return sub;
+}
+// בכל פתיחה: אם ההתראות כבר מאושרות במכשיר — מוודאים שהשרת מכיר אותו (למשל אחרי שחזור גיבוי)
+let synced = false;
+setInterval(async () => { if (synced || !fin() || !supported() || Notification.permission !== 'granted') return; synced = true; try { if (await curSub()) await subscribe(); } catch { /* */ } }, 1500);
+
+function pushBox(el) {
+  let msg = '', busyP = false, open = false;
+  // שורה מקופלת בגובה קבוע (לא מזיזה את הרשימה כשהמצב נטען); לחיצה — פותחת את מצב ההרשאה והכפתורים
+  el.innerHTML = '<div class="row sp cev-ph"><b>התראות גובים בטלפון</b><span class="cev-pst small muted">…</span><button class="btn plain sm" type="button" data-pexp aria-expanded="false">הגדרות התראות</button></div><div class="cev-pbody" hidden></div>';
+  const head = el.querySelector('.cev-pst'), body = el.querySelector('.cev-pbody');
+  const yes = (v, a, b) => `<span class="${v ? 'y' : 'n'}">${v ? a : b}</span>`;
+  const draw = async () => {
+    if (!el.isConnected) return;
+    const sup = supported(), ios = isIOS(), sa = standalone(), perm = 'Notification' in window ? Notification.permission : 'unsupported';
+    const sub = await curSub();
+    let srv = null; try { srv = await get('/api/push/status' + (sub ? '?endpoint=' + encodeURIComponent(sub.endpoint) : '')); } catch { /* */ }
+    const on = !!(sub && srv && srv.here && perm === 'granted');
+    head.innerHTML = `<span class="pill ${on ? 'ok' : 'warn'}">${on ? 'פועלות במכשיר הזה' : 'כבויות במכשיר הזה'}</span>`;
+    el.querySelector('[data-pexp]').setAttribute('aria-expanded', String(open)); body.hidden = !open;
+    if (!open) return;
+    const permT = perm === 'granted' ? yes(true, 'אושרה') : perm === 'denied' ? yes(false, '', 'נחסמה') : perm === 'default' ? '<span>טרם אושרה</span>' : yes(false, '', 'לא נתמכת במכשיר הזה');
+    const steps = ios && !sa ? `<div class="note warn"><b>באייפון צריך לפתוח את התוכנה מהמסך הבית כדי לקבל התראות:</b><ol>
+        <li>פתח את התוכנה בספארי.</li><li>לחץ על כפתור השיתוף (ריבוע עם חץ למעלה).</li><li>בחר ״הוסף למסך הבית״ ולחץ ״הוסף״.</li>
+        <li>סגור את ספארי ופתח את ״חשבון בוקר״ מהאייקון במסך הבית.</li><li>היכנס לאיסוף יום ולחץ כאן ״הפעל התראות גובים בטלפון״, ואז ״אפשר״.</li></ol>נדרש iOS 16.4 ומעלה.</div>`
+      : perm === 'denied' ? `<div class="note err"><b>ההתראות נחסמו במכשיר.</b> כדי לאפשר: ${ios ? 'הגדרות ← התראות ← ״חשבון בוקר״ ← הפעל ״אפשר התראות״' : 'בהגדרות האתר בדפדפן ← התראות ← אפשר'}, ואז חזור לכאן ולחץ שוב.</div>`
+        : !sup ? `<div class="note warn">הדפדפן הזה לא תומך בהתראות דחיפה.${ios ? ' עדכן את האייפון ל-iOS 16.4 ומעלה ופתח את התוכנה מהמסך הבית.' : ''}</div>` : '';
+    body.innerHTML = `<div class="cev-ps" aria-label="מצב ההרשאה בפועל">
+        <span>תמיכה בדפדפן:</span>${yes(sup, 'כן', 'לא')}
+        ${ios ? `<span>פתוח מהמסך הבית:</span>${yes(sa, 'כן', 'לא')}` : ''}
+        <span>הרשאת התראות:</span>${permT}
+        <span>המכשיר רשום בשרת:</span>${srv ? yes(srv.here, 'כן', 'לא') + (srv.devices ? ` <span class="muted">(${srv.devices} מכשירים שלך)</span>` : '') : '<span class="muted">לא ידוע (אין חיבור)</span>'}
+        ${srv && srv.last ? `<span>התראה אחרונה:</span>${srv.last.ok ? `<span class="y">${esc(srv.last.hh)} — נמסרה לשירות ההתראות ✓</span>` : `<span class="n">${esc(srv.last.hh)} — נכשלה${srv.last.status ? ' (' + srv.last.status + ')' : ''}${srv.last.error ? ': ' + esc(srv.last.error) : ''}</span>`}` : ''}
+      </div>${steps}
+      <div class="cev-pb"><button class="btn sm" type="button" data-pon ${!sup || (ios && !sa) || perm === 'denied' ? 'disabled' : ''}>${on ? 'הפעל מחדש התראות גובים בטלפון' : 'הפעל התראות גובים בטלפון'}</button>
+        <button class="btn ghost sm" type="button" data-ptest ${on ? '' : 'disabled'}>שלח התראת ניסיון</button>
+        ${on ? '<button class="btn plain sm" type="button" data-poff>כבה במכשיר הזה</button>' : ''}</div>
+      <div class="small muted">גם כשההתראות כבויות או מתעכבות — כל מה שטרם סימנת ״בדקתי״ מופיע למעלה ב״עדכוני גובים״.</div>
+      ${msg ? `<div class="small" role="status" id="cev-pmsg">${esc(msg)}</div>` : ''}`;
+  };
+  el.onclick = async (e) => {
+    if (e.target.closest('[data-pexp]')) { open = !open; return draw(); }
+    if (busyP) return;
+    if (e.target.closest('[data-pon]')) {
+      busyP = true;
+      // באייפון בקשת ההרשאה חייבת להיות הדבר הראשון אחרי הלחיצה
+      const p = 'Notification' in window ? Notification.requestPermission() : Promise.resolve('denied');
+      try { const perm = await p; if (perm !== 'granted') { msg = perm === 'denied' ? 'ההרשאה נחסמה — ראה את השלבים למעלה' : 'לא אושרה הרשאה להתראות'; } else { await subscribe(); msg = 'ההתראות הופעלו במכשיר הזה ✓ — לחץ ״שלח התראת ניסיון״ כדי לבדוק'; } }
+      catch (x) { msg = 'ההפעלה נכשלה: ' + (x.message || x); } finally { busyP = false; draw(); }
+    }
+    if (e.target.closest('[data-ptest]')) {
+      busyP = true; msg = 'שולח…'; draw();
+      try { const sub = await curSub(); const r = await save('POST', '/api/push/test', { endpoint: sub ? sub.endpoint : '' }, { queue: false, label: 'התראת ניסיון' }); msg = r.sent ? 'התראת ניסיון נשלחה ✓ — היא אמורה להופיע בטלפון תוך כמה שניות (גם אם התוכנה סגורה)' : 'השליחה נכשלה: ' + ((r.results || [])[0]?.error || 'שגיאה'); }
+      catch (x) { msg = x.message; } finally { busyP = false; draw(); }
+    }
+    if (e.target.closest('[data-poff]')) {
+      busyP = true;
+      try { const sub = await curSub(); if (sub) { await save('POST', '/api/push/unsub', { endpoint: sub.endpoint }, { queue: false, label: 'כיבוי התראות' }).catch(() => {}); await sub.unsubscribe(); } msg = 'ההתראות כובו במכשיר הזה'; }
+      catch (x) { msg = x.message; } finally { busyP = false; draw(); }
+    }
+  };
+  draw();
 }

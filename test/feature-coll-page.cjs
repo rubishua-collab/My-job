@@ -73,9 +73,9 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     await o.reload(); await o.waitForSelector('.wgcard[data-wg="רפי"]');
     const g = (await o.locator('.wgcard[data-wg="רפי"] .grid > div b').allInnerTexts()).map(numOf); assert.deepStrictEqual(g.slice(0, 3), [1400, 0, 1400]);
   });
-  await step('בלי חיבור: ״ממתין לשמירה״, ואחרי שהחיבור חוזר — נשמר פעם אחת ״נשמר ✓״', async () => {
+  await step('בלי חיבור: ״ממתינה לסנכרון״, ואחרי שהחיבור חוזר — נשמר פעם אחת ״נשמר ✓״', async () => {
     await cctx.setOffline(true); await c.click('[data-ck="B"]');
-    await c.waitForFunction(() => /ממתין לשמירה/.test(document.querySelector('#cp-st')?.textContent || ''));
+    await c.waitForFunction(() => /ממתינה לסנכרון/.test(document.querySelector('#cp-st')?.textContent || ''));
     assert.strictEqual(await c.getAttribute('[data-ck="B"]', 'aria-checked'), 'true'); assert.ok(!(await ent('B')).s);
     await cctx.setOffline(false); await saved(); assert.strictEqual((await ent('B')).s, 'נאסף');
     const h = (await api('GET', `/api/accounts/${W}/history`)).filter(x => x.item === 'B' && x.action === 'שינוי סטטוס'); assert.strictEqual(h.length, 1);

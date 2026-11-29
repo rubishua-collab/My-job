@@ -99,20 +99,21 @@ export async function register(ctx) {
       const e = (data.entries || []).find(x => x && x._k === body.key);
       if (!e || collKey(cleanColl(e.c)) !== k) throw err(404, 'השורה לא נמצאה ברשימה שלך (אולי הועברה לגובה אחר). רענן את הדף.');
       const t = now(), a = r2(num(e.a)), g0 = gotOf(e), st0 = normStatus(e.s) || '', t0 = normTime(e.t) || '';
-      const before = { s: st0, a, got: g0, t: t0 }; let text = '', kind = body.op, reason = '', status = '', after;
-      if (body.op === 'mark') { e.s = ST_GOT; delete e.ga; e.by = '@'; e.mk = { u: who.name, at: t }; text = st0 === ST_GOT ? `תיקון: נגבה במלואו ${F(a)} (קודם: ${F(g0)}).` : `סומן ״נאסף״ — נגבו ${F(a)}.`; }
-      else if (body.op === 'unmark') { if (st0 !== ST_GOT) return { ok: true, entry: pub(e), noop: true }; e.s = ''; delete e.ga; if (e.by === '@') delete e.by; e.mk = { u: who.name, at: t }; text = `בוטל ״נאסף״ (היה: נגבו ${F(g0)}). ${F(a)} חזרו לגבייה.`; }
+      const cn = L.data.c; const before = { s: st0, a, got: g0, t: t0 }; let text = '', kind = body.op, reason = '', status = '', after;
+      if (body.op === 'mark') { e.s = ST_GOT; delete e.ga; e.by = '@'; e.mk = { u: who.name, at: t }; text = st0 === ST_GOT ? `${cn} תיקן לגבייה מלאה — הסכום שנגבה השתנה מ־${F(g0)} ל־${F(a)}, נותרו 0 ₪` : `${cn} דיווח על גבייה מלאה — תוכנן ${F(a)}, נגבה ${F(a)}, נותרו 0 ₪`; }
+      else if (body.op === 'unmark') { if (st0 !== ST_GOT) return { ok: true, entry: pub(e), noop: true }; e.s = ''; delete e.ga; if (e.by === '@') delete e.by; e.mk = { u: who.name, at: t }; text = `${cn} ביטל את סימון ״נאסף״ (היה: נגבה ${F(g0)}) — ${F(a)} חזרו לגבייה`; }
       else if (body.op === 'partial') { // נגבה בפועל פחות מהמתוכנן; סכום שווה למתוכנן = נגבה במלואו
         const v = r2(num(body.v)); if (!(v > 0)) throw err(400, 'כתוב כמה נגבה בפועל'); if (v > a) throw err(400, `הסכום שנגבה (${F(v)}) גבוה מהמתוכנן (${F(a)}). אם הלקוח שילם יותר — שלח ״בקשה לשינוי סכום״.`);
         e.s = ST_GOT; e.by = '@'; e.mk = { u: who.name, at: t }; if (v === a) delete e.ga; else e.ga = v;
         const left = r2(a - v); kind = 'partial';
-        text = (st0 === ST_GOT ? `תיקון: נגבו ${F(v)} מתוך ${F(a)} (קודם: ${F(g0)}).` : `נגבו ${F(v)} מתוך ${F(a)}.`) + (left > 0 ? ` נותרו ${F(left)} לגבייה.` : ' נגבה במלואו.');
+        text = st0 === ST_GOT ? `${cn} תיקן את הסכום שנגבה מ־${F(g0)} ל־${F(v)} — תוכנן ${F(a)}, נותרו ${F(left)}`
+          : left > 0 ? `${cn} דיווח על גבייה חלקית — תוכנן ${F(a)}, נגבה ${F(v)}, נותרו ${F(left)}` : `${cn} דיווח על גבייה מלאה — תוכנן ${F(a)}, נגבה ${F(v)}, נותרו 0 ₪`;
       }
-      else if (body.op === 'time') { const raw = String(body.v ?? '').trim(); const v = raw ? normTime(raw) : ''; if (raw && !v) throw err(400, 'השעה לא מובנת. כתוב למשל 09:30'); if (v === t0) return { ok: true, entry: pub(e), noop: true }; if (v) e.t = v; else delete e.t; text = `שעת האיסוף שונתה מ-${t0 || '—'} ל-${v || '—'}.`; }
+      else if (body.op === 'time') { const raw = String(body.v ?? '').trim(); const v = raw ? normTime(raw) : ''; if (raw && !v) throw err(400, 'השעה לא מובנת. כתוב למשל 09:30'); if (v === t0) return { ok: true, entry: pub(e), noop: true }; if (v) e.t = v; else delete e.t; text = `${cn} שינה את שעת האיסוף מ־${t0 || '—'} ל־${v || '—'}`; }
       else if (body.op === 'amountReq') { // לא משנה את הסכום — רק בקשה שממתינה לאישור המנהל
         const v = r2(num(body.v)); if (!(v > 0)) throw err(400, 'כתוב את הסכום המבוקש'); if (v === a) throw err(400, 'זה כבר הסכום המתוכנן');
         reason = String(body.reason || '').trim().slice(0, 300); if (!reason) throw err(400, 'כתוב סיבה לבקשה');
-        kind = 'req'; status = 'pending'; text = `בקשה לשינוי סכום: ${F(a)} ← ${F(v)}. סיבה: ${reason}`;
+        kind = 'req'; status = 'pending'; text = `${cn} ביקש לשנות את הסכום המתוכנן מ־${F(a)} ל־${F(v)} — ממתין לאישורך. סיבה: ${reason}`;
         after = { a: v };
       }
       else throw err(400, 'פעולה לא מוכרת');
