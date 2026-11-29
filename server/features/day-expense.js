@@ -58,9 +58,8 @@ export async function register(ctx) {
     }));
   });
 
-  r.post('/api/day-expense', (req, res, { user, body }) => {
-    need(can.finance(user), 'רק בעלים או מנהל יכולים לרשום הוצאה');
-    return tx(() => once(body.opId, user, () => {
+  // רישום הוצאה של גובה (בתוך טרנזקציה): ברשימת האיסוף של התאריך + עותק מקושר בחשבון הגובים. משמש גם את דף הגבייה של הגובה (coll-link.js)
+  const addDayExpense = (body, user) => {
       const date = ISO.test(body.date || '') ? body.date : null; if (!date) throw err(400, 'חסר תאריך');
       const c = cleanColl(body.c); if (!c || c === CHANGE || c === NOC_SP) throw err(400, 'בחר גובה מהרשימה');
       const a = r2(num(body.a)); if (!(a > 0)) throw err(400, 'חסר סכום להוצאה');
@@ -87,6 +86,10 @@ export async function register(ctx) {
         putDoc('accounts', C.id, data, { user, action: 'הוספת הוצאה', item: c + ' · ' + n, note: a + ' ₪' }); collId = C.id;
       }
       return { ok: true, workId, created, collId, expense: x };
-    }));
+  };
+  ctx.addDayExpense = addDayExpense;
+  r.post('/api/day-expense', (req, res, { user, body }) => {
+    need(can.finance(user), 'רק בעלים או מנהל יכולים לרשום הוצאה');
+    return tx(() => once(body.opId, user, () => addDayExpense(body, user)));
   });
 }

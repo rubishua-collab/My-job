@@ -11,7 +11,7 @@ const LK = 'cev:last';
 const lastGet = () => { try { return +localStorage.getItem(LK) || 0; } catch { return 0; } };
 const lastSet = (v) => { try { localStorage.setItem(LK, String(v)); } catch { /* */ } };
 const fin = () => !!(App.me && App.can && App.can.finance);
-const KIND = { mark: 'נאסף', unmark: 'ביטול ״נאסף״', partial: 'נגבה חלקית', time: 'שינוי שעה', req: 'בקשה לשינוי סכום', approve: 'אושר שינוי סכום', reject: 'נדחתה בקשה' };
+const KIND = { exp: 'הוצאה', mark: 'נאסף', unmark: 'ביטול ״נאסף״', partial: 'נגבה חלקית', time: 'שינוי שעה', req: 'בקשה לשינוי סכום', approve: 'אושר שינוי סכום', reject: 'נדחתה בקשה' };
 const F = (n) => (Math.round((+n || 0) * 100) / 100).toLocaleString('he-IL', { maximumFractionDigits: 2 }) + ' ₪';
 const dmy = (d) => String(d || '').split('-').reverse().join('.');
 
@@ -89,7 +89,7 @@ function refreshPanels() { panels.forEach(f => { try { f(); } catch { /* */ } })
 function itemHTML(x) {
   const pend = x.kind === 'req' && x.status === 'pending';
   const bv = x.before || {}, av = x.after || {};
-  const vals = x.kind === 'time' ? `קודם: ${esc(bv.t || '—')} · חדש: ${esc(av.t || '—')}`
+  const vals = x.kind === 'exp' ? `סכום: ${F(av.a)} · תיאור: ${esc(av.n || '')}` : x.kind === 'time' ? `קודם: ${esc(bv.t || '—')} · חדש: ${esc(av.t || '—')}`
     : x.kind === 'req' ? `סכום קודם: ${F(bv.a)} · מבוקש: ${F(av.a)}${x.reason ? ' · סיבה: ' + esc(x.reason) : ''}`
       : (x.kind === 'approve' || x.kind === 'reject') ? `על ידי ${esc(x.by)}`
         : `קודם: ${bv.s === 'נאסף' ? 'נגבו ' + F(bv.got) : 'ממתין'} · חדש: ${av.s === 'נאסף' ? 'נגבו ' + F(av.got) + ' מתוך ' + F(av.a) : 'ממתין (' + F(av.a) + ')'}`;

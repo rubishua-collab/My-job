@@ -28,7 +28,7 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
   const cctx = await b.newContext({ ...devices['iPhone 13'], locale: 'he-IL' }); // הטלפון של הגובה — בלי כניסה
   let c = await cctx.newPage(); c.on('pageerror', e => errs.push('coll: ' + e.message));
   const order = () => c.locator('.cp-row').evaluateAll(rs => rs.map(r => r.dataset.k));
-  const sum = async () => (await c.locator('.cp-sum b').allInnerTexts()).map(numOf);
+  const sum = async () => (await c.locator('.cp-sum:not(.cp-sum2) b').allInnerTexts()).map(numOf);
   const saved = () => c.waitForFunction(() => document.querySelector('#cp-st')?.textContent === 'נשמר ✓', null, { timeout: 10000 });
   let LINK;
 

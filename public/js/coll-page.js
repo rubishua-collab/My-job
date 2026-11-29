@@ -5,7 +5,8 @@ import { normTime, timeMin, r2, num } from './calc.js';
 
 const tok = decodeURIComponent((location.hash || '').slice(1));
 const QK = 'clq:' + tok;
-const S = { c: '', date: '', es: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '' };
+const S = { c: '', date: '', es: [], x: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '', xf: false, xd: { a: '', n: '' }, xerr: '', xmsg: '' };
+const hhNow = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => (Math.round((+n || 0) * 100) / 100).toLocaleString('he-IL', { maximumFractionDigits: 2 });
@@ -18,6 +19,8 @@ const saveQ = () => { try { localStorage.setItem(QK, JSON.stringify(S.q)); } cat
 function status(cls, text) { const el = $('#cp-st'); if (!el) return; el.hidden = !text; el.className = 'cp-st ' + (cls || ''); el.textContent = text || ''; }
 const ent = (k) => S.es.find(e => e._k === k);
 function applyLocal(op) {
+  // הוצאה שעוד לא אושרה בשרת — מוצגת מיד ברשימה (״ממתינה לסנכרון״), פעם אחת לכל פעולה
+  if (op.op === 'expense') { if (!S.x.some(x => x._op === op.opId)) S.x.push({ _k: 'tmp:' + op.opId, _op: op.opId, n: op.n, a: r2(num(op.a)), t: op.t || hhNow(), pending: true }); return; }
   const e = ent(op.key); if (!e) return;
   if (op.op === 'mark') { e.s = GOT; delete e.ga; }
   else if (op.op === 'unmark') { e.s = ''; delete e.ga; }
@@ -31,7 +34,9 @@ function sorted() {
 }
 function totals() {
   const exp = r2(S.es.reduce((s, e) => s + num(e.a), 0)), got = r2(S.es.reduce((s, e) => s + (e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0), 0));
-  return { exp, got, left: r2(exp - got), n: S.es.length, nGot: S.es.filter(e => e.s === GOT).length };
+  const xp = r2(S.x.reduce((s, x) => s + num(x.a), 0));
+  // נטו למסירה = מה שנאסף בפועל (כולל גביות חלקיות) פחות ההוצאות של הגובה באותו יום. ״נשאר״ = מה שהלקוחות עוד צריכים לשלם
+  return { exp, got, left: r2(exp - got), xp, net: r2(got - xp), n: S.es.length, nGot: S.es.filter(e => e.s === GOT).length };
 }
 const gotOf = (e) => e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0;
 function rowHTML(e) {
@@ -57,13 +62,42 @@ function render() {
   const root = $('#cp'); if (!root) return;
   if (S.state === 'err') { root.innerHTML = `<div class="cp-hd"><h1>דף הגבייה</h1></div><div class="note err" style="margin-top:12px">${esc(S.err)}</div>`; return; }
   const T = totals(), list = sorted(), y = window.scrollY;
+  const ae = document.activeElement, fid = ae && (ae.id === 'cp-xa' || ae.id === 'cp-xn') ? ae.id : '', sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
   root.innerHTML = `<div class="cp-hd"><h1>${esc(S.c)}</h1><div class="d">דף הגבייה · ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
-    <div class="cp-sum"><div><span>סה״כ לגבייה</span><b>${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b>${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b>${fmt(T.left)} ₪</b></div></div>
+    <div class="cp-sum"><div><span>סה״כ לגבייה</span><b id="cp-s-exp">${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b id="cp-s-got">${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b id="cp-s-left">${fmt(T.left)} ₪</b></div></div>
+    ${xpHTML(T)}
     <div class="cp-list">${list.map(rowHTML).join('') || '<div class="empty">אין לקוחות ברשימה</div>'}</div>
     <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ במלואו (לחיצה נוספת מבטלת). ״נגבה חלקית״ — כשהתקבל פחות מהמתוכנן. לחיצה על השעה — תיקון השעה. לחיצה על הסכום — בקשה לשינוי הסכום (המשרד מאשר).</p>`;
   window.scrollTo(0, y);
+  if (fid) { const i = document.getElementById(fid); if (i) { i.focus(); try { i.setSelectionRange(sel[0], sel[1]); } catch { /* */ } } }
   if (S.edit) { const i = $('#cp-in'); if (i) { i.focus(); try { i.setSelectionRange(0, i.value.length); } catch { /* */ } } }
 }
+// ״＋ הוסף הוצאה״ וטופס ההוצאה (באותו דף), ״ההוצאות שלי״, סה״כ הוצאות ונטו למסירה
+function xpHTML(T) {
+  const form = !S.xf ? `<button type="button" class="btn ghost cp-xadd" data-xopen>＋ הוסף הוצאה</button>`
+    : `<form class="cp-xf" id="cp-xf" novalidate><b>הוצאה חדשה</b>
+        <div class="cp-xr"><label class="small">סכום בש״ח<input class="in num" id="cp-xa" name="a" inputmode="decimal" autocomplete="off" required value="${esc(S.xd.a)}" placeholder="0"></label>
+        <label class="small cp-xn">תיאור ההוצאה<input class="in" id="cp-xn" name="n" autocomplete="off" maxlength="80" required value="${esc(S.xd.n)}" placeholder="למשל דלק או חניה"></label></div>
+        ${S.xerr ? `<div class="cp-err" role="alert">${esc(S.xerr)}</div>` : ''}${S.xmsg ? `<div class="cp-xok" role="status">${esc(S.xmsg)}</div>` : ''}
+        <div class="row"><button type="submit" class="btn" data-xsave>שמור הוצאה</button><button type="button" class="btn ghost" data-xclose>סגור</button></div></form>`;
+  const list = S.x.slice().sort((x, y) => String(x.t).localeCompare(String(y.t)));
+  return `<section class="cp-x" aria-label="ההוצאות שלי">${form}
+    <h2 class="cp-xh">ההוצאות שלי</h2>
+    ${list.length ? `<div class="cp-xl">${list.map(x => `<div class="cp-xi${x.pending ? ' pend' : ''}"><span class="num">${esc(x.t)}</span><span class="cp-xd">${esc(x.n)}${x.pending ? ' <small>ממתינה לסנכרון</small>' : ''}</span><b class="num">${fmt(x.a)} ₪</b></div>`).join('')}</div>` : '<div class="small muted">עוד לא נרשמו הוצאות היום</div>'}
+    <div class="cp-sum cp-sum2"><div><span>סה״כ הוצאות</span><b id="cp-s-xp">${fmt(T.xp)} ₪</b></div><div class="g"><span>נטו למסירה</span><b id="cp-s-net">${fmt(T.net)} ₪</b></div></div></section>`;
+}
+function saveExpense() {
+  const a = r2(num(S.xd.a)), n = String(S.xd.n || '').trim();
+  if (!S.xd.a && !n && S.xlast && Date.now() - S.xlast < 1500) return; // לחיצה כפולה על ״שמור הוצאה״ — ההוצאה כבר נשמרה פעם אחת
+  S.xmsg = '';
+  if (!(a > 0)) { S.xerr = 'כתוב את סכום ההוצאה בש״ח, למשל 60'; render(); return focusX('cp-xa'); }
+  if (!n) { S.xerr = 'כתוב תיאור להוצאה, למשל דלק או חניה'; render(); return focusX('cp-xn'); }
+  S.xerr = ''; S.xd = { a: '', n: '' }; // השדות מתנקים והטופס נשאר פתוח — אפשר להזין הוצאה נוספת ברצף
+  S.xmsg = `שומר הוצאה: ${n} ${fmt(a)} ₪…`;
+  S.xlast = Date.now(); push({ op: 'expense', a, n, t: hhNow() });
+  focusX('cp-xa');
+}
+const focusX = (id) => { const i = document.getElementById(id); if (i) i.focus(); };
 function push(op) { op.opId = uid(); S.q.push(op); saveQ(); applyLocal(op); render(); flush(); }
 
 let retryT = null;
@@ -78,6 +112,7 @@ async function flush() {
       if (r.status >= 500) { status('wait', 'ממתינה לסנכרון — השרת לא זמין. ננסה שוב'); clearTimeout(retryT); retryT = setTimeout(flush, 8000); return; }
       S.q.shift(); saveQ();
       if (!r.ok) { status('err', 'לא נשמר: ' + ((j && j.error) || 'שגיאה')); await load(true); return; }
+      if (op.op === 'expense' && j && j.expense) { S.x = S.x.filter(x => x._op !== op.opId && x._k !== j.expense._k).concat([j.expense]); S.xmsg = `ההוצאה נשמרה ✓ — ${j.expense.n} ${fmt(j.expense.a)} ₪`; }
       if (j && j.entry) { const e = ent(j.entry._k); if (e && !S.q.some(x => x.key === e._k)) Object.keys(e).forEach(k => { if (!(k in j.entry)) delete e[k]; }), Object.assign(e, j.entry); }
     }
     status('ok', 'נשמר ✓'); render();
@@ -89,7 +124,7 @@ async function load(silent) {
   try { r = await fetch('/api/public/coll/' + encodeURIComponent(tok), { cache: 'no-store' }); j = await r.json(); }
   catch { if (!S.es.length) { S.state = 'err'; S.err = 'אין חיבור לאינטרנט. נסה שוב כשיש קליטה.'; render(); } return; }
   if (!r.ok) { S.state = 'err'; S.err = (j && j.error) || 'הקישור לא תקף'; return render(); }
-  S.state = 'on'; S.c = j.c; S.date = j.date; S.es = j.entries; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
+  S.state = 'on'; S.c = j.c; S.date = j.date; S.es = j.entries; S.x = j.exp || []; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
   document.title = 'דף הגבייה · ' + j.c;
   S.q = loadQ(); S.q.forEach(applyLocal); // פעולות שעוד לא נשמרו — מוצגות מיד
   render(); if (S.q.length) flush(); else if (!silent) status('', '');
@@ -102,7 +137,10 @@ function commitEdit() {
   else if (E.f === 'p') { const g = r2(num(v)), a = r2(num(e.a)); E.v = v; if (!(g > 0) || g > a) { E.err = g > a ? 'הסכום גבוה מהמתוכנן. אם הלקוח שילם יותר — שלח ״בקשה לשינוי סכום״ (לחיצה על הסכום)' : 'כתוב כמה נגבה בפועל'; return render(); } S.edit = null; if (e.s === GOT && gotOf(e) === g) return render(); push({ key: E.key, op: 'partial', v: g }); }
   else { const t = v ? normTime(v) : ''; if (v && !t) { E.v = v; E.err = 'כתוב שעה בפורמט 24 שעות, למשל 09:30'; return render(); } S.edit = null; if (t !== (e.t || '')) push({ key: E.key, op: 'time', v: t }); else render(); }
 }
+document.addEventListener('submit', (ev) => { if (ev.target.id === 'cp-xf') { ev.preventDefault(); saveExpense(); } });
 document.addEventListener('click', (ev) => {
+  if (ev.target.closest('[data-xopen]')) { S.xf = true; S.xerr = ''; S.xmsg = ''; render(); return focusX('cp-xa'); }
+  if (ev.target.closest('[data-xclose]')) { S.xf = false; S.xerr = ''; S.xmsg = ''; render(); return; }
   const ck = ev.target.closest('[data-ck]'); if (ck) { const e = ent(ck.dataset.ck); if (e) push({ key: e._k, op: e.s === GOT ? 'unmark' : 'mark' }); return; }
   const et = ev.target.closest('[data-et]'); if (et) return startEdit(et.dataset.et, 't');
   const ea = ev.target.closest('[data-ea]'); if (ea) return startEdit(ea.dataset.ea, 'a');
@@ -114,9 +152,10 @@ document.addEventListener('click', (ev) => {
 });
 document.addEventListener('keydown', (ev) => { if (ev.target.id !== 'cp-in') return; if (ev.key === 'Enter') { ev.preventDefault(); commitEdit(); } else if (ev.key === 'Escape') { S.edit = null; render(); } });
 // שעה בפורמט 24 שעות: ״0930״ → ״09:30״ בזמן ההקלדה
+document.addEventListener('input', (ev) => { if (ev.target.id === 'cp-xa') { S.xd.a = ev.target.value; return; } if (ev.target.id === 'cp-xn') { S.xd.n = ev.target.value; return; } });
 document.addEventListener('input', (ev) => { if (ev.target.id === 'cp-in' && S.edit && S.edit.f === 'p') { const c = $('#cp-calc'); if (c) c.textContent = calcTxt(ent(S.edit.key) || {}, ev.target.value); return; } if (ev.target.id !== 'cp-in' || !S.edit || S.edit.f !== 't') return; const d = ev.target.value.replace(/\D/g, '').slice(0, 4); ev.target.value = d.length > 2 ? d.slice(0, 2) + ':' + d.slice(2) : d; });
 window.addEventListener('online', flush);
 setInterval(() => { if (S.q.length) flush(); }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !S.edit && !S.q.length) load(true); });
-setInterval(() => { if (!document.hidden && !S.edit && !S.hist && !S.q.length && !S.busy) load(true); }, 30000); // אישור / דחייה של בקשה במשרד מתעדכנים גם בדף הגובה
+setInterval(() => { if (!document.hidden && !S.edit && !S.hist && !S.q.length && !S.busy && !(S.xf && (S.xd.a || S.xd.n))) load(true); }, 30000); // אישור / דחייה של בקשה במשרד מתעדכנים גם בדף הגובה
 load();

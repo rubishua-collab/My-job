@@ -30,9 +30,13 @@ export async function register(ctx) {
   const pub = (e) => ({ _k: e._k, n: e.n || '', a: r2(num(e.a)), t: normTime(e.t) || '', s: normStatus(e.s) || '', ...(e.ga != null && e.ga !== '' ? { ga: num(e.ga) } : {}), ...(e.p ? { p: e.p } : {}), ...(e.pp ? { pp: e.pp } : {}), ...(e.areq ? { areq: { a: e.areq.a, reason: e.areq.reason } } : {}) });
   const mine = (W, k) => (W.data.entries || []).filter(e => e && (e.n || e.a) && collKey(cleanColl(e.c)) === k);
 
+  // ההוצאות של הגובה באותו יום (רק שלו): מכל רשימות האיסוף של התאריך — שם נשמרת כל הוצאה פעם אחת
+  const pubX = (x) => ({ _k: x._k, n: x.n || '', a: r2(num(x.a)), t: x.t || '' });
+  const myExp = (W, k) => listDocs('accounts').filter(d => d.data.kind === 'work' && d.data.date === W.data.date)
+    .flatMap(d => (d.data.expenses || []).filter(x => x && (x.n || x.a) && collKey(cleanColl(x.c)) === k)).map(pubX).sort((x, y) => String(x.t).localeCompare(String(y.t)));
   r.get('/api/public/coll/:token', (req, res, { params }) => {
     const { L, W, k } = byTok(params.token);
-    return { c: L.data.c, date: W.data.date, title: W.data.title || '', version: W.version, entries: mine(W, k).map(pub) };
+    return { c: L.data.c, date: W.data.date, title: W.data.title || '', version: W.version, entries: mine(W, k).map(pub), exp: myExp(W, k) };
   });
 
   // ---- בקרת מנהל: כל פעולה של גובה נרשמת כ״עדכון גובה״ (טבלה cev) באותה טרנזקציה עם השינוי בחשבון ----
@@ -95,6 +99,18 @@ export async function register(ctx) {
     let evId = 0, workId = '';
     const out = tx(() => once(body.opId ? 'cl:' + params.token + ':' + String(body.opId).slice(0, 80) : null, who, () => { // מזהה הפעולה בתחום של הקישור בלבד
       const { W, k } = byTok(params.token); // תמיד הגרסה העדכנית
+      // ״הוסף הוצאה״ מהדף של הגובה: נרשמת דרך רישום ההוצאות הקיים — לגובה של הקישור ולתאריך של הרשימה — ונרשמת ב״עדכוני גובים״
+      if (body.op === 'expense') {
+        const a = r2(num(body.a)), n = String(body.n || '').trim().slice(0, 80);
+        if (!(a > 0)) throw err(400, 'כתוב את סכום ההוצאה בש״ח'); if (a > 100000) throw err(400, 'הסכום גבוה מדי — בדוק את המספר');
+        if (!n) throw err(400, 'כתוב תיאור להוצאה, למשל דלק או חניה');
+        const r0 = ctx.addDayExpense({ date: W.data.date, c: L.data.c, a, n, workId: W.id }, who);
+        const x = r0.expense, t = x.at;
+        evId = addEv({ at: t, work: r0.workId, date: W.data.date, c: L.data.c, key: x._k, n: 'הוצאה', kind: 'exp', before: {}, after: { a, n }, text: `${L.data.c} רשם הוצאה: ${n} ${F(a)}`, by: who.name });
+        workId = r0.workId;
+        logAudit({ user: who, action: 'הוספת הוצאה', col: 'accounts', doc_id: r0.workId, item: x._k, after: { a, n, c: L.data.c }, note: 'מדף הגבייה' });
+        return { ok: true, expense: pubX(x), ev: evId };
+      }
       const data = JSON.parse(JSON.stringify(W.data));
       const e = (data.entries || []).find(x => x && x._k === body.key);
       if (!e || collKey(cleanColl(e.c)) !== k) throw err(404, 'השורה לא נמצאה ברשימה שלך (אולי הועברה לגובה אחר). רענן את הדף.');
