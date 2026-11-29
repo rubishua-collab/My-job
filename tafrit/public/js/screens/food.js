@@ -1,5 +1,6 @@
 // בחירה מהמאגר: חיפוש, כרטיס מזון (ל-100 גרם ולכמות שבחרתי), מוצר אישי לפי תווית, USDA ומתכון ביתי
-import { D, refresh, food, searchFoods, favorites, slots } from '../data.js';
+import { D, refresh, food, searchFoods, favorites, slots, targetOn, entriesOn } from '../data.js';
+import { dayBudget, afterMeal } from '/shared/daybook.js';
 import { save, get, del } from '../api.js';
 import { decodeBarcode, normBc, findByBarcode, readLabelPhoto } from './scan.js';
 import { EATOUT, EATOUT_CATS, eatoutById, defaultChoice, composeDish, dishTitle, searchEatout } from '/shared/eatout.js';
@@ -225,7 +226,17 @@ export function openFoodDetail(f, { date, meal, entry, onDone } = {}) {
   const isFav = () => favorites().has(f.id);
   const s = openSheet({ title: f.n, body: '<div id="fdb"></div>', foot: entry
     ? `<button class="btn" data-save>שמור כמות</button>`
-    : `<button class="btn plain" data-add="planned">הוסף לתכנון</button><button class="btn" data-add="eaten">אכלתי</button>` });
+    : `<button class="btn plain" data-add="planned">שמור להמשך היום</button><button class="btn" data-add="eaten">אכלתי</button>` });
+  // אם תאכל — כמה יישאר היום (אותו חישוב כמו בראש מסך היום; לא נרשם כלום עד הלחיצה)
+  const afterHtml = () => {
+    if (!date || entry) return '';
+    const t = targetOn(date); if (!t) return '';
+    const n = nutrients(f, grams() || 0); const b = dayBudget({ target: t, entries: entriesOn(date), foods: D.foods });
+    const a = afterMeal(b, { kcal: n.kcal, protein: n.protein, carbs: n.carbs, fat: n.fat });
+    const part = (v, u) => v == null ? '' : v < -0.5 ? `<span class="over">חריגה ${n0(-v)} ${u}</span>` : `<b class="num">${n0(v)}</b> ${u}`;
+    const slot = slots(date).find(x => x.id === meal)?.label || '';
+    return `<p class="note small" style="margin:8px 0" data-fafter>אם תאכל את זה, יישארו לך היום: ${[part(a.kcal, 'קק״ל'), part(a.protein, 'ג׳ חלבון'), part(a.carbs, 'ג׳ פחמימה'), part(a.fat, 'ג׳ שומן')].filter(Boolean).join(' · ')}.<br><span class="tiny muted">"שמור להמשך היום" שומר ב${esc(slot)} ומשריין את הערכים — נספר רק כשתסמן "אכלתי".</span></p>`;
+  };
   const table = () => { const g = grams(); const n = nutrients(f, g || 0); return `<table class="nut"><thead><tr><th></th><th>${esc(perLabel(f))}</th><th>לכמות שלך (${esc(qtyText(f, g, unit, qty))})</th></tr></thead><tbody>
         <tr><td>קלוריות</td><td class="num">${n0(f.k)}</td><td class="num"><b>${n0(n.kcal)}</b></td></tr>
         <tr><td>חלבון (ג׳)</td><td class="num">${n1(f.p)}</td><td class="num"><b>${n1(n.protein)}</b></td></tr>
@@ -243,9 +254,9 @@ export function openFoodDetail(f, { date, meal, entry, onDone } = {}) {
       <div class="grid2" style="margin-top:10px"><label class="field"><span>כמות</span><input class="in" id="fq" inputmode="decimal" value="${qty}"></label>
         <label class="field"><span>יחידה</span><select class="in" id="fu">${units.map(u => `<option value="${esc(u.key)}" ${u.key === unit ? 'selected' : ''}>${esc(u.label)}${u.key === 'g' || f.pp ? '' : ` (${u.g} ג׳)`}</option>`).join('')}</select></label></div>
       ${units.length > 1 ? `<div class="chips" style="margin:-4px 0 10px">${units.filter(u => u.key !== 'g').slice(0, 5).map(u => `<button type="button" class="chip" data-quick="${esc(u.key)}">1 ${esc(u.label)}</button>`).join('')}</div>` : ''}
-      <div id="fdt">${table()}</div>
+      <div id="fdt">${table()}${afterHtml()}</div>
       ${entry ? `<p class="saved">נשמר לאחרונה: ${new Date(entry.updatedAt).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })}</p>` : ''}`;
-    $('#fq', s.el).addEventListener('input', e => { qty = +e.target.value.replace(',', '.') || 0; $('#fdt', s.el).innerHTML = table(); });
+    $('#fq', s.el).addEventListener('input', e => { qty = +e.target.value.replace(',', '.') || 0; $('#fdt', s.el).innerHTML = table() + afterHtml(); });
     $('#fu', s.el).addEventListener('change', e => { const g0 = grams(); unit = e.target.value; qty = unit === 'g' ? Math.round(g0) : Math.round(g0 / units.find(u => u.key === unit).g * 4) / 4 || 1; draw(); });
   };
   on(s.el, '[data-quick]', 'click', (e, b) => { unit = b.dataset.quick; qty = 1; draw(); });
@@ -253,7 +264,7 @@ export function openFoodDetail(f, { date, meal, entry, onDone } = {}) {
   on(s.el, '[data-add]', 'click', async (e, b) => {
     const g = grams(); if (!(g > 0)) return toast('הזן כמות');
     await save('POST', '/api/entries', { entries: [{ date, meal, foodId: f.id, grams: g, unit, qty: unit === 'g' ? null : qty, status: b.dataset.add, source: 'manual' }] });
-    await refresh(); toast(b.dataset.add === 'eaten' ? 'נרשם כ"אכלתי"' : 'נוסף לתכנון'); s.close(); onDone?.();
+    await refresh(); toast(b.dataset.add === 'eaten' ? 'נרשם כ"אכלתי". היתרה עודכנה' : 'נשמר להמשך היום — הערכים שוריינו'); s.close(); onDone?.();
   });
   on(s.el, '[data-save]', 'click', async () => {
     const g = grams(); if (!(g > 0)) return toast('הזן כמות');

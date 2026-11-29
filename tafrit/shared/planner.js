@@ -2,6 +2,7 @@
 import { COMPONENTS, TEMPLATES, componentsInText, ALLERGENS } from './catalog.js';
 import { nutrients, sumNutrients, unitGrams, isVegFruit, fmtQty, unitsFor } from './foods.js';
 import { mealWeights } from './nutrition.js';
+import { isSuggestion, isReserved } from './daybook.js';
 
 // ---- משפחות חלבון: חביתה, פיתה עם ביצים וביצים קשות הן אותו מקור ----
 export const MEAT_FAMS = new Set(['chicken', 'pargit', 'turkey', 'turkeyDeli', 'beef']);
@@ -423,11 +424,13 @@ export function dayTotals(entries, foods) {
 /** כמה קלוריות וחלבון להקצות לארוחה, לפי היתרה היומית והארוחות שעדיין פתוחות */
 export function budgetForSlot({ profile, target, entries, foods, slot, openSlots }) {
   const weights = mealWeights(profile);
-  const slotsWithItems = new Set(entries.map(e => e.meal));
-  const open = (openSlots || weights.filter(w => !slotsWithItems.has(w.id) || w.id === slot).map(w => w.id));
+  // ארוחה "תפוסה" = יש בה אוכל שנאכל או ארוחה שהמשתמש שמר בעצמו. הצעות פתוחות של המערכת לא תופסות — הן מתחלקות מחדש
+  const busy = new Set(entries.filter(e => e.meal !== slot && (e.status === 'eaten' || isReserved(e))).map(e => e.meal));
+  const open = (openSlots || weights.filter(w => !busy.has(w.id)).map(w => w.id));
   const used = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
   for (const e of entries) {
     if (e.meal === slot && e.status !== 'eaten') continue; // את התכנון של הארוחה הזו מחליפים
+    if (isSuggestion(e)) continue; // הצעה פתוחה בארוחה אחרת — לא "משוריינת"
     const f = foods.get(e.foodId) || e.snapshot; if (!f) continue;
     const n = nutrients(f, e.status === 'eaten' ? (e.eatenGrams ?? e.grams) : e.grams);
     used.kcal += n.kcal; used.protein += n.protein; used.carbs += n.carbs || 0; used.fat += n.fat || 0;
@@ -449,7 +452,8 @@ export function planDay(ctx) {
   const entries = [...(ctx.entries || [])];
   const locked = new Set(ctx.locked || []);
   const weights = mealWeights(profile);
-  const fixed = new Set(entries.filter(e => locked.has(e.meal) || e.status === 'eaten').map(e => e.meal));
+  // נשארות כמו שהן: ארוחות נעולות, ארוחות שנאכלו וארוחות שהמשתמש שמר בעצמו להמשך. הצעות פתוחות מתעדכנות באותן משבצות
+  const fixed = new Set(entries.filter(e => locked.has(e.meal) || e.status === 'eaten' || isReserved(e)).map(e => e.meal));
   const toFill = weights.filter(w => !fixed.has(w.id)).map(w => w.id);
   const kept = entries.filter(e => fixed.has(e.meal));
   const recent = new Map(ctx.recent || []);
@@ -532,9 +536,10 @@ function topUpProtein(plan, kept, ctx) {
 /** "הצע לי את הארוחה הבאה": הארוחה הראשונה שעוד לא נאכלה ושעת היעד שלה לא עברה מזמן */
 export function nextSlot(profile, entries, nowMinutes) {
   const weights = mealWeights(profile);
-  const eatenSlots = new Set(entries.filter(e => e.status === 'eaten').map(e => e.meal));
+  // המשבצת הפנויה הבאה: לא נאכלה ולא נשמרה בה ארוחה שבחרת (הצעה פתוחה — אפשר להציע מחדש)
+  const busy = new Set(entries.filter(e => e.status === 'eaten' || isReserved(e)).map(e => e.meal));
   const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
-  const open = weights.filter(w => !eatenSlots.has(w.id));
+  const open = weights.filter(w => !busy.has(w.id));
   if (!open.length) return null;
   return (open.find(w => toMin(w.time) >= nowMinutes - 75) || open[open.length - 1]).id;
 }

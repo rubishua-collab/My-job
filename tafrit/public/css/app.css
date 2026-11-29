@@ -222,3 +222,12 @@ form.ac-open { padding-bottom: 70vh; }
 .sugg .desc { margin: 4px 0 6px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .sugg .howto { margin: 8px 0; font-size: 14px; } .sugg .howto summary { cursor: pointer; font-weight: 600; }
 .sugg .howto ol { margin: 6px 0 0; padding-inline-start: 22px; line-height: 1.6; }
+/* מה נשאר לי היום */
+.remain { margin-bottom: 12px; }
+.remain .rt { width: 100%; border-collapse: collapse; font-size: 14px; }
+.remain .rt th, .remain .rt td { padding: 5px 4px; text-align: center; border-bottom: 1px solid var(--line); }
+.remain .rt thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.remain .rt tbody th { text-align: start; font-weight: 600; }
+.over { color: var(--danger); }
+.st.planned.saved { background: var(--info-soft); color: var(--ink); } .st.planned.sugg { background: var(--accent-soft); color: var(--ink); }
+.sugg .after { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--brand-soft); }
