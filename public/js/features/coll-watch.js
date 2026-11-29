@@ -56,9 +56,14 @@ async function pull(missed) {
   } catch { /* */ } finally { busy = false; }
 }
 function offBar(show) { style(); let el = document.getElementById('cev-off'); if (!show) { if (el) el.remove(); return; } if (!el) { el = document.createElement('div'); el.id = 'cev-off'; el.setAttribute('role', 'status'); el.textContent = 'העדכונים בזמן אמת מושהים — מנסה להתחבר מחדש…'; document.body.appendChild(el); } }
-let wasOff = false;
-window.addEventListener('live-state', (e) => { if (!fin()) return; if (!e.detail.ok) { wasOff = true; offBar(true); } else { offBar(false); if (wasOff) { wasOff = false; pull(true); } } });
-window.addEventListener('offline', () => { if (fin()) { wasOff = true; offBar(true); } });
+// ״מושהים״ מוצג רק כשהחיבור באמת תקוע — מנותק יותר מ-8 שניות בזמן שהמסך פתוח. מזעור קצר (למשל מעבר לוואטסאפ) לא מציג הודעה;
+// כשחוזרים — החיבור נפתח מחדש (app.js) ועדכונים שפוספסו מושלמים.
+let wasOff = false, offT = null;
+const goneOff = () => { wasOff = true; clearTimeout(offT); offT = setTimeout(() => { if (!document.hidden && fin() && (!App.liveOk || navigator.onLine === false)) offBar(true); }, 8000); };
+const backOn = () => { clearTimeout(offT); offBar(false); if (wasOff) { wasOff = false; pull(true); } };
+window.addEventListener('live-state', (e) => { if (!fin()) return; if (!e.detail.ok) goneOff(); else backOn(); });
+window.addEventListener('offline', () => { if (fin()) goneOff(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(offT); offBar(false); } else if (fin()) { if (App.live && App.live.readyState === 1 && navigator.onLine !== false) backOn(); else goneOff(); pull(true); } });
 // החיבור חזר: אם ערוץ העדכונים החיים עדיין פתוח (לא נותק בפועל) — אין אירוע ״התחבר״, אז מסירים את ההודעה ומשלימים כאן
 window.addEventListener('online', () => { if (!fin()) return; setTimeout(() => { if (App.live && App.live.readyState === 1) { offBar(false); if (wasOff) { wasOff = false; pull(true); } } }, 1500); });
 setTimeout(() => onLive((e) => { if (e.col === 'cev') pull(false); }), 0); // אחרי שהאפליקציה סיימה להיטען (app.js)

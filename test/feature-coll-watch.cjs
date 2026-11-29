@@ -88,6 +88,20 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     assert.strictEqual(await o.locator('#cev-card .cev-i', { hasText: 'מאיר טל' }).count(), 1, 'פעם אחת');
     await o.screenshot({ path: path.join(OUT, 'office.png') });
   });
+  await step('מזעור האפליקציה (מעבר לוואטסאפ) שסוגר את החיבור, וחזרה: בלי הודעת ״מושהים״, החיבור חוזר לבד, ועדכון שקרה בזמן המזעור מופיע', async () => {
+    await o.evaluate(async () => {
+      const { App } = await import('/js/app.js');
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange'));
+      App.live.close(); App.live.onerror && App.live.onerror(new Event('error')); // באייפון: המערכת סוגרת את החיבור כשהאפליקציה ברקע
+    });
+    await c.click('[data-ck="L"]'); await saved(); // הגובה מסמן בזמן שהאפליקציה ממוזערת
+    await o.waitForTimeout(1500);
+    await o.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); });
+    await o.waitForFunction(async () => { const { App } = await import('/js/app.js'); return App.live && App.live.readyState === 1; }, null, { timeout: 10000 });
+    await o.waitForFunction(() => [...document.querySelectorAll('#cev-card .cev-i')].some(x => /סומן ״נאסף״ — נגבו 400/.test(x.textContent)), null, { timeout: 10000 });
+    await o.waitForTimeout(9000); assert.strictEqual(await o.locator('#cev-off').count(), 0, 'אין ״מושהים״ אחרי חזרה');
+    await c.click('[data-ck="L"]'); await saved(); await toastHas(/בן \| ליאור גושן \| בוטל ״נאסף״/); // החיבור החדש מקבל עדכונים בזמן אמת
+  });
   await step('בפתיחה הבאה (מכשיר אחר / רענון): העדכונים שטרם נבדקו ממתינים ברשימה; אין שגיאות דף', async () => {
     await o.reload(); await o.waitForSelector('#cev-card .cev-i');
     const n = await unseen(); assert.ok(n >= 4); assert.ok(await o.locator('#cev-card .cev-i.new', { hasText: 'מאיר טל' }).count() === 1);

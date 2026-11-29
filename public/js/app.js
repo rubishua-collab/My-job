@@ -77,16 +77,25 @@ window.addEventListener('online', () => { if (App.live && App.live.readyState !=
 function startLive() {
   if (App.live) return;
   try {
-    App.live = new EventSource('/api/events'); App.live.onmessage = (m) => { try { const e = JSON.parse(m.data); liveHandlers.forEach(f => f(e)); } catch { /* */ } };
+    const es = App.live = new EventSource('/api/events');
+    es.onmessage = (m) => { try { const e = JSON.parse(m.data); liveHandlers.forEach(f => f(e)); } catch { /* */ } };
     // מצב החיבור לעדכונים החיים (לבקרת המנהל: ״העדכונים בזמן אמת מושהים״ והשלמה אחרי חיבור מחדש)
-    App.live.onopen = () => { App.liveOk = true; window.dispatchEvent(new CustomEvent('live-state', { detail: { ok: true } })); };
-    App.live.onerror = () => {
+    es.onopen = () => { if (App.live !== es) return; App.liveOk = true; window.dispatchEvent(new CustomEvent('live-state', { detail: { ok: true } })); };
+    es.onerror = () => {
+      if (App.live !== es) return;
       App.liveOk = false; window.dispatchEvent(new CustomEvent('live-state', { detail: { ok: false } }));
-      // הדפדפן לא תמיד מתחבר מחדש לבד אחרי ניתוק — פותחים חיבור חדש
-      if (App.live && App.live.readyState === 2) { try { App.live.close(); } catch { /* */ } App.live = null; setTimeout(startLive, 3000); }
+      // הדפדפן לא תמיד מתחבר מחדש לבד אחרי ניתוק — פותחים חיבור חדש (רק כשהמסך גלוי; ברקע — כשחוזרים)
+      if (es.readyState === 2) { App.live = null; if (!document.hidden) setTimeout(() => { if (!App.live && App.me) startLive(); }, 3000); }
     };
   } catch { /* */ }
 }
+// חיבור חדש לעדכונים החיים: באייפון מזעור האפליקציה (מעבר לוואטסאפ וכו׳) סוגר את החיבור, והדפדפן לא תמיד פותח אותו מחדש לבד
+export function restartLive() { if (!App.me) return; const old = App.live; App.live = null; try { old && old.close(); } catch { /* */ } startLive(); }
+const wakeLive = () => { if (!document.hidden && App.me && (!App.live || App.live.readyState !== 1)) restartLive(); };
+document.addEventListener('visibilitychange', wakeLive);
+window.addEventListener('pageshow', wakeLive);
+window.addEventListener('focus', wakeLive);
+setInterval(() => { if (!document.hidden && App.me && App.live && App.live.readyState === 0 && App.liveOk === false) restartLive(); }, 8000); // תקוע ב״מתחבר״ — פותחים מחדש
 
 // ---- פס מצב שמירה/קליטה ----
 function drawNet(s) {
