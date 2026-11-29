@@ -1,0 +1,13 @@
+{
+  "name": "apex-coach-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "APEX Coach AI — אפליקציית אימוני כוח בעברית (PWA) עם שמירה מקומית וסנכרון",
+  "type": "module",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node --no-warnings server/index.js",
+    "test": "node --test test/engine.test.mjs && node test/e2e.cjs"
+  },
+  "optionalDependencies": { "@anthropic-ai/sdk": "^1.14.0" }
+}
