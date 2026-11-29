@@ -188,6 +188,25 @@ export const normBarcode = s => String(s || '').replace(/\D/g, '').slice(0, 20);
 const bcKey = s => normBarcode(s).replace(/^0+/, '');
 /** מוצר אישי לפי ברקוד (מתעלם מאפסים מובילים: UPC-A מול EAN-13) */
 export function findByBarcode(uid, code) { const k = bcKey(code); return k ? listDocs(uid, 'custom').find(c => c.barcode && bcKey(c.barcode) === k) || null : null; }
+/**
+ * עריכת שם של מוצר אישי: רק שדה השם, רק במוצר של המשתמש המחובר (לפי המזהה).
+ * הערכים התזונתיים והכמויות ביומן לא משתנים; השם בתמונת-המצב (snapshot) של רישומים קיימים מתעדכן כדי שיוצג בכל מקום.
+ */
+export function renameCustom(uid, customId, name) {
+  const c = getDoc(uid, 'custom', customId); if (!c) throw err(404, 'המוצר לא נמצא');
+  const n = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (!n) throw err(400, 'הזן שם למוצר');
+  const { id, createdAt, updatedAt, ...rest } = c;
+  const d = putDoc(uid, 'custom', customId, { ...rest, name: n }, 'rename');
+  let entries = 0;
+  for (const e of listDocs(uid, 'entries')) {
+    if (e.foodId !== 'c:' + customId || e.snapshot?.n === n) continue;
+    const { id: eid, createdAt: c1, updatedAt: u1, ...er } = e;
+    putDoc(uid, 'entries', eid, { ...er, snapshot: { ...er.snapshot, n } }, 'rename'); entries++;
+  }
+  refreshPersonalFoods(uid);
+  return { ...d, entries };
+}
 export function linkBarcode(uid, customId, code) {
   const c = getDoc(uid, 'custom', customId); if (!c) throw err(404, 'המוצר לא נמצא');
   const bc = normBarcode(code); if (bc.length < 6) throw err(400, 'ברקוד קצר מדי');

@@ -145,6 +145,7 @@ route('PUT', '/api/checkins/:week', (req, res, { user, params, body }) => S.save
 
 route('POST', '/api/ai/label', async (req, res, { user, body }) => { A.rateLimit('label:' + user.id, 30, 3600e3); return readLabel(user, body); });
 route('GET', '/api/barcode/:code', (req, res, { user, params }) => { const c = S.findByBarcode(user.id, params.code); return { code: S.normBarcode(params.code), product: c ? { id: c.id, foodId: 'c:' + c.id, name: c.name } : null }; });
+route('PUT', '/api/custom/:id/name', (req, res, { user, params, body }) => S.renameCustom(user.id, params.id, body.name));
 route('PUT', '/api/custom/:id/barcode', (req, res, { user, params, body }) => S.linkBarcode(user.id, params.id, body.barcode));
 route('GET', '/api/usda/search', (req, res, { q }) => usdaSearch(q.get('q') || ''));
 route('GET', '/api/chat', (req, res, { user }) => chatList(user.id, 200));

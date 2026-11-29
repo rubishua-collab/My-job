@@ -65,10 +65,36 @@ const SECTIONS = {
     on(s.el, '[data-r]', 'click', (e, li) => { s.close(); openRecipe({ recipe: D.state.recipes.find(r => r.id === li.dataset.r), onSaved: () => render() }); });
   },
   custom() {
-    const s = openSheet({ title: 'מוצרים אישיים', body: `<div class="row"><button class="btn grow soft" data-new>+ לפי תווית</button><button class="btn grow plain" data-usda>USDA</button></div><ul class="list">${D.state.custom.map(c => `<li class="li" data-c="${c.id}"><div class="m"><b>${esc(c.name)}</b><small>${c.origin === 'usda' ? 'USDA · ' : ''}${n0(c.k)} קק״ל · ${c.p} ג׳ חלבון ל-100 ג׳</small></div><div class="a">›</div></li>`).join('')}</ul>` });
+    let editing = null; // מזהה המוצר ששמו נערך בשורה
+    const row = c => editing === c.id
+      ? `<li class="li cedit" data-crow="${c.id}"><form class="grow" data-cform="${c.id}" style="display:flex;flex-direction:column;gap:6px">
+          <label class="field" style="margin:0"><span>שם המוצר</span><input class="in" id="cname-${c.id}" value="${esc(c.name)}" maxlength="120" autocomplete="off" required></label>
+          <div class="small" role="alert" data-cerr="${c.id}"></div>
+          <div class="row" style="gap:8px"><button class="btn sm" type="submit" data-csave="${c.id}">שמור</button><button class="btn sm plain" type="button" data-ccancel>ביטול</button></div></form></li>`
+      : `<li class="li" data-crow="${c.id}"><div class="m grow" data-c="${c.id}" role="button" tabindex="0" style="cursor:pointer"><b>${esc(c.name)}</b><small>${c.origin === 'usda' ? 'USDA · ' : ''}${n0(c.k)} קק״ל · ${c.p} ג׳ חלבון ל-100 ג׳</small></div>
+          <button type="button" class="btn xs plain" data-cren="${c.id}" aria-label="ערוך שם: ${esc(c.name)}">✏️ ערוך שם</button></li>`;
+    const body = () => `<div class="row"><button class="btn grow soft" data-new>+ לפי תווית</button><button class="btn grow plain" data-usda>USDA</button></div>
+      ${D.state.custom.length ? `<ul class="list">${D.state.custom.map(row).join('')}</ul>` : '<div class="empty-state">עוד אין מוצרים אישיים.</div>'}
+      <p class="tiny muted">לחיצה על המוצר פותחת עריכה מלאה (ערכים, יחידה, ברקוד). "ערוך שם" משנה רק את השם — גם בארוחות שכבר השתמשת בו.</p>`;
+    const s = openSheet({ title: 'מוצרים אישיים', body: body() });
+    const redraw = focusSel => { s.set(body()); if (focusSel) $(focusSel, s.el)?.focus(); };
     on(s.el, '[data-new]', 'click', () => { s.close(); openCustomForm({ onSaved: () => render() }); });
     on(s.el, '[data-usda]', 'click', () => { s.close(); openUsda({ onSaved: () => render() }); });
     on(s.el, '[data-c]', 'click', (e, li) => { s.close(); openCustomForm({ data: D.state.custom.find(c => c.id === li.dataset.c), onSaved: () => render() }); });
+    on(s.el, '[data-cren]', 'click', (e, b) => { e.stopPropagation(); editing = b.dataset.cren; redraw(`#cname-${editing}`); const i = $(`#cname-${editing}`, s.el); i?.select(); });
+    on(s.el, '[data-ccancel]', 'click', () => { const id = editing; editing = null; redraw(`[data-cren="${id}"]`); });
+    s.el.addEventListener('keydown', e => { if (e.key === 'Escape' && editing) { e.stopPropagation(); e.preventDefault(); const id = editing; editing = null; redraw(`[data-cren="${id}"]`); } }, true);
+    s.el.addEventListener('submit', async e => {
+      const f = e.target.closest('[data-cform]'); if (!f) return; e.preventDefault();
+      const id = f.dataset.cform; const name = $(`#cname-${id}`, s.el).value;
+      const errEl = $(`[data-cerr="${id}"]`, s.el);
+      if (!name.trim()) { errEl.textContent = 'הזן שם — לפחות תו אחד שאינו רווח'; errEl.className = 'small over'; return; }
+      try {
+        const r = await save('PUT', `/api/custom/${encodeURIComponent(id)}/name`, { name });
+        await refresh(); editing = null; redraw(`[data-cren="${id}"]`);
+        toast(r.entries ? `השם עודכן — גם ב-${r.entries} רישומים ביומן` : 'השם עודכן');
+      } catch {}
+    });
   },
   fixed() {
     const fOf = i => food(i.foodId) || (i.manual ? manualFood(i.manual) : null);
