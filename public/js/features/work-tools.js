@@ -45,18 +45,25 @@ accountPanel('work', (ctx) => {
   const txt = name => name ? wCollText(acc, name) : workText(acc);
   return `<div class="card no-print" id="wt-per-panel"><div class="row sp"><h2>PDF או העתקה נפרדת לכל גובה</h2><span class="small muted">כל גובה מקבל רק את הרשימה שלו</span></div>
     <p class="small muted" style="margin:0 0 8px">כל גובה מקבל את הבלוק שלו בלבד, עם הרשימה וההוצאות שלו. לחץ על שם הגובה ל־PDF, או על ״העתק״ כדי להעתיק את הבלוק שלו כטקסט ולהדביק לו בוואטסאפ.</p>
-    <div class="wt-per">${list.map(g => `<span class="wt-perg"><button class="btn ghost sm" type="button" data-wper="${esc(g.name)}">PDF · ${esc(g.name || 'כל הרשימה')}${g.n ? ' (' + g.n + ')' : ''}</button><button class="btn ghost sm" type="button" data-wcp="${esc(g.name)}" aria-label="העתק את הרשימה של ${esc(g.name || 'כל הרשימה')}">העתק</button><a class="btn wa sm" href="https://wa.me/?text=${encodeURIComponent(txt(g.name))}" target="_blank" rel="noopener" aria-label="שלח בוואטסאפ את הרשימה של ${esc(g.name || 'כל הרשימה')}">וואטסאפ</a></span>`).join('')}</div>
+    <div class="wt-per">${list.map(g => `<span class="wt-perg"><button class="btn ghost sm" type="button" data-wper="${esc(g.name)}">PDF · ${esc(g.name || 'כל הרשימה')}${g.n ? ' (' + g.n + ')' : ''}</button><button class="btn ghost sm" type="button" data-wcp="${esc(g.name)}" aria-label="העתק את הרשימה של ${esc(g.name || 'כל הרשימה')}">העתק</button><a class="btn wa sm" data-wwa="${esc(g.name)}" href="https://wa.me/?text=${encodeURIComponent(txt(g.name))}" target="_blank" rel="noopener" aria-label="שלח בוואטסאפ את הרשימה של ${esc(g.name || 'כל הרשימה')}">וואטסאפ</a></span>`).join('')}</div>
     ${gs ? `<div class="row" style="margin-top:10px"><button class="btn ghost sm" type="button" data-wcp-all="1">העתק רשימה</button><button class="btn ghost sm" type="button" data-wpdf-all="1">PDF לוואטסאפ</button></div>` : ''}
     <div id="wt-share" style="margin-top:8px"></div></div>`;
 }, (ctx) => {
   const p = $('#wt-per-panel', ctx.view); if (!p) return;
+  // וואטסאפ לגובה: בהודעה גם הקישור לדף הגבייה החי שלו
+  p.querySelectorAll('[data-wwa]').forEach(async (w) => { const n = w.dataset.wwa; if (!n || n === NOC_SP || !fin(App)) return; try { const r = await save('POST', '/api/clinks', { workId: ctx.a.id, c: n }, { queue: false, label: 'קישור לדף הגבייה' }); w.href = 'https://wa.me/?text=' + encodeURIComponent(wCollText(accOf(ctx.a), n) + '\n\nפתח ועדכן את דף הגבייה: ' + r.url); w.dataset.link = r.url; } catch { /* */ } });
   const acc = () => accOf(ctx.a); const box = $('#wt-share', p);
   p.addEventListener('click', async (e) => {
     const cp = e.target.closest('[data-wcp]');
     if (cp) { const n = cp.dataset.wcp; toast((await copyText(n ? wCollText(acc(), n) : workText(acc()))) ? (n ? 'הבלוק של ' + n + ' הועתק' : 'הרשימה הועתקה') : 'ההעתקה נחסמה. סמן את הטקסט והעתק ידנית'); return; }
     if (e.target.closest('[data-wcp-all]')) { toast((await copyText(workText(acc()))) ? 'הרשימה הועתקה' : 'ההעתקה נחסמה. סמן את הטקסט והעתק ידנית'); return; }
     const b = e.target.closest('[data-wper]');
-    if (b) { const n = b.dataset.wper; const a = n ? wCollAcc(acc(), n) : acc(); await sharePdf(workHTML(a), a, workText(a), box, b); return; }
+    if (b) {
+      const n = b.dataset.wper; const a = n ? wCollAcc(acc(), n) : acc();
+      // PDF של גובה: כפתור ״פתח ועדכן את דף הגבייה״ (קישור אישי לרשימה שלו), ואותו קישור בהודעה
+      let link = ''; if (n && n !== NOC_SP) { try { link = (await save('POST', '/api/clinks', { workId: ctx.a.id, c: n }, { queue: false, label: 'קישור לדף הגבייה' })).url; } catch { /* בלי קליטה — PDF בלי קישור */ } }
+      await sharePdf(workHTML(a, link ? { link } : undefined), a, workText(a) + (link ? '\n\nפתח ועדכן את דף הגבייה: ' + link : ''), box, b); return;
+    }
     const all = e.target.closest('[data-wpdf-all]');
     if (all) { // PDF של כל החשבון: מהנתונים השמורים בשרת, עם ״הלוואות שנמסרו ללקוחות״
       let src = ctx.a; try { src = await get('/api/accounts/' + ctx.a.id); } catch { /* בלי קליטה — מה שמוצג במסך */ }

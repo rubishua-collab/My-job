@@ -58,6 +58,11 @@ const CSS = `
 .wt-nc-c{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;background:var(--surface,#fff);color:inherit;border:1px solid var(--line,#cfd6df);border-radius:6px;padding:8px 10px}
 .wt-nc-c .nm{font-weight:700}.wt-nc-c .src{opacity:.75;font-size:12.5px}
 .wt-ack{display:flex;align-items:center;gap:10px;font-weight:600;font-size:14px;cursor:pointer;background:var(--warn-bg,#fbefd0);color:var(--warn-fg,#6d4600);border-radius:8px;padding:10px 12px;margin-top:8px}
+.wt-rep .rt tr.done td{background-image:linear-gradient(to bottom,transparent calc(50% - 1px),rgba(30,122,60,.55) calc(50% - 1px),rgba(30,122,60,.55) calc(50% + .5px),transparent calc(50% + .5px))}
+.wt-rep .okv{color:#1e7a3c;font-size:15px}
+.wt-rep .cl-bar{display:flex;flex-direction:column;align-items:center;gap:4px;margin:12px 0 4px}
+.wt-rep .cl-open{display:inline-block;background:#1e7a3c;color:#fff!important;text-decoration:none;font-weight:800;font-size:19px;padding:12px 26px;border-radius:12px;border:2px solid #155c2c}
+.wt-rep .cl-hint{font-size:12.5px;color:#555}
 .wt-ack input{width:22px;height:22px;flex:none;margin:0}
 .wt-phm{color:var(--neg,#b3261e);font-weight:600}
 .wt-dup ol{margin:6px 0 0;padding-inline-start:22px}
@@ -82,7 +87,8 @@ export async function buildPdf(html, acc) {
     const measure = (st) => { const r = st.getBoundingClientRect(), c = [];
       st.querySelectorAll('tbody tr, tfoot tr, .rl').forEach(tr => c.push(tr.getBoundingClientRect().bottom - r.top));
       st.querySelectorAll('.rs, .cblock').forEach(s => c.push(s.getBoundingClientRect().top - r.top));
-      return { cand: c.sort((a, b) => a - b), h: Math.ceil(st.scrollHeight) }; };
+      const ln = st.querySelector('.cl-open'), lr = ln && ln.getBoundingClientRect();
+      return { cand: c.sort((a, b) => a - b), h: Math.ceil(st.scrollHeight), link: ln ? { url: ln.getAttribute('href'), x: lr.left - r.left, y: lr.top - r.top, w: lr.width, h: lr.height } : null }; };
     let M = measure(stage);
     const scale = Math.max(1, Math.min(2, Math.sqrt(14e6 / (W * M.h))));
     const canvas = await window.html2canvas(stage, { scale, backgroundColor: '#ffffff', useCORS: true, logging: false, onclone: (doc) => { const st = doc.getElementById('wt-pdf-stage'); if (st) M = measure(st); } });
@@ -102,6 +108,8 @@ export async function buildPdf(html, acc) {
       const ctx = pc.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, pc.width, sh); ctx.drawImage(canvas, 0, sy, canvas.width, sh, 0, 0, canvas.width, sh);
       if (i) pdf.addPage();
       pdf.addImage(pc.toDataURL('image/jpeg', 0.92), 'JPEG', 10, 10, 190, (s[1] - s[0]) * (190 / W));
+      // כפתור ״פתח ועדכן את דף הגבייה״ — אזור לחיץ אמיתי בקובץ, בדיוק על הכפתור שצויר
+      const LK = M.link; if (LK && LK.y >= s[0] && LK.y < s[1]) pdf.link(10 + LK.x * (190 / W), 10 + (LK.y - s[0]) * (190 / W), LK.w * (190 / W), LK.h * (190 / W), { url: LK.url });
     });
     const name = 'איסוף-יומי-' + (acc.coll ? String(acc.coll).replace(/[\\\/:*?"<>|\s]+/g, '-') + '-' : '') + isoLabel(acc.date) + '.pdf';
     return { blob: pdf.output('blob'), name };
