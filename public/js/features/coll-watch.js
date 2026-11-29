@@ -11,7 +11,7 @@ const LK = 'cev:last';
 const lastGet = () => { try { return +localStorage.getItem(LK) || 0; } catch { return 0; } };
 const lastSet = (v) => { try { localStorage.setItem(LK, String(v)); } catch { /* */ } };
 const fin = () => !!(App.me && App.can && App.can.finance);
-const KIND = { delreq: 'בקשת מחיקה', delok: 'נמחקה מהיום', delno: 'בקשת מחיקה נדחתה', over: 'נגבה יותר', exp: 'הוצאה', mark: 'נאסף', unmark: 'ביטול ״נאסף״', partial: 'נגבה חלקית', time: 'שינוי שעה', req: 'בקשה לשינוי סכום', approve: 'אושר שינוי סכום', reject: 'נדחתה בקשה' };
+const KIND = { xreq: 'בקשת תיקון הוצאה', xdel: 'בקשת מחיקת הוצאה', xok: 'אושרה בקשת הוצאה', xno: 'נדחתה בקשת הוצאה', delreq: 'בקשת מחיקה', delok: 'נמחקה מהיום', delno: 'בקשת מחיקה נדחתה', over: 'נגבה יותר', exp: 'הוצאה', mark: 'נאסף', unmark: 'ביטול ״נאסף״', partial: 'נגבה חלקית', time: 'שינוי שעה', req: 'בקשה לשינוי סכום', approve: 'אושר שינוי סכום', reject: 'נדחתה בקשה' };
 const F = (n) => (Math.round((+n || 0) * 100) / 100).toLocaleString('he-IL', { maximumFractionDigits: 2 }) + ' ₪';
 const dmy = (d) => String(d || '').split('-').reverse().join('.');
 
@@ -90,7 +90,8 @@ function refreshPanels() { panels.forEach(f => { try { f(); } catch { /* */ } })
 function itemHTML(x) {
   const pend = (x.kind === 'req' || x.kind === 'delreq') && x.status === 'pending', isDel = x.kind === 'delreq';
   const bv = x.before || {}, av = x.after || {};
-  const vals = isDel ? `מתוכנן ${F(av.a)} · ${x.status === 'pending' ? 'ממתין לאישור מחיקה' : x.status === 'approved' ? 'נמחקה' : 'נדחתה'}` : (x.kind === 'delok' || x.kind === 'delno') ? `על ידי ${esc(x.by)}` : x.kind === 'exp' ? `סכום: ${F(av.a)} · תיאור: ${esc(av.n || '')}` : x.kind === 'time' ? `קודם: ${esc(bv.t || '—')} · חדש: ${esc(av.t || '—')}`
+  const isX = x.kind === 'xreq' || x.kind === 'xdel';
+  const vals = x.kind === 'xreq' ? `קודם: ${esc(bv.n)} ${F(bv.a)}${bv.t ? ' · ' + esc(bv.t) : ''} · מבוקש: ${esc(av.n)} ${F(av.a)}${av.t ? ' · ' + esc(av.t) : ''}${x.status && x.status !== 'pending' ? ' · ' + ({ approved: 'אושר', rejected: 'נדחה', replaced: 'נסגר — המנהל עדכן בעצמו' }[x.status] || '') : ''}` : x.kind === 'xdel' ? `למחיקה: ${esc(bv.n)} ${F(bv.a)}${x.status && x.status !== 'pending' ? ' · ' + ({ approved: 'נמחקה', rejected: 'נדחה', replaced: 'נסגר — המנהל עדכן בעצמו' }[x.status] || '') : ''}` : (x.kind === 'xok' || x.kind === 'xno') ? `על ידי ${esc(x.by)}` : isDel ? `מתוכנן ${F(av.a)} · ${x.status === 'pending' ? 'ממתין לאישור מחיקה' : x.status === 'approved' ? 'נמחקה' : 'נדחתה'}` : (x.kind === 'delok' || x.kind === 'delno') ? `על ידי ${esc(x.by)}` : x.kind === 'exp' ? `סכום: ${F(av.a)} · תיאור: ${esc(av.n || '')}` : x.kind === 'time' ? `קודם: ${esc(bv.t || '—')} · חדש: ${esc(av.t || '—')}`
     : x.kind === 'req' ? `סכום קודם: ${F(bv.a)} · מבוקש: ${F(av.a)}${x.reason ? ' · סיבה: ' + esc(x.reason) : ''}`
       : (x.kind === 'approve' || x.kind === 'reject') ? `על ידי ${esc(x.by)}`
         : `קודם: ${bv.s === 'נאסף' ? 'נגבו ' + F(bv.got) : 'ממתין'} · חדש: ${av.s === 'נאסף' ? 'נגבו ' + F(av.got) + ' מתוך ' + F(av.a) : 'ממתין (' + F(av.a) + ')'}`;
@@ -99,7 +100,7 @@ function itemHTML(x) {
     <div class="cev-x">${esc(x.text)}</div><div class="cev-v">${vals}</div>
     <div class="cev-b">${pend ? `<button class="btn sm${isDel ? ' danger' : ''}" type="button" data-cok="${x.id}">${isDel ? 'אשר מחיקה' : 'אשר שינוי'}</button><button class="btn ${isDel ? 'ghost' : 'danger'} sm" type="button" data-cno="${x.id}">${isDel ? 'דחה בקשה' : 'דחה'}</button>` : ''}
       ${(x.kind === 'req' || isDel) && !pend ? `<span class="small muted">${x.status === 'approved' ? 'אושר' : 'נדחה'}${x.seenBy ? ' · ' + esc(x.seenBy) : ''}</span>` : ''}
-      ${!x.seen && !pend ? `<span class="pill warn">ממתין לבדיקה</span><button class="btn ghost sm" type="button" data-cseen="${x.id}">בדקתי</button>` : (x.seen && x.kind !== 'req' && !isDel ? `<span class="small muted">נבדק${x.seenBy ? ' · ' + esc(x.seenBy) : ''}</span>` : '')}
+      ${!x.seen && !pend ? `<span class="pill warn">ממתין לבדיקה</span><button class="btn ghost sm" type="button" data-cseen="${x.id}">בדקתי</button>${isX ? `<button class="btn danger sm" type="button" data-cno="${x.id}">דחה</button>` : ''}` : (x.seen && x.kind !== 'req' && !isDel ? `<span class="small muted">נבדק${x.seenBy ? ' · ' + esc(x.seenBy) : ''}</span>` : '')}
       <a class="btn plain sm" href="#/acc/${encodeURIComponent(x.work)}?hl=${encodeURIComponent(x.key)}">לשורה</a></div></div>`;
 }
 accountPanel('work', () => '', (ctx) => {
@@ -123,9 +124,9 @@ accountPanel('work', () => '', (ctx) => {
     if (it && st.hlEv !== ev) { st.hlEv = ev; it.classList.add('hl'); it.scrollIntoView({ block: 'center' }); }
   };
   main.onclick = async (e) => {
-    const s1 = e.target.closest('[data-cseen]'); if (s1) { s1.disabled = true; try { await save('POST', '/api/cev/' + s1.dataset.cseen + '/seen', {}, { queue: false, label: 'בדקתי' }); } catch (x) { toast(x.message); } return load(); }
+    const s1 = e.target.closest('[data-cseen]'); if (s1) { s1.disabled = true; try { const r = await save('POST', '/api/cev/' + s1.dataset.cseen + '/seen', {}, { queue: false, label: 'בדקתי' }); if (r && r.applied) { toast('הבקשה אושרה — ההוצאה עודכנה'); await ctx.reload(); } } catch (x) { toast(x.message); } return load(); }
     const ok = e.target.closest('[data-cok]'), no = e.target.closest('[data-cno]');
-    if (ok || no) { const b = ok || no; b.disabled = true; try { const r = await save('POST', '/api/cev/' + b.dataset[ok ? 'cok' : 'cno'] + '/decide', { approve: !!ok, opId: uid() }, { queue: false, label: ok ? 'אישור שינוי סכום' : 'דחיית שינוי סכום' }); toast(r.deleted ? 'המחיקה אושרה — השורה הוסרה מהגבייה של היום' : r.status === 'rejected' && b.textContent.includes('בקשה') ? 'בקשת המחיקה נדחתה — השורה נשארת פעילה' : ok ? 'השינוי אושר — הסכום המתוכנן עודכן' : 'הבקשה נדחתה — הסכום לא השתנה'); await ctx.reload(); } catch (x) { toast(x.message); b.disabled = false; load(); } return; }
+    if (ok || no) { const b = ok || no; b.disabled = true; try { const r = await save('POST', '/api/cev/' + b.dataset[ok ? 'cok' : 'cno'] + '/decide', { approve: !!ok, opId: uid() }, { queue: false, label: ok ? 'אישור שינוי סכום' : 'דחיית שינוי סכום' }); toast(r.deleted ? 'המחיקה אושרה — השורה הוסרה מהגבייה של היום' : r.status === 'rejected' && b.closest('.cev-i')?.textContent.includes('הוצאת') ? 'הבקשה נדחתה — ההוצאה נשארת כמו שהייתה' : r.status === 'rejected' && b.textContent.includes('בקשה') ? 'בקשת המחיקה נדחתה — השורה נשארת פעילה' : ok ? 'השינוי אושר — הסכום המתוכנן עודכן' : 'הבקשה נדחתה — הסכום לא השתנה'); await ctx.reload(); } catch (x) { toast(x.message); b.disabled = false; load(); } return; }
     if (e.target.closest('[data-call]')) { st.all = true; load(); }
   };
   panels.add(load); load();

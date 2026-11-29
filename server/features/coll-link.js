@@ -44,7 +44,16 @@ export async function register(ctx) {
   const mine = (W, k) => (W.data.entries || []).filter(e => e && (e.n || e.a) && collKey(cleanColl(e.c)) === k);
 
   // ההוצאות של הגובה באותו יום (רק שלו): מכל רשימות האיסוף של התאריך — שם נשמרת כל הוצאה פעם אחת
-  const pubX = (x) => ({ _k: x._k, n: x.n || '', a: r2(num(x.a)), t: x.t || '' });
+  const pubX = (x) => ({ _k: x._k, n: x.n || '', a: r2(num(x.a)), t: x.t || '', ...(x.req ? { req: x.req.kind, reqA: x.req.a, reqN: x.req.n } : {}), ...(x.rej ? { rej: 1 } : {}) });
+  // ההוצאה של הגובה בתאריך (לפי המזהה) — רק אם היא שלו
+  const findExp = (date, k, key) => { for (const d of listDocs('accounts').filter(z => z.data.kind === 'work' && z.data.date === date)) { const x = (d.data.expenses || []).find(y => y && y._k === key); if (x) return collKey(cleanColl(x.c)) === k ? { d, x } : null; } return null; };
+  const setExpFlag = (d, key, fn, user, action) => { const data = JSON.parse(JSON.stringify(d.data)); const x = (data.expenses || []).find(y => y && y._k === key); if (!x) return; fn(x); data.updatedAt = now(); putDoc('accounts', d.id, data, { user, action, item: x.n }); };
+  // בקשה פתוחה לאותה הוצאה נסגרת כשהמנהל תיקן / מחק בעצמו — כדי שלא תדרוס את העדכון שלו
+  ctx.closeXReq = (key, user, why) => {
+    const rows = db.prepare("SELECT * FROM cev WHERE key=? AND kind IN ('xreq','xdel') AND status='pending'").all(key);
+    rows.forEach(x => { db.prepare('UPDATE cev SET status=?, seen=1, seen_by=?, seen_at=? WHERE id=?').run('replaced', user.name + ' · ' + why, now(), x.id); ping(x.id, x.work); });
+    return rows.length;
+  };
   const myExp = (date, k) => listDocs('accounts').filter(d => d.data.kind === 'work' && d.data.date === date)
     .flatMap(d => (d.data.expenses || []).filter(x => x && (x.n || x.a) && collKey(cleanColl(x.c)) === k)).map(pubX).sort((x, y) => String(x.t).localeCompare(String(y.t)));
   r.get('/api/public/coll/:token', (req, res, { params }) => {
@@ -99,13 +108,36 @@ export async function register(ctx) {
   r.get('/api/cev/row', (req, res, { user, q }) => { need(can.finance(user)); return db.prepare('SELECT * FROM cev WHERE work=? AND key=? ORDER BY id ASC').all(q.get('work') || '', q.get('key') || '').map(evRow); });
   r.post('/api/cev/:id/seen', (req, res, { user, params }) => {
     need(can.finance(user));
+    const x0 = db.prepare('SELECT kind, status FROM cev WHERE id=?').get(+params.id);
+    if (x0 && (x0.kind === 'xreq' || x0.kind === 'xdel')) return tx(() => decideX(+params.id, true, user));
     db.prepare('UPDATE cev SET seen=1, seen_by=?, seen_at=? WHERE id=? AND seen=0').run(user.name, now(), +params.id);
     ping(params.id, ''); return { ok: true };
   });
+  // בקשת תיקון / מחיקה של הוצאה מהגובה: ״בדקתי״ מבצע בפועל, ״דחה״ סוגר והמקור נשאר. בקשה שכבר טופלה — לא מבוצעת שוב
+  function decideX(id, ok, user) {
+    const x = db.prepare('SELECT * FROM cev WHERE id=?').get(id); if (!x) throw err(404, 'הבקשה לא נמצאה');
+    if (x.status !== 'pending') return { ok: true, already: true, status: x.status };
+    const t = now(), A = JSON.parse(x.after || '{}'), Bf = JSON.parse(x.before || '{}'), hh = hhIL(x.at);
+    const found = findExp(x.date, collKey(x.c), x.key);
+    if (ok) {
+      if (!found) throw err(409, 'ההוצאה כבר לא קיימת (אולי נמחקה) — הבקשה לא בוצעה');
+      if (x.kind === 'xreq') { ctx.editDayExpense({ date: x.date, key: x.key, a: A.a, n: A.n, t: A.t, noAudit: true }, user); }
+      else ctx.removeDayExpense({ date: x.date, key: x.key }, user);
+      logAudit({ user, action: 'עריכת גבייה', col: 'accounts', doc_id: x.work, item: x.key, before: {}, after: { _t: x.kind === 'xreq' ? `תיקון הוצאה של ${x.c}: ${Bf.n} ${F(Bf.a)} ← ${A.n} ${F(A.a)}${A.t !== Bf.t ? ` · שעה ${Bf.t || '—'} ← ${A.t || '—'}` : ''} · ביקש: ${x.c} (${hh}) · אישר: ${user.name} (${hhIL(t)})` : `מחיקת הוצאה של ${x.c}: ${Bf.n} ${F(Bf.a)} · ביקש: ${x.c} (${hh}) · אישר: ${user.name} (${hhIL(t)})` }, note: 'הוצאה' });
+    } else {
+      if (found) setExpFlag(found.d, x.key, (e) => { delete e.req; e.rej = { at: t, by: user.name }; }, user, 'דחיית בקשה להוצאה');
+      logAudit({ user, action: 'עריכת גבייה', col: 'accounts', doc_id: x.work, item: x.key, before: {}, after: { _t: `בקשת ${x.kind === 'xreq' ? 'התיקון' : 'המחיקה'} של הוצאת ${Bf.n} (${F(Bf.a)}) נדחתה · ביקש: ${x.c} (${hh}) · דחה: ${user.name} (${hhIL(t)})` }, note: 'הוצאה' });
+    }
+    db.prepare('UPDATE cev SET status=?, seen=1, seen_by=?, seen_at=? WHERE id=?').run(ok ? 'approved' : 'rejected', user.name, t, x.id);
+    const id2 = addEv({ at: t, work: x.work, date: x.date, c: x.c, key: x.key, n: 'הוצאה', kind: ok ? 'xok' : 'xno', before: Bf, after: A, text: ok ? (x.kind === 'xreq' ? `התיקון של הוצאת ${Bf.n} אושר ע״י ${user.name}: ${F(Bf.a)} ← ${F(A.a)}` : `מחיקת הוצאת ${Bf.n} (${F(Bf.a)}) אושרה ע״י ${user.name}`) : `הבקשה להוצאת ${Bf.n} נדחתה ע״י ${user.name} — ההוצאה נשארת ${F(Bf.a)}`, seen: true, by: user.name });
+    ping(id2, x.work);
+    return { ok: true, status: ok ? 'approved' : 'rejected', applied: ok };
+  }
   // בקשה לשינוי סכום: ״אשר שינוי״ מעדכן את הסכום המתוכנן (באותה טרנזקציה); ״דחה״ — הסכום נשאר
   r.post('/api/cev/:id/decide', (req, res, { user, params, body }) => {
     need(can.finance(user), 'רק בעלים או מנהל יכולים לאשר שינוי סכום');
     return tx(() => once(body.opId, user, () => {
+      const x0 = db.prepare('SELECT kind FROM cev WHERE id=?').get(+params.id); if (x0 && (x0.kind === 'xreq' || x0.kind === 'xdel')) return decideX(+params.id, !!body.approve, user);
       const x = db.prepare('SELECT * FROM cev WHERE id=?').get(+params.id); if (!x || (x.kind !== 'req' && x.kind !== 'delreq')) throw err(404, 'הבקשה לא נמצאה');
       if (x.status !== 'pending') return { ok: true, already: true, status: x.status };
       const ok = !!body.approve, W = getDoc('accounts', x.work); const t = now();
@@ -174,6 +206,25 @@ export async function register(ctx) {
         return { ok: true, expense: pubX(x), ev: evId };
       }
       if (!W) throw err(404, 'עדיין לא שובצו לך גביות להיום. רענן את הדף.');
+      if (body.op === 'expReq' || body.op === 'expDelReq') { // ״עריכת הוצאה״ / ״מחיקת הוצאה״ — בקשה לאישור המנהל; ההוצאה המקורית נשארת עד ״בדקתי״
+        const f = findExp(date, k, String(body.xk || '')); if (!f) throw err(404, 'ההוצאה לא נמצאה ברשימה שלך. רענן את הדף.');
+        const x = f.x, Bf = { a: r2(num(x.a)), n: x.n || '', t: x.t || '' }, cn = L.data.c, t = now();
+        let A, text, kind;
+        if (body.op === 'expReq') {
+          const a = r2(num(body.a)); if (!(a > 0)) throw err(400, 'כתוב את סכום ההוצאה בש״ח');
+          const n = String(body.n || '').trim().slice(0, 80); if (!n) throw err(400, 'כתוב תיאור להוצאה');
+          const raw = String(body.t ?? '').trim(), tm = raw ? normTime(raw) : ''; if (raw && !tm) throw err(400, 'השעה לא מובנת. כתוב למשל 09:30');
+          A = { a, n, t: tm }; if (A.a === Bf.a && A.n === Bf.n && A.t === Bf.t) throw err(400, 'לא שונה דבר בהוצאה');
+          const parts = []; if (A.n !== Bf.n) parts.push(`תיאור: ${Bf.n} ← ${A.n}`); if (A.a !== Bf.a) parts.push(`סכום: ${F(Bf.a)} ← ${F(A.a)}`); if (A.t !== Bf.t) parts.push(`שעה: ${Bf.t || '—'} ← ${A.t || '—'}`);
+          kind = 'xreq'; text = `${cn} ביקש לתקן את הוצאת ${Bf.n}: ${parts.join(' · ')}`;
+        } else { A = { del: 1 }; kind = 'xdel'; text = `${cn} מבקש למחוק את הוצאת ${Bf.n} בסך ${F(Bf.a)}`; }
+        // בקשה קודמת לאותה הוצאה — מוחלפת בחדשה
+        db.prepare("UPDATE cev SET status='replaced', seen=1, seen_by=?, seen_at=? WHERE key=? AND kind IN ('xreq','xdel') AND status='pending'").run(cn + ' · הוחלפה בבקשה חדשה', t, x._k);
+        evId = addEv({ at: t, work: f.d.id, date, c: cn, key: x._k, n: 'הוצאה', kind, before: Bf, after: A, text, status: 'pending', by: who.name }); workId = f.d.id;
+        setExpFlag(f.d, x._k, (e) => { e.req = { ev: evId, kind: kind === 'xreq' ? 'edit' : 'del', a: A.a, n: A.n }; delete e.rej; }, who, kind === 'xreq' ? 'בקשה לתיקון הוצאה' : 'בקשה למחיקת הוצאה');
+        logAudit({ user: who, action: 'עריכת גבייה', col: 'accounts', doc_id: f.d.id, item: x._k, before: {}, after: { _t: text + ` — ממתין לאישור המנהל (${hhIL(t)})` }, note: 'הוצאה' });
+        return { ok: true, ev: evId };
+      }
       const data = JSON.parse(JSON.stringify(W.data));
       const e = (data.entries || []).find(x => x && x._k === body.key);
       if (!e || collKey(cleanColl(e.c)) !== k) throw err(404, 'השורה לא נמצאה ברשימה שלך (אולי הועברה לגובה אחר). רענן את הדף.');

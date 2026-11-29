@@ -41,29 +41,32 @@ export async function register(ctx) {
   });
 
   // תיקון הוצאה (סכום / תיאור) — ברשימת האיסוף ובעותק המקושר בחשבון הגובים, יחד; מי ומתי נרשם בהיסטוריה
-  r.post('/api/day-expense/edit', (req, res, { user, body }) => {
-    need(can.finance(user), 'רק בעלים או מנהל יכולים לתקן הוצאה');
-    return tx(() => once(body.opId, user, () => {
+  // תיקון הוצאה (סכום / תיאור / שעה) — ברשימת האיסוף ובעותק המקושר בחשבון הגובים, יחד. משמש גם אישור בקשה של גובה
+  const editExp = (body, user) => {
       const date = ISO.test(body.date || '') ? body.date : null, key = String(body.key || ''); if (!date || !key) throw err(400, 'חסרים פרטים');
       const a = r2(num(body.a)); if (!(a > 0)) throw err(400, 'חסר סכום להוצאה');
       const n = String(body.n || '').trim().slice(0, 80); if (!n) throw err(400, 'כתוב תיאור להוצאה');
+      const t = body.t === undefined ? undefined : String(body.t || '').trim();
       let hit = null;
       for (const d of listDocs('accounts').filter(x => x.data.date === date && (x.data.kind === 'work' || x.data.kind === 'collectors'))) {
         const data = JSON.parse(JSON.stringify(d.data)); let ch = false;
-        if (d.data.kind === 'work') (data.expenses || []).forEach(x => { if (x && x._k === key) { hit = hit || { before: { a: x.a, n: x.n }, c: x.c, work: d.id }; x.a = a; x.n = n; ch = true; } });
-        else (data.entries || []).forEach(x => { if (x && x.k === 'e' && (x.xk === key || x._k === key)) { x.a = a; x.n = n; ch = true; } });
+        if (d.data.kind === 'work') (data.expenses || []).forEach(x => { if (x && x._k === key) { hit = hit || { before: { a: x.a, n: x.n, t: x.t || '' }, c: x.c, work: d.id }; x.a = a; x.n = n; if (t !== undefined) x.t = t; delete x.req; ch = true; } });
+        else (data.entries || []).forEach(x => { if (x && x.k === 'e' && (x.xk === key || x._k === key)) { x.a = a; x.n = n; if (t !== undefined) x.t = t; ch = true; } });
         if (ch) { data.updatedAt = now(); putDoc('accounts', d.id, data, { user, action: 'תיקון הוצאה', item: n, note: a + ' ₪' }); }
       }
       if (!hit) throw err(404, 'ההוצאה לא נמצאה (אולי נמחקה). רענן.');
-      ctx.logAudit({ user, action: 'עריכת גבייה', col: 'accounts', doc_id: hit.work, item: key, before: {}, after: { _t: `תיקון הוצאה של ${hit.c}: ${hit.before.n} ${hit.before.a} ₪ ← ${n} ${a} ₪` }, note: 'הוצאה' });
-      return { ok: true, expense: { _k: key, n, a, c: hit.c } };
-    }));
+      if (!body.noAudit) ctx.logAudit({ user, action: 'עריכת גבייה', col: 'accounts', doc_id: hit.work, item: key, before: {}, after: { _t: `תיקון הוצאה של ${hit.c}: ${hit.before.n} ${hit.before.a} ₪ ← ${n} ${a} ₪ · ביצע: ${user.name}` }, note: 'הוצאה' });
+      return { ok: true, expense: { _k: key, n, a, c: hit.c, t: t !== undefined ? t : hit.before.t }, before: hit.before, c: hit.c, work: hit.work };
+  };
+  ctx.editDayExpense = editExp;
+  r.post('/api/day-expense/edit', (req, res, { user, body }) => {
+    need(can.finance(user), 'רק בעלים או מנהל יכולים לתקן הוצאה');
+    return tx(() => once(body.opId, user, () => { const out = editExp(body, user); if (ctx.closeXReq) ctx.closeXReq(String(body.key || ''), user, 'תוקנה ע״י המנהל'); return out; }));
   });
 
   // הסרת הוצאה משותפת: מרשימת האיסוף (expenses._k) ומחשבון הגובים (entries.xk) של אותו תאריך — יחד
-  r.post('/api/day-expense/remove', (req, res, { user, body }) => {
-    need(can.finance(user));
-    return tx(() => once(body.opId, user, () => {
+  // מחיקת הוצאה (בתוך טרנזקציה): מרשימת האיסוף ומחשבון הגובים של התאריך — יחד. משמש גם אישור בקשת מחיקה של גובה
+  const removeExp = (body, user) => {
       const date = ISO.test(body.date || '') ? body.date : null, key = String(body.key || ''); if (!date || !key) throw err(400, 'חסרים פרטים');
       let n = 0;
       for (const d of listDocs('accounts').filter(x => x.data.date === date && (x.data.kind === 'work' || x.data.kind === 'collectors'))) {
@@ -75,7 +78,11 @@ export async function register(ctx) {
       // הוצאת ״מתן הלוואה״ שהוסרה — הבקשה חוזרת ל״ממתינה למסירה״
       if (key.startsWith('xL')) { const q = getDoc('loan_requests', key.slice(2)); if (q && !q.deleted && q.data.given && q.data.given.xk === key) { const data = { ...q.data }; delete data.given; putDoc('loan_requests', q.id, data, { user, action: 'ביטול אישור מסירה', item: data.name, note: 'ההוצאה הוסרה' }); } }
       return { ok: true, removed: n };
-    }));
+  };
+  ctx.removeDayExpense = removeExp;
+  r.post('/api/day-expense/remove', (req, res, { user, body }) => {
+    need(can.finance(user));
+    return tx(() => once(body.opId, user, () => { const out = removeExp(body, user); if (ctx.closeXReq) ctx.closeXReq(String(body.key || ''), user, 'נמחקה ע״י המנהל'); return out; }));
   });
 
   // רישום הוצאה של גובה (בתוך טרנזקציה): ברשימת האיסוף של התאריך + עותק מקושר בחשבון הגובים. משמש גם את דף הגבייה של הגובה (coll-link.js)
