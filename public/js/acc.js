@@ -370,7 +370,7 @@ function workRow(ctx, e, gname) {
   const s = normStatus(e.s); const mk = ctx.mk && ctx.mk.get(e._k); const busy = mk && mk.st === 'saving';
   const courier = e.by && e.by !== '@' ? `<span>גובה אחראי: <b>${esc(cleanColl(e.c) || gname)}</b> · אסף בפועל: <b>${esc(e.by)}</b></span>` : (e.by === '@' ? `<span>נאסף ע״י הגובה</span>` : '');
   return `<div class="li ${s === 'נאסף' ? 'got' : ''} ${ctx.sel.has(e._k) ? 'sel' : ''} link" data-row="${esc(e._k)}" data-key="${esc(e._k)}">${ck(ctx, e._k)}
-    <div class="t">${!s && e.t ? (App.can.finance ? `<button type="button" class="ef num" data-ef="t" data-efk="${esc(e._k)}" aria-label="עריכת השעה ${esc(e.t)} של ${esc(e.n)}">${esc(e.t)}</button> · ` : `<span class="num">${esc(e.t)}</span> · `) : ''}${esc(e.n)} ${s ? `<span class="pill ${s === 'נאסף' ? 'ok' : s === 'לא נאסף' ? 'err' : s === 'לא ענו' ? 'acc' : 'warn'}">${esc(s)}</span>` : ''}${e.h === 'קשה' ? ' <span class="pill err">קשה</span>' : ''}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</div>
+    <div class="t">${e.t ? (App.can.finance ? `<button type="button" class="ef num" data-ef="t" data-efk="${esc(e._k)}" aria-label="עריכת השעה ${esc(e.t)} של ${esc(e.n)}">${esc(e.t)}</button> · ` : `<span class="num">${esc(e.t)}</span> · `) : ''}${esc(e.n)} ${s ? `<span class="pill ${s === 'נאסף' ? 'ok' : s === 'לא נאסף' ? 'err' : s === 'לא ענו' ? 'acc' : 'warn'}">${esc(s)}</span>` : ''}${e.h === 'קשה' ? ' <span class="pill err">קשה</span>' : ''}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</div>
     ${(e._notes || []).length ? `<div class="wnotes">${e._notes.map(t => `<div class="wnote">✎ ${esc(t)}</div>`).join('')}</div>` : ''}
     <div class="a">${App.can.finance ? `<button type="button" class="ef" data-ef="a" data-efk="${esc(e._k)}" aria-label="עריכת הסכום של ${esc(e.n)}">${money(num(e.a))}</button>` : money(num(e.a))}${s === 'נאסף' && e.ga != null && e.ga !== '' && !e.pay ? `<div class="small muted">נגבה ${money(e.ga)}</div>` : ''}${s !== 'נאסף' ? `<div class="no-print"><button type="button" class="btn ghost sm partbtn" data-part="${esc(e._k)}" aria-expanded="${!!(ctx.part && ctx.part.key === e._k)}" aria-label="פיצול / תשלום חלקי — ${esc(e.n)}">פיצול / תשלום חלקי</button></div>` : ''}</div>
     ${s === 'נאסף' && e.ga != null && e.ga !== '' && !e.pay && num(e.ga) < num(e.a) ? `<div class="dgline galine"><span>מתוכנן ${money(num(e.a))}</span><span>| נגבה בפועל ${money(num(e.ga))}</span><span>| נותר לגבייה ${money(r2(num(e.a) - num(e.ga)))}</span><span class="pill warn">נגבה חלקית</span></div>` : ''}
@@ -459,8 +459,11 @@ async function runMark(ctx, key, s, reason, opId) {
   redraw(ctx);
   if (ctx.liveLater && !markBusy(ctx)) { ctx.liveLater = false; freshLoad(ctx).catch(() => {}); }
 }
-const EF_NAMES = { n: 'שם', p: 'טלפון', a: 'סכום', t: 'שעה', h: 'קושי', c: 'גובה' };
-const hTxt = (b, af) => af._e ? Object.keys(af).filter(k => k !== '_e').map(k => `${EF_NAMES[k] || k}: ${esc(String(b[k] ?? '') || '—')} ← ${esc(String(af[k] ?? '') || '—')}`).join(' · ') : af.c !== undefined ? `גובה אחראי: ${esc(b.c || 'ללא גובה')} ← ${esc(af.c)}` : `${esc(b.s || 'ממתין')} ← ${esc(af.s || 'ממתין')}${af.by && af.by !== b.by ? ' · אסף: ' + esc(af.by === '@' ? 'הגובה' : af.by) : ''}`;
+const EF_NAMES = { n: 'שם', p: 'טלפון', a: 'סכום', g: 'נגבה בפועל', t: 'שעה', h: 'קושי', c: 'גובה' };
+// טקסט שינוי להיסטוריה: כל שדה ששונה — שם השדה, הערך הקודם והערך החדש (סימון, סכום, נגבה בפועל, שעה, גובה...)
+const H_NAMES = { ...EF_NAMES, s: 'סטטוס', ga: 'נגבה בפועל', by: 'אסף בפועל', pmt: 'אמצעי תשלום', nt: 'הערה', got: 'נגבה בפועל' };
+const hVal = (k, v) => { if (k === 's') return v || 'ממתין'; if (k === 'by') return v === '@' ? 'הגובה' : (v || '—'); if (k === 'c') return v || 'ללא גובה'; return (v === '' || v == null) ? '—' : String(v); };
+const hTxt = (b, af) => { const ks = [...new Set(Object.keys(af).concat(Object.keys(b)))].filter(k => k !== '_e' && String(b[k] ?? '') !== String(af[k] ?? '')); return ks.length ? ks.map(k => `${H_NAMES[k] || k}: ${esc(hVal(k, b[k]))} ← ${esc(hVal(k, af[k]))}`).join(' · ') : `${esc(hVal('s', b.s))} ← ${esc(hVal('s', af.s))}`; };
 // ---------- ״פיצול / תשלום חלקי״ ----------
 // כל חוב שנחלק = כמה שורות עם אותו מזהה חוב (dg). חוב מקורי = סכום כל החלקים; נגבה = החלקים שסומנו ״נאסף״; נשאר = החלקים הפתוחים.
 const dgParts = (ctx, e) => e && e.dg ? (ctx.a.entries || []).filter(x => x && x.dg === e.dg) : [];
@@ -546,8 +549,9 @@ async function savePart(ctx, op) {
 // ---------- עריכה בתוך השורה ----------
 // לחיצה על השעה / הסכום פותחת את השדה הזה בלבד; ״ערוך גבייה״ פותח את כל השדות של אותה גבייה (כמו בעריכה הרגילה).
 // השמירה מעדכנת רק את הגבייה שנבחרה לפי המזהה שלה. בכישלון — השדות נשארים פתוחים עם מה שהוקלד, ו״שמור״ שוב.
-const ALL_EF = ['n', 'p', 'a', 't', 'h', 'c'];
-const efVal = (e, k) => k === 'a' ? String(num(e.a)) : k === 'c' ? cleanColl(e.c) : String(e[k] ?? '');
+const ALL_EF = ['n', 'p', 'a', 'g', 't', 'h', 'c'];
+const efGot = (e) => normStatus(e.s) === 'נאסף' ? (e.ga != null && e.ga !== '' ? num(e.ga) : num(e.a)) : 0;
+const efVal = (e, k) => k === 'a' ? String(num(e.a)) : k === 'g' ? String(r2(efGot(e))) : k === 't' ? (normTime(e.t) || '') : k === 'c' ? cleanColl(e.c) : String(e[k] ?? '');
 function inlineEditor(ctx, e) {
   const E = ctx.edit, v = (k) => E.vals[k] ?? efVal(e, k), dis = E.busy ? ' disabled' : '';
   const L = (k, inner, wide) => `<label class="f${wide ? ' ied-w' : ''}">${EF_NAMES[k]}${inner}</label>`;
@@ -555,6 +559,7 @@ function inlineEditor(ctx, e) {
     n: () => L('n', `<input class="in" data-ei="n" value="${esc(v('n'))}" autocomplete="off"${dis}>`, true),
     p: () => L('p', `<input class="in num" data-ei="p" type="tel" inputmode="tel" value="${esc(v('p'))}" autocomplete="off"${dis}>`),
     a: () => L('a', `<input class="in num" data-ei="a" inputmode="decimal" value="${esc(v('a'))}" autocomplete="off"${dis}>`),
+    g: () => L('g', `<input class="in num" data-ei="g" inputmode="decimal" value="${esc(v('g'))}" autocomplete="off" aria-describedby="ied-gh-${esc(e._k)}"${dis}><span class="small muted" id="ied-gh-${esc(e._k)}">0 = לא נאסף</span>`),
     t: () => L('t', `<input class="in num" data-ei="t" type="time" value="${esc(normTime(v('t')) || '')}"${dis}>`),
     h: () => L('h', `<select class="in" data-ei="h"${dis}>${['', 'קשה', 'לא קשה'].map(x => `<option value="${x}" ${v('h') === x ? 'selected' : ''}>${x || '—'}</option>`).join('')}</select>`),
     c: () => L('c', `<select class="in" data-ei="c"${dis}><option value="">ללא גובה</option>${[...new Set((ctx.collList || []).concat(v('c') ? [v('c')] : []))].map(x => `<option ${collKey(x) === collKey(v('c')) ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`),
@@ -566,7 +571,8 @@ function inlineEditor(ctx, e) {
 function openInline(ctx, key, fields) {
   const e = (ctx.a.entries || []).find(x => x._k === key); if (!e) return;
   if (ctx.edit && ctx.edit.busy) return;
-  ctx.edit = { key, fields, vals: {}, busy: false, err: '', opId: uid(), sent: '' };
+  // base: הערכים כפי שהיו במסך בתחילת העריכה — השרת דוחה שמירה של שדה שמישהו אחר (למשל הגובה) שינה בינתיים
+  ctx.edit = { key, fields, vals: {}, busy: false, err: '', opId: uid(), sent: '', base: Object.fromEntries(ALL_EF.map(k => [k, efVal(e, k)])) };
   if (fields.includes('c')) activeColls().then(l => { const ch = JSON.stringify(l) !== JSON.stringify(ctx.collList || []); ctx.collList = l; if (ch && ctx.edit && ctx.edit.key === key) { redraw(ctx); focusInline(ctx); } }).catch(() => {});
   redraw(ctx); focusInline(ctx);
 }
@@ -583,19 +589,23 @@ function focusInline(ctx) {
 async function saveInline(ctx) {
   const E = ctx.edit; if (!E || E.busy) return;
   const e = (ctx.a.entries || []).find(x => x._k === E.key); if (!e) { ctx.edit = null; return redraw(ctx); }
-  const set = {}; for (const k of E.fields) if (k in E.vals && String(E.vals[k]) !== efVal(e, k)) set[k] = E.vals[k];
+  const set = {}; for (const k of E.fields) if (k in E.vals && String(E.vals[k]) !== E.base[k]) set[k] = E.vals[k];
   if (!Object.keys(set).length) { ctx.edit = null; return redraw(ctx); } // לא שונה כלום
   const sig = JSON.stringify(set); if (E.sent && E.sent !== sig) E.opId = uid(); E.sent = sig; // ניסיון חוזר עם אותם ערכים — אותו מזהה פעולה
   E.busy = true; E.err = ''; redraw(ctx); SaveCtl.saving();
   try {
-    const r = await save('POST', `/api/accounts/${ctx.a.id}/entry`, { key: E.key, set, opId: E.opId }, { queue: false, label: 'עריכת גבייה של ' + e.n });
+    const base = {}; for (const k of Object.keys(set)) base[k] = E.base[k];
+    const r = await save('POST', `/api/accounts/${ctx.a.id}/entry`, { key: E.key, set, base, opId: E.opId }, { queue: false, label: 'עריכת גבייה של ' + e.n });
     const cur = (ctx.a.entries || []).find(x => x._k === E.key); // השורה ברשימה המוצגת עכשיו
-    if (cur && r.entry) { for (const k of ALL_EF) if (!(k in r.entry)) delete cur[k]; Object.assign(cur, r.entry); }
+    if (cur && r.entry) { for (const k of [...ALL_EF, 's', 'ga']) if (!(k in r.entry)) delete cur[k]; Object.assign(cur, r.entry); }
     if (r.version > ctx.a._version) ctx.a._version = r.version;
     ctx.edit = null; SaveCtl.saved(); toast('הגבייה של ' + ((cur || e).n) + ' עודכנה');
   } catch (err) {
     E.busy = false; SaveCtl.failed();
-    E.err = 'לא נשמר — ' + (err.network ? 'אין תשובה מהשרת (בעיית קליטה).' : err.message) + ' לחץ ״שמור״ כדי לנסות שוב.';
+    if (err.status === 409) { // שדה ששונה בינתיים: טוענים את הגרסה העדכנית; מה שהקלדת נשאר בשדות, ו״שמור״ שוב שומר אותו במודע
+      E.err = 'לא נשמר — ' + err.message; E.opId = uid(); E.sent = '';
+      try { const a = await get('/api/accounts/' + ctx.id); if (a._version >= ctx.a._version) ctx.a = a; const e2 = (ctx.a.entries || []).find(x => x._k === E.key); if (e2) E.base = Object.fromEntries(ALL_EF.map(k => [k, efVal(e2, k)])); } catch { /* */ }
+    } else E.err = 'לא נשמר — ' + (err.network ? 'אין תשובה מהשרת (בעיית קליטה).' : err.message) + ' לחץ ״שמור״ כדי לנסות שוב.';
   }
   if (ctx.nav !== undefined && ctx.nav !== App.nav) return;
   redraw(ctx); if (ctx.edit) focusInline(ctx);
@@ -687,7 +697,7 @@ document.addEventListener('click', async (e) => {
   if (e.target.id !== 'hist') return;
   const id = location.hash.split('/')[2].split('?')[0];
   const h = await get(`/api/accounts/${id}/history`);
-  openSheet(`<div class="hd"><h2>היסטוריית סימונים</h2><button class="x" data-close>×</button></div>${h.length ? `<div class="list">${h.map(x => { const b = JSON.parse(x.before || '{}'), af = JSON.parse(x.after || '{}'); return `<div class="li noc"><div class="t">${esc(x.note || '')}: ${af.c !== undefined ? hTxt(b, af) : `${esc(b.s || 'ממתין')} ← ${esc(af.s || 'ממתין')}`}</div><div class="a small">${when(x.at)}</div><div class="m"><span>${esc(x.user_name)}</span>${af.by ? `<span>אסף: ${esc(af.by === '@' ? 'הגובה' : af.by)}</span>` : ''}</div></div>`; }).join('')}</div>` : '<div class="empty">אין עדיין סימונים</div>'}`);
+  openSheet(`<div class="hd"><h2>היסטוריית סימונים</h2><button class="x" data-close>×</button></div>${h.length ? `<div class="list">${h.map(x => { const b = JSON.parse(x.before || '{}'), af = JSON.parse(x.after || '{}'); return `<div class="li noc"><div class="t">${esc(x.note || '')}: ${hTxt(b, af)}</div><div class="a small">${when(x.at)}</div><div class="m"><span>${esc(x.user_name)}</span>${af.by ? `<span>אסף: ${esc(af.by === '@' ? 'הגובה' : af.by)}</span>` : ''}</div></div>`; }).join('')}</div>` : '<div class="empty">אין עדיין סימונים</div>'}`);
 });
 
 // ---------- ״פצל חוב״ (עריכת הפיצול) ----------

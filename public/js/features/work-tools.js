@@ -9,6 +9,8 @@ import { $, $$, esc, toast, openSheet } from '../ui.js';
 import { num, r2, sum, normName, normTime, normStatus, cleanColl, collKey, workGroups, wExpList, calcWork, ST_GOT, NOC_SP } from '../calc.js';
 import { BOOK, bookSize, knownCollectors, fillFromBook, workText, wCollText, wCollAcc, workHTML, parseWorkText, PROMPT_W, normalizeW, wDupKey, wSameKey, wDupInfo, lgx, LGF_W, LGF_X, fmt } from './work-tools-lib.js';
 import { ensureStyle, sharePdf, resave } from './work-tools-pdf.js';
+import { dayReportHTML, dayReportText, DR_CSS } from './work-day-pdf.js';
+let drS = false; const drStyle = () => { if (drS) return; drS = true; const st = document.createElement('style'); st.textContent = DR_CSS; document.head.appendChild(st); };
 import { loadBook, splitClientSheet, renderClientsDb } from './work-tools-clients.js';
 import { App } from '../app.js';
 
@@ -66,9 +68,10 @@ accountPanel('work', (ctx) => {
     }
     const all = e.target.closest('[data-wpdf-all]');
     if (all) { // PDF של כל החשבון: מהנתונים השמורים בשרת, עם ״הלוואות שנמסרו ללקוחות״
-      let src = ctx.a; try { src = await get('/api/accounts/' + ctx.a.id); } catch { /* בלי קליטה — מה שמוצג במסך */ }
-      const a = { ...accOf(src), loans: givenOf(src) };
-      await sharePdf(workHTML(a), a, workText(a), box, all); return;
+      // דוח האיסוף הכללי של היום (כל הגובים, גם כשהמסך מסונן): תמיד קובץ חדש מהנתונים האחרונים שנשמרו בשרת
+      let src = ctx.a, stale = ''; try { src = await get('/api/accounts/' + ctx.a.id); } catch { stale = 'אין חיבור לשרת — הדוח הופק מהנתונים שבמסך, ייתכן שאינם עדכניים.'; }
+      const a = { ...accOf(src), loans: givenOf(src) }, at = Date.now();
+      drStyle(); await sharePdf(dayReportHTML(a, { at, stale }), a, dayReportText(a, at), box, all); return;
     }
     if (e.target.closest('[data-wt-resave]')) resave();
   });

@@ -77,7 +77,7 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     await o.waitForFunction(() => !document.querySelector('.li[data-key="L"] .areqline'), null, { timeout: 10000 });
   });
   await step('״בדקתי״ מוריד את המונה; ההתראה שנעלמה נשארת ברשימה עד ״בדקתי״', async () => {
-    const n0 = await unseen(); assert.ok(n0 >= 4, String(n0));
+    const n0 = await unseen(); assert.ok(n0 >= 3, String(n0)); // שינוי שעה לא ממתין לבדיקה
     await o.click('#cev-card [data-cseen] >> nth=0'); await o.waitForFunction((n) => +document.querySelector('#cev-card .cev-n').textContent === n - 1, n0, { timeout: 10000 });
   });
   await step('ניתוק במשרד: ״העדכונים בזמן אמת מושהים״; פעולה של הגובה בזמן הניתוק מופיעה אחרי החיבור, פעם אחת, כממתינה לבדיקה', async () => {

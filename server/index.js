@@ -198,8 +198,26 @@ r.post('/api/accounts/:id/entry', (req, res, { user, params, body }) => {
     if ('t' in set) { const raw = String(set.t ?? '').trim(); const v = raw ? normTime(raw) : ''; if (raw && !v) throw err(400, 'השעה לא מובנת. בחר שעה, למשל 18:30'); nv.t = v; }
     if ('h' in set) nv.h = normHard(set.h);
     if ('c' in set) nv.c = cleanColl(set.c);
+    // ״נגבה בפועל״ (g): 0 / ריק — לא נאסף; פחות מהסכום — גבייה חלקית; שווה לסכום — נאסף במלואו
+    const gOf = (x) => (x.s === 'נאסף' ? (x.ga != null && x.ga !== '' ? r2(num(x.ga)) : r2(num(x.a))) : 0);
+    if ('g' in set) { const raw = String(set.g ?? '').trim(); const v = raw === '' ? 0 : r2(num(raw)); if (!isFinite(v) || v < 0 || (raw !== '' && !/\d/.test(raw))) throw err(400, 'הסכום שנגבה לא מובן. כתוב מספר, למשל 450'); nv.g = v; }
+    // מניעת דריסה שקטה: לכל שדה שנשלח — הערך שהיה במסך כשהתחילה העריכה (base). אם בינתיים מישהו אחר (למשל הגובה) שינה
+    // את אותו שדה — לא שומרים אותו ומודיעים. שינויים בשדות אחרים נשמרים כרגיל (כל שדה מתעדכן על הגרסה העדכנית של השורה).
+    if (body.base && typeof body.base === 'object') {
+      const cur = { n: e.n ?? '', p: e.p ?? '', a: String(r2(num(e.a))), t: normTime(e.t) || '', h: e.h ?? '', c: cleanColl(e.c), g: String(gOf(e)) };
+      const norm = (k, v) => k === 'a' || k === 'g' ? String(r2(num(v))) : k === 't' ? (normTime(v) || '') : k === 'c' ? cleanColl(v) : String(v ?? '');
+      const FN = { n: 'השם', p: 'הטלפון', a: 'הסכום הצפוי', t: 'השעה', h: 'הקושי', c: 'הגובה', g: 'הסכום שנגבה' };
+      const clash = Object.keys(nv).filter(k => k in body.base && norm(k, body.base[k]) !== norm(k, cur[k]) && norm(k, nv[k]) !== norm(k, cur[k]));
+      if (clash.length) { const x = err(409, clash.map(k => `${FN[k]} שונה בינתיים ל-${cur[k] || '—'} (במסך שלך היה ${norm(k, body.base[k]) || '—'})`).join(' · ') + '. השינוי שלך באותו שדה לא נשמר כדי לא לדרוס — בדוק ושמור שוב.'); x.fields = clash; x.current = cur; throw x; }
+    }
     const before = {}, after = {};
+    if ('g' in nv) {
+      const g0 = gOf(e), a1 = 'a' in nv ? nv.a : r2(num(e.a)), g = nv.g; delete nv.g;
+      if (g > a1) throw err(400, `הסכום שנגבה (${g}) גבוה מהסכום הצפוי (${a1}). אם הלקוח שילם יותר — תקן קודם את הסכום הצפוי.`);
+      if (g !== g0) { before.g = g0; after.g = g; if (g > 0) { e.s = 'נאסף'; if (g < a1) e.ga = g; else delete e.ga; } else { if (e.s === 'נאסף') e.s = ''; delete e.ga; } }
+    }
     for (const k of Object.keys(nv)) { const old = e[k] ?? ''; if (String(old) !== String(nv[k])) { before[k] = old; after[k] = nv[k]; e[k] = nv[k]; if (nv[k] === '' && k !== 'n') delete e[k]; } }
+    if ('a' in after && !('g' in after) && e.ga != null && num(e.ga) >= num(e.a)) delete e.ga; // הסכום הצפוי ירד לסכום שנגבה — נגבה במלואו
     if (!Object.keys(after).length) return { ok: true, version: d.version, entry: e, same: true };
     e.ed = { u: user.name, at: now() };
     d.data.updatedAt = now();
@@ -209,7 +227,9 @@ r.post('/api/accounts/:id/entry', (req, res, { user, params, body }) => {
   });
 });
 r.get('/api/accounts/:id/history',(req, res, { user, params }) => {
-  const rows = db.prepare("SELECT id,at,user_name,action,item,before,after,note FROM audit WHERE col='accounts' AND doc_id=? AND action IN ('שינוי סטטוס','שינוי גובה אחראי','עריכת גבייה') ORDER BY id DESC LIMIT 500").all(params.id);
+  // רק שינויים בשורות (לא רישום השמירה הכללי של המסמך, שכולל רק שדות מערכת כמו changedAt)
+  const rows = db.prepare("SELECT id,at,user_name,action,item,before,after,note FROM audit WHERE col='accounts' AND doc_id=? AND action IN ('שינוי סטטוס','שינוי גובה אחראי','עריכת גבייה') ORDER BY id DESC LIMIT 500").all(params.id)
+    .filter(x => !/"(changedAt|updatedAt|savedAt)"/.test(x.after || ''));
   if (!can.finance(user)) { const d = getDoc('accounts', params.id); const keys = new Set((d?.data?.entries || []).filter(e => collKey(cleanColl(e.c)) === collKey(user.collector_name)).map(e => e._k)); return rows.filter(x => keys.has(x.item)); }
   return rows;
 });

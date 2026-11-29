@@ -158,4 +158,16 @@ window.addEventListener('online', flush);
 setInterval(() => { if (S.q.length) flush(); }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !S.edit && !S.q.length) load(true); });
 setInterval(() => { if (!document.hidden && !S.edit && !S.hist && !S.q.length && !S.busy && !(S.xf && (S.xd.a || S.xd.n))) load(true); }, 30000); // אישור / דחייה של בקשה במשרד מתעדכנים גם בדף הגובה
-load();
+// עריכה של המשרד (או אישור / דחייה) מופיעה מיד בדף שכבר פתוח: ערוץ עדכונים לרשימה של הגובה הזה בלבד
+let es = null, liveT = null;
+function live() {
+  if (es || !tok || document.hidden) return;
+  try {
+    es = new EventSource('/api/public/coll/' + encodeURIComponent(tok) + '/events');
+    es.onmessage = () => { clearTimeout(liveT); liveT = setTimeout(() => { if (!S.edit && !S.q.length && !S.busy) load(true); else S.pendingLoad = true; }, 150); };
+    es.onerror = () => { if (es && es.readyState === 2) { es = null; setTimeout(live, 3000); } };
+  } catch { es = null; }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) { try { es && es.close(); } catch { /* */ } es = null; } else live(); });
+setInterval(() => { if (S.pendingLoad && !S.edit && !S.q.length && !S.busy) { S.pendingLoad = false; load(true); } }, 1000);
+load().then(live);

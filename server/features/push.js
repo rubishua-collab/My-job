@@ -89,7 +89,7 @@ export async function register(ctx) {
   bus.on('change', (e) => {
     if (!e || e.col !== 'cev') return;
     let x; try { x = (evQ || (evQ = db.prepare('SELECT * FROM cev WHERE id=?'))).get(+e.id); } catch { return; }
-    if (!x || x.seen || x.kind === 'approve' || x.kind === 'reject') return; // רק פעולות של גובים (לא האישורים שלי)
+    if (!x || (x.seen && x.kind !== 'time') || x.kind === 'approve' || x.kind === 'reject') return; // רק פעולות של גובים (לא האישורים שלי)
     const list = financeSubs(); if (!list.length) return;
     sendAll(evMsg(x), list).catch(() => { /* */ });
   });

@@ -28,6 +28,7 @@ const CSS = `#cev-toasts{position:fixed;top:calc(8px + env(safe-area-inset-top,0
 .cev-h{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-weight:700}.cev-h .num{color:var(--muted)}
 .cev-x{font-size:14px}.cev-v{font-size:13px;color:var(--muted)}.cev-b{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .cev-hist .cev-i{background:var(--field)}
+.cev-rp{display:flex;flex-direction:column;gap:4px;margin-top:6px;width:100%;flex-basis:100%}.cev-rpi{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:#fff7e6;border:1px solid #f0c674;border-radius:8px;padding:5px 8px}
 .cev-i.hl{outline:3px solid var(--gold,#b8913f);outline-offset:1px}
 .cev-push{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}.cev-pbody{display:flex;flex-direction:column;gap:6px;margin-top:6px}.cev-ph{align-items:center;gap:6px;flex-wrap:nowrap}.cev-ph b{flex:1}
 .cev-push .cev-pb{display:flex;gap:6px;flex-wrap:wrap}.cev-push ul{margin:0;padding-inline-start:18px;font-size:14px}.cev-push ol{margin:4px 0;padding-inline-start:20px;font-size:14px}
@@ -98,7 +99,7 @@ function itemHTML(x) {
     <div class="cev-x">${esc(x.text)}</div><div class="cev-v">${vals}</div>
     <div class="cev-b">${pend ? `<button class="btn sm" type="button" data-cok="${x.id}">אשר שינוי</button><button class="btn danger sm" type="button" data-cno="${x.id}">דחה</button>` : ''}
       ${x.kind === 'req' && !pend ? `<span class="small muted">${x.status === 'approved' ? 'אושר' : 'נדחה'}${x.seenBy ? ' · ' + esc(x.seenBy) : ''}</span>` : ''}
-      ${!x.seen && !pend ? `<button class="btn ghost sm" type="button" data-cseen="${x.id}">בדקתי</button>` : (x.seen && x.kind !== 'req' ? `<span class="small muted">נבדק${x.seenBy ? ' · ' + esc(x.seenBy) : ''}</span>` : '')}
+      ${!x.seen && !pend ? `<span class="pill warn">ממתין לבדיקה</span><button class="btn ghost sm" type="button" data-cseen="${x.id}">בדקתי</button>` : (x.seen && x.kind !== 'req' ? `<span class="small muted">נבדק${x.seenBy ? ' · ' + esc(x.seenBy) : ''}</span>` : '')}
       <a class="btn plain sm" href="#/acc/${encodeURIComponent(x.work)}?hl=${encodeURIComponent(x.key)}">לשורה</a></div></div>`;
 }
 accountPanel('work', () => '', (ctx) => {
@@ -115,6 +116,7 @@ accountPanel('work', () => '', (ctx) => {
     const L = r.items || [], shown = st.all ? L : L.filter((x, i) => !x.seen || i < 8);
     main.innerHTML = `<div class="row sp"><h2>עדכוני גובים <span class="cev-n${r.unseen ? '' : ' z'}" aria-label="${r.unseen} עדכונים שטרם נבדקו">${r.unseen}</span></h2><span class="small muted">${r.unseen ? 'טרם נבדקו' : 'הכול נבדק'}</span></div>
       ${L.length ? `<div class="cev-list">${shown.map(itemHTML).join('')}</div>${L.length > shown.length ? `<button class="btn plain sm" type="button" data-call>הצג את כל ${L.length} העדכונים</button>` : ''}` : '<div class="small muted">אין עדיין עדכונים מדפי הגבייה של הגובים ברשימה הזו.</div>'}`;
+    rowMarks(ctx.view, L);
     // נפתח מהתראה: מדגישים את העדכון המדויק
     const ev = new URLSearchParams((location.hash.split('?')[1] || '')).get('ev');
     const it = ev && main.querySelector(`[data-cev="${window.CSS.escape(ev)}"]`);
@@ -129,13 +131,29 @@ accountPanel('work', () => '', (ctx) => {
   panels.add(load); load();
 });
 
+// ״ממתין לבדיקה״ על השורה של הלקוח: כל שינוי גבייה / סכום של גובה שעוד לא סומן ״בדקתי״ — עם ״בדקתי״ לשינוי הזה בלבד.
+// שינוי שעה לא דורש בדיקה; עריכה של המנהל עצמו לא נרשמת כאן בכלל.
+function rowMarks(view, L) {
+  view.querySelectorAll('.cev-rp').forEach(x => x.remove());
+  const pend = new Map();
+  L.filter(x => !x.seen && x.key && x.kind !== 'exp' && !(x.kind === 'req' && x.status !== 'pending')).forEach(x => { if (!pend.has(x.key)) pend.set(x.key, []); pend.get(x.key).push(x); }); // האחרון קודם
+  pend.forEach((xs, key) => {
+    const row = view.querySelector(`[data-key="${window.CSS.escape(key)}"]`); if (!row) return;
+    const el = document.createElement('div'); el.className = 'cev-rp no-print'; el.setAttribute('role', 'status');
+    el.innerHTML = xs.map(x => `<div class="cev-rpi"><span class="pill warn">ממתין לבדיקה</span><span class="small"><span class="num">${esc(x.hh)}</span> · ${esc(x.text)}</span>${x.kind === 'req' ? '<span class="small muted">אישור / דחייה ב״עדכוני גובים״</span>' : `<button class="btn ghost sm" type="button" data-rseen="${x.id}">בדקתי</button>`}</div>`).join('');
+    el.addEventListener('click', async (ev) => { ev.stopPropagation(); const b = ev.target.closest('[data-rseen]'); if (!b) return; b.disabled = true; try { await save('POST', '/api/cev/' + b.dataset.rseen + '/seen', {}, { queue: false, label: 'בדקתי' }); } catch (x) { toast(x.message); b.disabled = false; return; } refreshPanels(); });
+    row.appendChild(el);
+  });
+}
+
 // ---- ״היסטוריית שינויים״ לשורה (מהמסך של איסוף יום) ----
+const HN = { n: 'שם', p: 'טלפון', a: 'סכום', g: 'נגבה בפועל', ga: 'נגבה בפועל', t: 'שעה', h: 'קושי', c: 'גובה', s: 'סטטוס', by: 'אסף בפועל' };
 export async function rowHistory(workId, key, name) {
   style();
   const s = openSheet(`<div class="hd"><h2>היסטוריית שינויים · ${esc(name)}</h2><button class="x" data-close>×</button></div><div id="cevh" class="cev-hist"><div class="small muted">טוען…</div></div>`);
   let ev = [], au = [];
   try { [ev, au] = await Promise.all([get('/api/cev/row?work=' + encodeURIComponent(workId) + '&key=' + encodeURIComponent(key)), get('/api/accounts/' + encodeURIComponent(workId) + '/history').catch(() => [])]); } catch { /* */ }
-  const fromDesk = (au || []).filter(h => h.item === key && !/דף הגבייה/.test(h.user_name || '')).map(h => { const b = JSON.parse(h.before || '{}'), a = JSON.parse(h.after || '{}'); return { at: h.at, hh: new Date(h.at).toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }), who: h.user_name, text: a._e ? Object.keys(a).filter(k => k !== '_e').map(k => `${k}: ${b[k] ?? '—'} ← ${a[k]}`).join(' · ') : `${b.s || 'ממתין'} ← ${a.s || 'ממתין'}` }; });
+  const fromDesk = (au || []).filter(h => h.item === key && !/דף הגבייה/.test(h.user_name || '')).map(h => { const b = JSON.parse(h.before || '{}'), a = JSON.parse(h.after || '{}'); return { at: h.at, hh: new Date(h.at).toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }), who: h.user_name, text: Object.keys(a).filter(k => k !== '_e' && String(b[k] ?? '') !== String(a[k] ?? '')).map(k => `${HN[k] || k}: ${b[k] === '' || b[k] == null ? '—' : b[k]} ← ${a[k] === '' || a[k] == null ? '—' : a[k]}`).join(' · ') || `${b.s || 'ממתין'} ← ${a.s || 'ממתין'}` }; });
   const all = (ev || []).map(x => ({ at: x.at, hh: x.hh, who: x.c, text: x.text + (x.kind === 'req' ? (x.status === 'pending' ? ' (ממתין לאישור)' : x.status === 'approved' ? ' (אושר)' : ' (נדחה)') : '') })).concat(fromDesk).sort((x, y) => x.at - y.at);
   s.el.querySelector('#cevh').innerHTML = all.length ? all.map(x => `<div class="cev-i"><div class="cev-h"><span class="num">${esc(x.hh)}</span><span>${esc(x.who || '')}</span></div><div class="cev-x">${esc(x.text)}</div></div>`).join('') : '<div class="small muted">אין עדיין שינויים בשורה הזו</div>';
 }

@@ -39,6 +39,16 @@ export async function register(ctx) {
     return { c: L.data.c, date: W.data.date, title: W.data.title || '', version: W.version, entries: mine(W, k).map(pub), exp: myExp(W, k) };
   });
 
+  // עדכונים מיידיים לדף הגובה (SSE): רק ״הרשימה שלך השתנתה״ — בלי תוכן; הדף טוען מחדש את השורות שלו בלבד
+  r.get('/api/public/coll/:token/events', (req, res, { params }) => {
+    const { L } = byTok(params.token); const work = L.data.work;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.write('retry: 3000\n\n');
+    const on = (e) => { if (e && ((e.col === 'accounts' && e.id === work) || (e.col === 'cev' && e.work === work))) res.write('data: ' + JSON.stringify({ col: e.col, v: e.version || 0 }) + '\n\n'); };
+    const ping = setInterval(() => res.write(': ping\n\n'), 25000);
+    ctx.bus.on('change', on); req.on('close', () => { ctx.bus.off('change', on); clearInterval(ping); });
+  });
+
   // ---- בקרת מנהל: כל פעולה של גובה נרשמת כ״עדכון גובה״ (טבלה cev) באותה טרנזקציה עם השינוי בחשבון ----
   db.exec(`CREATE TABLE IF NOT EXISTS cev(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, work TEXT, date TEXT, c TEXT, key TEXT, n TEXT, kind TEXT, before TEXT, after TEXT, text TEXT, reason TEXT, status TEXT, seen INTEGER DEFAULT 0, seen_by TEXT, seen_at INTEGER, by TEXT)`);
   db.exec('CREATE INDEX IF NOT EXISTS cev_work ON cev(work, key)');
@@ -48,7 +58,7 @@ export async function register(ctx) {
   const gotOf = (e) => normStatus(e.s) === ST_GOT ? (e.ga != null && e.ga !== '' ? num(e.ga) : num(e.a)) : 0;
   const addEv = (o) => {
     const r0 = db.prepare('INSERT INTO cev(at,work,date,c,key,n,kind,before,after,text,reason,status,seen,by,seen_by,seen_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(o.at, o.work, o.date, o.c, o.key, o.n, o.kind, JSON.stringify(o.before || {}), JSON.stringify(o.after || {}), o.text, o.reason || '', o.status || '', o.seen ? 1 : 0, o.by || '', o.seen ? o.by : null, o.seen ? o.at : null);
+      .run(o.at, o.work, o.date, o.c, o.key, o.n, o.kind, JSON.stringify(o.before || {}), JSON.stringify(o.after || {}), o.text, o.reason || '', o.status || '', o.seen ? 1 : 0, o.by || '', o.seen ? (o.seenBy || o.by) : null, o.seen ? o.at : null);
     return Number(r0.lastInsertRowid);
   };
   const evRow = (x) => ({ id: x.id, at: x.at, hh: hhIL(x.at), work: x.work, date: x.date, c: x.c, key: x.key, n: x.n, kind: x.kind, before: JSON.parse(x.before || '{}'), after: JSON.parse(x.after || '{}'), text: x.text, reason: x.reason || '', status: x.status || '', seen: !!x.seen, seenBy: x.seen_by || '', by: x.by || '' });
@@ -134,7 +144,7 @@ export async function register(ctx) {
       }
       else throw err(400, 'פעולה לא מוכרת');
       after = after || { s: normStatus(e.s) || '', a: r2(num(e.a)), got: gotOf(e), t: normTime(e.t) || '' };
-      evId = addEv({ at: t, work: W.id, date: W.data.date, c: L.data.c, key: e._k, n: e.n || '', kind, before, after, text, reason, status, by: who.name });
+      evId = addEv({ at: t, work: W.id, date: W.data.date, c: L.data.c, key: e._k, n: e.n || '', kind, before, after, text, reason, status, by: who.name, ...(kind === 'time' ? { seen: true, seenBy: 'לא נדרשת בדיקה' } : {}) });
       if (kind === 'req') e.areq = { ev: evId, a: after.a, reason, at: t };
       data.updatedAt = t; workId = W.id;
       const out = putDoc('accounts', W.id, data, { user: who, action: 'עדכון מדף הגבייה', item: e.n + ' (' + e._k + ')', note: text });
