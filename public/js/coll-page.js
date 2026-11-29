@@ -3,9 +3,11 @@
 // בלי חיבור: הפעולה נשמרת בטלפון (״ממתינה לסנכרון״) ונשלחת שוב כשהחיבור חוזר, עם אותו מזהה פעולה — לא נרשמת פעמיים.
 import { normTime, timeMin, r2, num } from './calc.js';
 
-const tok = decodeURIComponent((location.hash || '').slice(1));
+// קישור ליום מסוים (#token — מה-PDF / הוואטסאפ) או קישור קבוע ״הגבייה שלי״ (?k=token — הסמל במסך הבית, נפתח תמיד להיום)
+const QS = new URLSearchParams(location.search);
+const tok = QS.get('k') || decodeURIComponent((location.hash || '').slice(1));
 const QK = 'clq:' + tok;
-const S = { c: '', date: '', es: [], x: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '', xf: false, xd: { a: '', n: '' }, xerr: '', xmsg: '' };
+const S = { perm: false, home: QS.get('add') === '1', c: '', date: '', es: [], x: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '', xf: false, xd: { a: '', n: '' }, xerr: '', xmsg: '' };
 const hhNow = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -73,10 +75,11 @@ function render() {
   if (S.state === 'err') { root.innerHTML = `<div class="cp-hd"><h1>דף הגבייה</h1></div><div class="note err" style="margin-top:12px">${esc(S.err)}</div>`; return; }
   const T = totals(), list = sorted(), y = window.scrollY;
   const ae = document.activeElement, fid = ae && (ae.id === 'cp-xa' || ae.id === 'cp-xn') ? ae.id : '', sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
-  root.innerHTML = `<div class="cp-hd"><h1>${esc(S.c)}</h1><div class="d">דף הגבייה · ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
+  root.innerHTML = `<div class="cp-hd">${S.perm ? '<div class="cp-my">הגבייה שלי</div>' : ''}<h1>${esc(S.c)}</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
+    ${homeHTML()}
     <div class="cp-sum"><div><span>סה״כ לגבייה</span><b id="cp-s-exp">${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b id="cp-s-got">${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b id="cp-s-left">${fmt(T.left)} ₪</b></div></div>
     ${xpHTML(T)}
-    <div class="cp-list">${list.map(rowHTML).join('') || '<div class="empty">אין לקוחות ברשימה</div>'}</div>
+    <div class="cp-list">${list.map(rowHTML).join('') || '<div class="empty cp-empty">עדיין לא שובצו לך גביות להיום</div>'}</div>
     <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ במלואו (לחיצה נוספת מבטלת). ״נגבה חלקית״ — כשהתקבל פחות מהמתוכנן. לחיצה על השעה — תיקון השעה. לחיצה על הסכום — בקשה לשינוי הסכום (המשרד מאשר).</p>`;
   window.scrollTo(0, y);
   if (fid) { const i = document.getElementById(fid); if (i) { i.focus(); try { i.setSelectionRange(sel[0], sel[1]); } catch { /* */ } } }
@@ -108,7 +111,35 @@ function saveExpense() {
   focusX('cp-xa');
 }
 const focusX = (id) => { const i = document.getElementById(id); if (i) i.focus(); };
-function push(op) { op.opId = uid(); S.q.push(op); saveQ(); applyLocal(op); render(); flush(); }
+// ---- ״הוסף את הגבייה שלי למסך הבית״ ----
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isAndroid = () => /Android/i.test(navigator.userAgent);
+const standalone = () => !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
+const wday = (iso) => { try { return new Date(iso + 'T12:00:00').toLocaleDateString('he-IL', { weekday: 'long' }); } catch { return ''; } };
+let installEv = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEv = e; if (S.home) render(); });
+function permHead() { // שם וסמל לקיצור במסך הבית (לפי הגובה), ומניפסט עם כתובת קבועה
+  if (document.getElementById('cp-mf')) return;
+  const l = document.createElement('link'); l.rel = 'manifest'; l.id = 'cp-mf'; l.href = '/api/public/coll/' + encodeURIComponent(tok) + '/manifest'; document.head.appendChild(l);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+function homeHTML() {
+  if (standalone()) return '';
+  const btn = `<button type="button" class="btn ghost cp-homeb" data-home aria-expanded="${S.home}">＋ הוסף את הגבייה שלי למסך הבית</button>`;
+  if (!S.home || !S.perm) return btn;
+  const steps = isIOS()
+    ? `<ol><li>אם הדף נפתח מתוך וואטסאפ — לחץ על ⋯ ובחר ״פתח ב-Safari״.</li><li>ב-Safari לחץ על כפתור <b>השיתוף</b> (ריבוע עם חץ למעלה).</li><li>בחר <b>״הוסף למסך הבית״</b> — השם ״הגבייה שלי״ והסמל של התוכנה כבר מופיעים — ולחץ <b>״הוסף״</b>.</li></ol>`
+    : isAndroid()
+      ? (installEv ? `<button type="button" class="btn" data-install>התקן את ״הגבייה שלי״</button>` : `<ol><li>ב-Chrome לחץ על התפריט <b>⋮</b> (למעלה).</li><li>בחר <b>״הוספה למסך הבית״</b> או <b>״התקנת אפליקציה״</b>.</li><li>אשר — הסמל ״הגבייה שלי״ יופיע במסך הבית.</li></ol>`)
+      : `<p>בטלפון: פתח את הקישור הזה וב-Safari בחר ״שיתוף״ ← ״הוסף למסך הבית״ (אייפון), או בתפריט ⋮ ״הוספה למסך הבית״ (אנדרואיד).</p>`;
+  return `<section class="cp-home" aria-label="הוספה למסך הבית"><b>הוסף פעם אחת — ובכל יום לחיצה על הסמל תפתח את הגבייה שלך להיום</b>${steps}<button type="button" class="btn plain sm" data-homex>סגור</button></section>`;
+}
+async function goHome() {
+  if (S.perm) { S.home = !S.home; return render(); }
+  try { const r = await fetch('/api/public/coll/' + encodeURIComponent(tok) + '/home', { method: 'POST' }); const j = await r.json(); if (r.ok && j.url) { location.href = j.url + '&add=1'; return; } status('err', (j && j.error) || 'לא הצלחנו להכין את הקישור'); }
+  catch { status('wait', 'אין חיבור — נסה שוב כשיש קליטה'); }
+}
+function push(op) { if (S.perm) op.date = S.date; op.opId = uid(); S.q.push(op); saveQ(); applyLocal(op); render(); flush(); }
 
 let retryT = null;
 async function flush() {
@@ -134,8 +165,9 @@ async function load(silent) {
   try { r = await fetch('/api/public/coll/' + encodeURIComponent(tok), { cache: 'no-store' }); j = await r.json(); }
   catch { if (!S.es.length) { S.state = 'err'; S.err = 'אין חיבור לאינטרנט. נסה שוב כשיש קליטה.'; render(); } return; }
   if (!r.ok) { S.state = 'err'; S.err = (j && j.error) || 'הקישור לא תקף'; return render(); }
-  S.state = 'on'; S.c = j.c; S.date = j.date; S.es = j.entries; S.x = j.exp || []; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
-  document.title = 'דף הגבייה · ' + j.c;
+  const dayChanged = S.date && S.date !== j.date; if (dayChanged) { S.edit = null; S.hist = null; S.xf = false; }
+  S.state = 'on'; S.perm = !!j.perm; S.c = j.c; S.date = j.date; if (S.perm) permHead(); S.es = j.entries; S.x = j.exp || []; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
+  document.title = (S.perm ? 'הגבייה שלי · ' : 'דף הגבייה · ') + j.c;
   S.q = loadQ(); S.q.forEach(applyLocal); // פעולות שעוד לא נשמרו — מוצגות מיד
   render(); if (S.q.length) flush(); else if (!silent) status('', '');
 }
@@ -150,6 +182,11 @@ function commitEdit() {
   else if (E.f === 'p') { const g = r2(num(v)), a = r2(num(e.a)); E.v = v; if (!(g > 0) || g > a) { E.err = g > a ? 'הסכום גבוה מהמתוכנן. אם הלקוח שילם יותר — שלח ״בקשה לשינוי סכום״ (לחיצה על הסכום)' : 'כתוב כמה נגבה בפועל'; return render(); } S.edit = null; if (e.s === GOT && gotOf(e) === g) return render(); push({ key: E.key, op: 'partial', v: g }); }
   else { const t = v ? normTime(v) : ''; if (v && !t) { E.v = v; E.err = 'כתוב שעה בפורמט 24 שעות, למשל 09:30'; return render(); } S.edit = null; if (t !== (e.t || '')) push({ key: E.key, op: 'time', v: t }); else render(); }
 }
+document.addEventListener('click', (ev) => {
+  if (ev.target.closest('[data-home]')) { goHome(); return; }
+  if (ev.target.closest('[data-homex]')) { S.home = false; render(); return; }
+  if (ev.target.closest('[data-install]') && installEv) { installEv.prompt(); installEv.userChoice.finally(() => { installEv = null; S.home = false; render(); }); }
+});
 document.addEventListener('submit', (ev) => { if (ev.target.id === 'cp-xf') { ev.preventDefault(); saveExpense(); } });
 document.addEventListener('click', (ev) => {
   if (ev.target.closest('[data-xopen]')) { S.xf = true; S.xerr = ''; S.xmsg = ''; render(); return focusX('cp-xa'); }
@@ -185,4 +222,8 @@ function live() {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { try { es && es.close(); } catch { /* */ } es = null; } else live(); });
 setInterval(() => { if (S.pendingLoad && !S.edit && !S.q.length && !S.busy) { S.pendingLoad = false; load(true); } }, 1000);
+// מעבר יום בחצות (שעון ישראל): הדף הפתוח טוען את היום החדש לבד (גם השרת מודיע על כך בערוץ העדכונים)
+function msToMidnightIL() { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).formatToParts(new Date()).map(x => [x.type, x.value])); const sec = (+p.hour % 24) * 3600 + (+p.minute) * 60 + (+p.second); return (86400 - sec) * 1000 + 1500; }
+function atMidnight() { setTimeout(() => { if (S.perm) load(true); atMidnight(); }, Math.min(msToMidnightIL(), 6 * 3600e3)); }
+atMidnight();
 load().then(live);

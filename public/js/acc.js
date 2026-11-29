@@ -80,7 +80,7 @@ export async function renderAccount(view, [id], q) {
   const a = await get('/api/accounts/' + id);
   if (App.nav !== my) return; // בינתיים עברו למסך אחר (למשל לעריכה) — לא מציירים מעליו
   const st = viewState.get('acc:' + id);
-  const ctx = { a, id, view, q, sel: new Set(st.sel || []), filter: st.filter || '', coll: st.coll || '', nav: my };
+  const ctx = { a, id, view, q, sel: new Set(st.sel || []), filter: st.filter || '', coll: st.coll || '', nav: my, today: q.get('today') === '1' };
   if (q.get('edit') === '1' && App.can.finance) return renderEditor(ctx);
   draw(ctx);
   const hl = q.get('hl'); if (hl) { const el = view.querySelector(`[data-key="${CSS.escape(hl)}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.style.outline = '3px solid var(--gold)'; } }
@@ -88,11 +88,14 @@ export async function renderAccount(view, [id], q) {
   const catchUp = () => {
     if (ctx.nav !== App.nav) { document.removeEventListener('visibilitychange', catchUp); window.removeEventListener('live-state', catchUp); window.removeEventListener('online', catchUp); return; }
     if (document.hidden || markBusy(ctx) || document.querySelector('#sheet:not([hidden])')) return;
+    // ״איסוף יום — היום״ שנשאר פתוח מאתמול (או נפתח מחדש בבוקר): עוברים מיד ליום הנוכחי
+    if (ctx.today) get('/api/today-date').then(r => { if (r.date && r.date !== ctx.a.date && ctx.nav === App.nav) location.hash = '#/work-today'; }).catch(() => {});
     const ae = document.activeElement; if (ae && view.contains(ae) && ae.matches('input,textarea,select')) return;
     freshLoad(ctx).catch(() => {});
   };
   document.addEventListener('visibilitychange', catchUp); window.addEventListener('live-state', catchUp); window.addEventListener('online', catchUp);
   return onLive(async (e) => {
+    if (e.col === 'day' && ctx.today && e.date !== ctx.a.date) { location.hash = '#/work-today'; return; } // חצות — היום החדש
     if (e.col !== 'accounts' || e.id !== id || !(e.version > ctx.a._version)) return; // גרסה שכבר מוצגת (או ישנה ממנה) — אין מה לרענן
     if (markBusy(ctx)) { ctx.liveLater = true; return; } // סימון ״נאסף״ באמצע שמירה — מרעננים אחרי שהוא מסתיים, לא באמצע
     if (document.querySelector('#sheet:not([hidden])')) return;

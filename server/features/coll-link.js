@@ -4,15 +4,27 @@
 // הקישור (טוקן אקראי ארוך) נותן גישה רק לשורות של הגובה שלו ברשימה שלו — לא לשאר הגובים ולא לחשבונות אחרים.
 import crypto from 'node:crypto';
 import { cleanColl, collKey, normStatus, normTime, ST_GOT, r2, num } from '../../public/js/calc.js';
+import { todayIL } from '../clock.js';
+import { mainWork } from './day-expense.js';
 
 export async function register(ctx) {
   const { r, err, need, can, db, getDoc, listDocs, putDoc, once, now, logAudit } = ctx;
   const baseUrl = (req) => (process.env.PUBLIC_URL || '').replace(/\/$/, '') || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
   const linkOf = (req, tok) => baseUrl(req) + '/coll.html#' + tok;
+  // ״הגבייה שלי״: קישור קבוע לגובה (לא לתאריך) — כל פתיחה טוענת מהשרת את הגביות שלו להיום (שעון ישראל)
+  const permOf = (req, tok) => baseUrl(req) + '/coll.html?k=' + tok;
+  const permFor = (c, by) => {
+    const hit = listDocs('clinks').find(x => x.data && x.data.perm && collKey(x.data.c) === collKey(c) && !x.data.off);
+    if (hit) return hit.id;
+    const tok = crypto.randomBytes(18).toString('base64url');
+    putDoc('clinks', tok, { perm: 1, c: cleanColl(c), created: now(), by }, { user: { id: 'system', name: by }, action: 'קישור ״הגבייה שלי״', item: cleanColl(c) });
+    return tok;
+  };
 
   // יצירת הקישור (או הקיים) לגובה ולרשימה — מתוך ״PDF · גובה״ / ״וואטסאפ״ באיסוף יום
   r.post('/api/clinks', (req, res, { user, body }) => {
     need(can.finance(user), 'אין לך הרשאה ליצור קישור לגובה');
+    if (body.perm) { const c0 = cleanColl(body.c); if (!c0) throw err(400, 'חסר שם גובה'); const tok = permFor(c0, user.name); return { token: tok, url: permOf(req, tok) }; }
     const W = getDoc('accounts', String(body.workId || '')); if (!W || W.deleted || W.data.kind !== 'work') throw err(404, 'רשימת האיסוף לא נמצאה');
     const c = cleanColl(body.c); if (!c) throw err(400, 'חסר שם גובה');
     const hit = listDocs('clinks').find(x => x.data && x.data.work === W.id && collKey(x.data.c) === collKey(c) && !x.data.off);
@@ -24,27 +36,38 @@ export async function register(ctx) {
 
   const byTok = (tok) => {
     const L = getDoc('clinks', String(tok || '')); if (!L || L.deleted || !L.data || L.data.off) throw err(404, 'הקישור לא תקף. בקש מהמשרד קישור חדש.');
+    if (L.data.perm) { const date = todayIL(); const W = mainWork(listDocs, date); return { L, W: W && !W.deleted ? W : null, k: collKey(L.data.c), date, perm: true }; }
     const W = getDoc('accounts', L.data.work); if (!W || W.deleted) throw err(404, 'רשימת האיסוף נמחקה. בקש מהמשרד קישור חדש.');
-    return { L, W, k: collKey(L.data.c) };
+    return { L, W, k: collKey(L.data.c), date: W.data.date };
   };
   const pub = (e) => ({ _k: e._k, n: e.n || '', a: r2(num(e.a)), t: normTime(e.t) || '', s: normStatus(e.s) || '', ...(e.ga != null && e.ga !== '' ? { ga: num(e.ga) } : {}), ...(e.p ? { p: e.p } : {}), ...(e.pp ? { pp: e.pp } : {}), ...(e.areq ? { areq: { a: e.areq.a, reason: e.areq.reason } } : {}), ...(e.dreq ? { dreq: 1 } : {}), ...(e.drej ? { drej: e.drej } : {}) });
   const mine = (W, k) => (W.data.entries || []).filter(e => e && (e.n || e.a) && collKey(cleanColl(e.c)) === k);
 
   // ההוצאות של הגובה באותו יום (רק שלו): מכל רשימות האיסוף של התאריך — שם נשמרת כל הוצאה פעם אחת
   const pubX = (x) => ({ _k: x._k, n: x.n || '', a: r2(num(x.a)), t: x.t || '' });
-  const myExp = (W, k) => listDocs('accounts').filter(d => d.data.kind === 'work' && d.data.date === W.data.date)
+  const myExp = (date, k) => listDocs('accounts').filter(d => d.data.kind === 'work' && d.data.date === date)
     .flatMap(d => (d.data.expenses || []).filter(x => x && (x.n || x.a) && collKey(cleanColl(x.c)) === k)).map(pubX).sort((x, y) => String(x.t).localeCompare(String(y.t)));
   r.get('/api/public/coll/:token', (req, res, { params }) => {
-    const { L, W, k } = byTok(params.token);
-    return { c: L.data.c, date: W.data.date, title: W.data.title || '', version: W.version, entries: mine(W, k).map(pub), exp: myExp(W, k) };
+    const { L, W, k, date, perm } = byTok(params.token);
+    return { c: L.data.c, date, perm: !!perm, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(pub) : [], exp: myExp(date, k) };
+  });
+  // ״הוסף את הגבייה שלי למסך הבית״ מכל קישור של הגובה — מחזיר את הקישור הקבוע שלו
+  r.post('/api/public/coll/:token/home', (req, res, { params }) => { const { L } = byTok(params.token); const tok = L.data.perm ? params.token : permFor(L.data.c, L.data.c + ' (דף הגבייה)'); return { url: permOf(req, tok) }; });
+  // מניפסט לסמל ״הגבייה שלי״ (אנדרואיד / אייפון): שם, סמל התוכנה, וכתובת קבועה שנפתחת ישר לגבייה של היום
+  r.get('/api/public/coll/:token/manifest', (req, res, { params }) => {
+    const { L } = byTok(params.token);
+    return { name: 'הגבייה שלי · ' + L.data.c, short_name: 'הגבייה שלי', lang: 'he', dir: 'rtl', start_url: '/coll.html?k=' + params.token, scope: '/coll.html', display: 'standalone', background_color: '#0f2444', theme_color: '#14305a',
+      icons: [{ src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' }, { src: '/icons/icon-512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }] };
   });
 
   // עדכונים מיידיים לדף הגובה (SSE): רק ״הרשימה שלך השתנתה״ — בלי תוכן; הדף טוען מחדש את השורות שלו בלבד
   r.get('/api/public/coll/:token/events', (req, res, { params }) => {
-    const { L } = byTok(params.token); const work = L.data.work;
+    const { L } = byTok(params.token); const work = L.data.work, perm = !!L.data.perm;
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('retry: 3000\n\n');
-    const on = (e) => { if (e && ((e.col === 'accounts' && e.id === work) || (e.col === 'cev' && e.work === work))) res.write('data: ' + JSON.stringify({ col: e.col, v: e.version || 0 }) + '\n\n'); };
+    // קישור קבוע: כל שינוי ברשימת האיסוף של היום, ומעבר יום בחצות
+    const todays = (id) => { const d = getDoc('accounts', id); return !!(d && d.data && d.data.kind === 'work' && d.data.date === todayIL()); };
+    const on = (e) => { if (e && (perm ? (e.col === 'day' || (e.col === 'accounts' && todays(e.id)) || (e.col === 'cev' && e.work && todays(e.work))) : ((e.col === 'accounts' && e.id === work) || (e.col === 'cev' && e.work === work)))) res.write('data: ' + JSON.stringify({ col: e.col, v: e.version || 0 }) + '\n\n'); };
     const ping = setInterval(() => res.write(': ping\n\n'), 25000);
     ctx.bus.on('change', on); req.on('close', () => { ctx.bus.off('change', on); clearInterval(ping); });
   });
@@ -127,8 +150,8 @@ export async function register(ctx) {
   };
 
   r.get('/api/public/coll/:token/hist', (req, res, { params, q }) => {
-    const { L } = byTok(params.token);
-    return db.prepare('SELECT * FROM cev WHERE work=? AND key=? ORDER BY id ASC').all(L.data.work, q.get('key') || '').map(x => { const v = evRow(x); return { id: v.id, hh: v.hh, at: v.at, text: v.text, kind: v.kind, status: v.status, by: v.by }; });
+    const { L, W } = byTok(params.token);
+    return db.prepare('SELECT * FROM cev WHERE work=? AND key=? ORDER BY id ASC').all(W ? W.id : L.data.work, q.get('key') || '').map(x => { const v = evRow(x); return { id: v.id, hh: v.hh, at: v.at, text: v.text, kind: v.kind, status: v.status, by: v.by }; });
   });
 
   r.post('/api/public/coll/:token/op', (req, res, { params, body }) => {
@@ -136,19 +159,21 @@ export async function register(ctx) {
     const who = { id: 'clink:' + params.token.slice(0, 8), name: L.data.c + ' (דף הגבייה)' };
     let evId = 0, workId = '';
     const out = tx(() => once(body.opId ? 'cl:' + params.token + ':' + String(body.opId).slice(0, 80) : null, who, () => { // מזהה הפעולה בתחום של הקישור בלבד
-      const { W, k } = byTok(params.token); // תמיד הגרסה העדכנית
+      const { W, k, date, perm } = byTok(params.token); // תמיד הגרסה העדכנית
+      if (perm && body.date && body.date !== date) throw err(409, 'היום התחלף — הרשימה של היום נטענת מחדש. בדוק ונסה שוב.');
       // ״הוסף הוצאה״ מהדף של הגובה: נרשמת דרך רישום ההוצאות הקיים — לגובה של הקישור ולתאריך של הרשימה — ונרשמת ב״עדכוני גובים״
       if (body.op === 'expense') {
         const a = r2(num(body.a)), n = String(body.n || '').trim().slice(0, 80);
         if (!(a > 0)) throw err(400, 'כתוב את סכום ההוצאה בש״ח'); if (a > 100000) throw err(400, 'הסכום גבוה מדי — בדוק את המספר');
         if (!n) throw err(400, 'כתוב תיאור להוצאה, למשל דלק או חניה');
-        const r0 = ctx.addDayExpense({ date: W.data.date, c: L.data.c, a, n, workId: W.id }, who);
+        const r0 = ctx.addDayExpense({ date, c: L.data.c, a, n, workId: W ? W.id : undefined }, who);
         const x = r0.expense, t = x.at;
-        evId = addEv({ at: t, work: r0.workId, date: W.data.date, c: L.data.c, key: x._k, n: 'הוצאה', kind: 'exp', before: {}, after: { a, n }, text: `${L.data.c} רשם הוצאה: ${n} ${F(a)}`, by: who.name });
+        evId = addEv({ at: t, work: r0.workId, date, c: L.data.c, key: x._k, n: 'הוצאה', kind: 'exp', before: {}, after: { a, n }, text: `${L.data.c} רשם הוצאה: ${n} ${F(a)}`, by: who.name });
         workId = r0.workId;
         logAudit({ user: who, action: 'הוספת הוצאה', col: 'accounts', doc_id: r0.workId, item: x._k, after: { a, n, c: L.data.c }, note: 'מדף הגבייה' });
         return { ok: true, expense: pubX(x), ev: evId };
       }
+      if (!W) throw err(404, 'עדיין לא שובצו לך גביות להיום. רענן את הדף.');
       const data = JSON.parse(JSON.stringify(W.data));
       const e = (data.entries || []).find(x => x && x._k === body.key);
       if (!e || collKey(cleanColl(e.c)) !== k) throw err(404, 'השורה לא נמצאה ברשימה שלך (אולי הועברה לגובה אחר). רענן את הדף.');
