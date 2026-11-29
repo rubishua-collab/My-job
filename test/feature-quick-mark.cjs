@@ -77,6 +77,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     const h0 = await marksOf('k5'); const c0 = calls;
     await btn('ורד אור', 'נאסף').dblclick();
     await p.waitForTimeout(400); await btn('ורד אור', 'נאסף').click({ force: true }).catch(() => {});
+    await p.waitForTimeout(100); await p.evaluate(() => { const x = document.querySelector('#sheet:not([hidden]) [data-close]'); if (x) x.click(); }); // לחיצה ״בכוח״ על נקודה ישנה יכולה ליפול על גוף השורה ולפתוח את חלון השורה
     await p.waitForTimeout(2500);
     assert.strictEqual(calls - c0, 1, 'בקשה אחת לשרת');
     assert.strictEqual(await marksOf('k5') - h0, 1, 'רישום אחד בהיסטוריה');

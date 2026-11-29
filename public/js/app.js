@@ -73,9 +73,19 @@ document.addEventListener('click', async (e) => {
 // ---- עדכונים חיים בין מכשירים ----
 const liveHandlers = new Set();
 export const onLive = (fn) => { liveHandlers.add(fn); return () => liveHandlers.delete(fn); };
+window.addEventListener('online', () => { if (App.live && App.live.readyState !== 1) { try { App.live.close(); } catch { /* */ } App.live = null; } if (!App.live && App.me) startLive(); });
 function startLive() {
   if (App.live) return;
-  try { App.live = new EventSource('/api/events'); App.live.onmessage = (m) => { try { const e = JSON.parse(m.data); liveHandlers.forEach(f => f(e)); } catch { /* */ } }; } catch { /* */ }
+  try {
+    App.live = new EventSource('/api/events'); App.live.onmessage = (m) => { try { const e = JSON.parse(m.data); liveHandlers.forEach(f => f(e)); } catch { /* */ } };
+    // מצב החיבור לעדכונים החיים (לבקרת המנהל: ״העדכונים בזמן אמת מושהים״ והשלמה אחרי חיבור מחדש)
+    App.live.onopen = () => { App.liveOk = true; window.dispatchEvent(new CustomEvent('live-state', { detail: { ok: true } })); };
+    App.live.onerror = () => {
+      App.liveOk = false; window.dispatchEvent(new CustomEvent('live-state', { detail: { ok: false } }));
+      // הדפדפן לא תמיד מתחבר מחדש לבד אחרי ניתוק — פותחים חיבור חדש
+      if (App.live && App.live.readyState === 2) { try { App.live.close(); } catch { /* */ } App.live = null; setTimeout(startLive, 3000); }
+    };
+  } catch { /* */ }
 }
 
 // ---- פס מצב שמירה/קליטה ----

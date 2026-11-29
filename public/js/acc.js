@@ -207,6 +207,7 @@ function bind(ctx) {
   $$('[data-mkretry]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); const m = ctx.mk?.get(b.dataset.mkretry); if (m) runMark(ctx, b.dataset.mkretry, m.s, m.reason, m.opId); });
   $$('[data-mkx]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); ctx.mk?.delete(b.dataset.mkx); redraw(ctx); });
   $$('[data-delent]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); delEntrySheet(ctx, b.dataset.delent); });
+  $$('[data-rhist]', view).forEach(b => b.onclick = async (ev) => { ev.stopPropagation(); const e = (ctx.a.entries || []).find(x => x._k === b.dataset.rhist); const m = await import('./features/coll-watch.js'); m.rowHistory(ctx.a.id, b.dataset.rhist, e ? e.n : ''); });
   $$('[data-consd]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); openConsDetail((ctx.a.records || []).find(r => r._k === b.dataset.consd)); });
   $$('[data-assign]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); assignSheet(ctx, b.dataset.assign); });
 }
@@ -364,6 +365,8 @@ function workRow(ctx, e, gname) {
     <div class="t">${!s && e.t ? (App.can.finance ? `<button type="button" class="ef num" data-ef="t" data-efk="${esc(e._k)}" aria-label="עריכת השעה ${esc(e.t)} של ${esc(e.n)}">${esc(e.t)}</button> · ` : `<span class="num">${esc(e.t)}</span> · `) : ''}${esc(e.n)} ${s ? `<span class="pill ${s === 'נאסף' ? 'ok' : s === 'לא נאסף' ? 'err' : s === 'לא ענו' ? 'acc' : 'warn'}">${esc(s)}</span>` : ''}${e.h === 'קשה' ? ' <span class="pill err">קשה</span>' : ''}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</div>
     ${(e._notes || []).length ? `<div class="wnotes">${e._notes.map(t => `<div class="wnote">✎ ${esc(t)}</div>`).join('')}</div>` : ''}
     <div class="a">${App.can.finance ? `<button type="button" class="ef" data-ef="a" data-efk="${esc(e._k)}" aria-label="עריכת הסכום של ${esc(e.n)}">${money(num(e.a))}</button>` : money(num(e.a))}${s === 'נאסף' && e.ga != null && e.ga !== '' && !e.pay ? `<div class="small muted">נגבה ${money(e.ga)}</div>` : ''}${s !== 'נאסף' ? `<div class="no-print"><button type="button" class="btn ghost sm partbtn" data-part="${esc(e._k)}" aria-expanded="${!!(ctx.part && ctx.part.key === e._k)}" aria-label="פיצול / תשלום חלקי — ${esc(e.n)}">פיצול / תשלום חלקי</button></div>` : ''}</div>
+    ${s === 'נאסף' && e.ga != null && e.ga !== '' && !e.pay && num(e.ga) < num(e.a) ? `<div class="dgline galine"><span>מתוכנן ${money(num(e.a))}</span><span>| נגבה בפועל ${money(num(e.ga))}</span><span>| נותר לגבייה ${money(r2(num(e.a) - num(e.ga)))}</span><span class="pill warn">נגבה חלקית</span></div>` : ''}
+    ${e.areq ? `<div class="dgline areqline"><span class="pill warn">בקשה לשינוי סכום</span><span>${money(num(e.a))} ← ${money(num(e.areq.a))}</span>${e.areq.reason ? `<span class="small muted">סיבה: ${esc(e.areq.reason)}</span>` : ''}<span class="small muted">— לאישור ב״עדכוני גובים״</span></div>` : ''}
     ${dgLine(ctx, e)}
     ${ctx.part && ctx.part.key === e._k ? partPanel(ctx, e) : ''}
     <div class="m">${courier}${e.p ? `<a href="tel:${esc(e.p)}">${esc(fmtPhone(e.p))}</a>` : '<span class="neg">אין טלפון</span>'}${e.pmt ? `<span>${esc(e.pmt)}</span>` : ''}${e.mk ? `<span>סומן ע״י ${esc(e.mk.u)} ${when(e.mk.at)}</span>` : ''}</div>
@@ -371,7 +374,7 @@ function workRow(ctx, e, gname) {
     ${busy ? `<div class="mkst no-print" role="status">⏳ שומר ${mk.s ? '״' + esc(mk.s) + '״' : 'ביטול סימון'}…</div>` : ''}
     ${mk && mk.st === 'err' ? `<div class="mkerr note err no-print" role="alert"><b>${mk.s ? '״' + esc(mk.s) + '״' : 'ביטול הסימון'} לא נשמר.</b> ${esc(mk.msg)}<div class="row" style="margin-top:6px"><button class="btn sm" data-mkretry="${esc(e._k)}">נסה שוב</button><button class="btn ghost sm" data-mkx="${esc(e._k)}">סגור</button></div></div>` : ''}
     ${ctx.edit && ctx.edit.key === e._k ? inlineEditor(ctx, e) : ''}
-    ${App.can.finance ? `<div class="delent no-print"><button class="btn sm ghost" data-edrow="${esc(e._k)}" aria-label="ערוך גבייה של ${esc(e.n)}"${ctx.edit && ctx.edit.key === e._k && ctx.edit.fields.length > 1 ? ' aria-expanded="true"' : ''}>✎ ערוך גבייה</button><button class="btn sm${collKey(cleanColl(e.c)) ? ' ghost' : ''}" data-assign="${esc(e._k)}" aria-label="${collKey(cleanColl(e.c)) ? 'העבר לגובה אחר' : 'שייך לגובה'}: ${esc(e.n)}">${collKey(cleanColl(e.c)) ? '⇄ העבר לגובה אחר' : '👤 שייך לגובה'}</button><button class="btn danger sm" data-delent="${esc(e._k)}" aria-label="מחק גבייה של ${esc(e.n)}">🗑 מחק גבייה</button></div>` : ''}</div>`;
+    ${App.can.finance ? `<div class="delent no-print"><button class="btn sm ghost" data-rhist="${esc(e._k)}" aria-label="היסטוריית שינויים של ${esc(e.n)}">היסטוריית שינויים</button><button class="btn sm ghost" data-edrow="${esc(e._k)}" aria-label="ערוך גבייה של ${esc(e.n)}"${ctx.edit && ctx.edit.key === e._k && ctx.edit.fields.length > 1 ? ' aria-expanded="true"' : ''}>✎ ערוך גבייה</button><button class="btn sm${collKey(cleanColl(e.c)) ? ' ghost' : ''}" data-assign="${esc(e._k)}" aria-label="${collKey(cleanColl(e.c)) ? 'העבר לגובה אחר' : 'שייך לגובה'}: ${esc(e.n)}">${collKey(cleanColl(e.c)) ? '⇄ העבר לגובה אחר' : '👤 שייך לגובה'}</button><button class="btn danger sm" data-delent="${esc(e._k)}" aria-label="מחק גבייה של ${esc(e.n)}">🗑 מחק גבייה</button></div>` : ''}</div>`;
 }
 // ״מחק גבייה״: מוחק רק את השורה שנבחרה (לפי המזהה שלה), בשרת. השורה יורדת מהמסך רק אחרי שהמחיקה נשמרה.
 function delEntrySheet(ctx, key) {
@@ -406,7 +409,7 @@ function redraw(ctx) { const y = window.scrollY; draw(ctx); window.scrollTo(0, y
 // טעינה מחדש מהשרת: רק התשובה האחרונה, ורק אם היא לא ישנה ממה שכבר מוצג
 async function freshLoad(ctx, force = false) {
   const my = ctx.loadSeq = (ctx.loadSeq || 0) + 1;
-  const a = await get('/api/accounts/' + ctx.id);
+  let a; try { a = await get('/api/accounts/' + ctx.id); } catch { return false; } // בלי קליטה — נשארים עם מה שמוצג
   if (my !== ctx.loadSeq || (ctx.nav !== undefined && ctx.nav !== App.nav)) return false;
   if (markBusy(ctx)) { ctx.liveLater = true; return false; }
   if (!force && !(a._version > ctx.a._version)) return false;

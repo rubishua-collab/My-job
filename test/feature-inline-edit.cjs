@@ -55,7 +55,7 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     assert.strictEqual((await ent('y1')).a, 11500); assert.strictEqual((await ent('y2')).a, 12000);
   });
   await step('״ערוך גבייה״ (ליד ״העבר לגובה אחר״) מרחיב רק את הכרטיס הזה עם כל השדות; ״ביטול״ לא שומר; שינוי טלפון ושם נשמר לשורה הזו בלבד, עם סינון פעיל', async () => {
-    const acts = await row('y2').locator('.delent button').allInnerTexts(); assert.ok(acts[0].includes('ערוך גבייה') && acts[1].includes('העבר לגובה אחר'), acts.join('|'));
+    const acts = await row('y2').locator('.delent button').allInnerTexts(); const ie = acts.findIndex(x => x.includes('ערוך גבייה')); assert.ok(ie >= 0 && acts[ie + 1].includes('העבר לגובה אחר'), acts.join('|'));
     await p.fill('#fq', 'יוסי'); await p.waitForTimeout(500);
     await row('y2').locator('[data-edrow]').click();
     const box = row('y2').locator('.ied'); await box.waitFor();

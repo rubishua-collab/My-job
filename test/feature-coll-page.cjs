@@ -53,25 +53,25 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     assert.strictEqual(line.h, '1.5px'); assert.ok(line.w > line.rw - 30, 'הקו לכל אורך השורה');
     assert.strictEqual((await ent('C')).s, 'נאסף'); assert.deepStrictEqual(await sum(), [1400, 500, 900]);
   });
-  await step('תיקון הסכום (500 → 450) ושעה (16:00 → 09:30) בשורה המסומנת: השורה עוברת בין 09:00 ל-10:00 ונשארת מסומנת; נשמר לפי הלקוח', async () => {
-    await c.click('[data-ea="C"]'); await c.fill('#cp-in', '450'); await c.click('[data-eok]'); await saved();
+  await step('״נגבה חלקית״ 450 מתוך 500 ושעה (16:00 → 09:30) בשורה המסומנת: השורה עוברת בין 09:00 ל-10:00 ונשארת מסומנת; נשמר לפי הלקוח', async () => {
+    await c.click('[data-ep="C"]'); await c.fill('#cp-in', '450'); await c.click('[data-eok]'); await saved(); // הסכום שנגבה בפועל; המתוכנן נשאר 500
     await c.click('[data-et="C"]'); await c.fill('#cp-in', ''); await c.type('#cp-in', '0930'); assert.strictEqual(await c.inputValue('#cp-in'), '09:30'); await c.click('[data-eok]'); await saved();
     assert.deepStrictEqual(await order(), ['A', 'C', 'B', 'D']); assert.strictEqual(await c.getAttribute('[data-ck="C"]', 'aria-checked'), 'true');
-    const e = await ent('C'); assert.deepStrictEqual([e.a, e.t, e.s], [450, '09:30', 'נאסף']); assert.deepStrictEqual(await sum(), [1350, 450, 900]);
+    const e = await ent('C'); assert.deepStrictEqual([e.a, e.ga, e.t, e.s], [500, 450, '09:30', 'נאסף']); assert.deepStrictEqual(await sum(), [1400, 450, 950]);
     const A = await ent('A'), B = await ent('B'); assert.deepStrictEqual([A.a, A.t, A.s || '', B.a, B.t, B.s || ''], [400, '09:00', '', 300, '10:00', '']);
   });
-  await step('באיסוף יום (המשרד): נאסף 450 אצל רפי; סה״כ וסיכומים זהים לדף הגובה', async () => {
+  await step('באיסוף יום (המשרד): נגבה בפועל 450 אצל רפי; סה״כ וסיכומים זהים לדף הגובה', async () => {
     await o.reload(); await o.waitForSelector('.wgcard[data-wg="רפי"]');
     const g = (await o.locator('.wgcard[data-wg="רפי"] .grid > div b').allInnerTexts()).map(numOf); assert.deepStrictEqual(g.slice(0, 3), await sum());
   });
-  await step('סגירה ופתיחה מחדש של אותו קישור — המצב האחרון; ביטול הסימון: 450 חוזרים לממתין, גם באיסוף יום', async () => {
+  await step('סגירה ופתיחה מחדש של אותו קישור — המצב האחרון; ביטול הסימון: כל ה-500 חוזרים לממתין, גם באיסוף יום', async () => {
     await c.close(); c = await cctx.newPage(); c.on('pageerror', e => errs.push('coll: ' + e.message)); await c.goto(LINK); await c.waitForSelector('.cp-row');
-    assert.deepStrictEqual(await order(), ['A', 'C', 'B', 'D']); assert.strictEqual(await c.getAttribute('[data-ck="C"]', 'aria-checked'), 'true'); assert.match(await c.innerText('[data-ea="C"]'), /450/);
+    assert.deepStrictEqual(await order(), ['A', 'C', 'B', 'D']); assert.strictEqual(await c.getAttribute('[data-ck="C"]', 'aria-checked'), 'true'); assert.match(await c.innerText('.cp-row[data-k="C"] .cp-pl'), /מתוכנן 500 ₪ \| נגבה בפועל 450 ₪ \| נותר לגבייה 50 ₪/);
     await c.click('[data-ck="C"]'); await saved();
-    assert.strictEqual(await c.getAttribute('.cp-row[data-k="C"]', 'class'), 'cp-row'); assert.deepStrictEqual(await sum(), [1350, 0, 1350]);
-    const e = await ent('C'); assert.strictEqual(e.s, ''); assert.strictEqual(e.a, 450);
+    assert.strictEqual(await c.getAttribute('.cp-row[data-k="C"]', 'class'), 'cp-row'); assert.deepStrictEqual(await sum(), [1400, 0, 1400]);
+    const e = await ent('C'); assert.strictEqual(e.s, ''); assert.strictEqual(e.a, 500); assert.ok(e.ga == null);
     await o.reload(); await o.waitForSelector('.wgcard[data-wg="רפי"]');
-    const g = (await o.locator('.wgcard[data-wg="רפי"] .grid > div b').allInnerTexts()).map(numOf); assert.deepStrictEqual(g.slice(0, 3), [1350, 0, 1350]);
+    const g = (await o.locator('.wgcard[data-wg="רפי"] .grid > div b').allInnerTexts()).map(numOf); assert.deepStrictEqual(g.slice(0, 3), [1400, 0, 1400]);
   });
   await step('בלי חיבור: ״ממתין לשמירה״, ואחרי שהחיבור חוזר — נשמר פעם אחת ״נשמר ✓״', async () => {
     await cctx.setOffline(true); await c.click('[data-ck="B"]');
@@ -82,7 +82,7 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
   });
   await step('PDF מעודכן: השעות והסכומים החדשים, ✓ וקו דק על השורות שנאספו; קישור שגוי — הודעה ברורה; אין שגיאות דף', async () => {
     const h = await o.evaluate(async (id) => { const m = await import('/js/features/work-tools-lib.js'); const a = await (await fetch('/api/accounts/' + id)).json(); return m.workHTML(m.wCollAcc({ kind: 'work', date: a.date, entries: a.entries, expenses: [] }, 'רפי')); }, W);
-    assert.ok(/<tr class="done">[\s\S]*?<b class="okv">✓<\/b> בני ברק/.test(h), 'בני ברק — ✓ וקו'); assert.ok(h.includes('כרמל כהן') && h.includes('450') && h.includes('09:30'));
+    assert.ok(/<tr class="done">[\s\S]*?<b class="okv">✓<\/b> בני ברק/.test(h), 'בני ברק — ✓ וקו'); assert.ok(h.includes('כרמל כהן') && h.includes('500') && h.includes('09:30'));
     assert.ok(!/okv">✓<\/b> כרמל כהן/.test(h), 'כרמל — כבר לא מסומנת');
     const bad = await cctx.newPage(); await bad.goto(URL + '/coll.html#xxxxxxxx'); await bad.waitForSelector('.note.err'); assert.match(await bad.innerText('.note.err'), /הקישור לא תקף/);
     await c.screenshot({ path: path.join(OUT, 'coll-page.png') });

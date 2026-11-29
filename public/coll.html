@@ -23,7 +23,7 @@ body{background:var(--bg,#eef1f5)}
 .cp-row{position:relative;display:grid;grid-template-columns:56px auto 1fr auto;align-items:center;gap:8px;background:var(--surface,#fff);border:1px solid var(--line,#d6dde8);border-radius:12px;padding:10px 10px;min-height:64px}
 .cp-row.got{background:#f3faf5;border-color:#b9dcc4}
 /* קו אחד רציף ודק לכל אורך השורה — מהשם ועד השעה והסכום; הפרטים נשארים קריאים */
-.cp-row.got::after{content:"";position:absolute;inset-inline:10px;top:50%;height:1.5px;background:rgba(30,122,60,.55);pointer-events:none}
+.cp-row.got::after{content:"";position:absolute;inset-inline:10px;top:32px;height:1.5px;background:rgba(30,122,60,.55);pointer-events:none}
 .cp-ck{appearance:none;-webkit-appearance:none;width:44px;height:44px;border:2.5px solid #8a97ab;border-radius:10px;background:#fff;display:grid;place-items:center;margin:0;cursor:pointer;font-size:30px;font-weight:800;color:#1e7a3c;line-height:1}
 .cp-ck[aria-checked="true"]{border-color:#1e7a3c;background:#e3f4e8}
 .cp-ck[aria-checked="true"]::before{content:"✓"}
@@ -32,6 +32,12 @@ body{background:var(--bg,#eef1f5)}
 .cp-n{min-width:0}.cp-n b{display:block;font-size:17px;overflow-wrap:anywhere}.cp-n a{font-size:13px;color:var(--accent-ink,#1d4f91)}
 .cp-a{font-weight:800;font-size:18px;white-space:nowrap;direction:ltr}
 .cp-ed{grid-column:1/-1;display:flex;gap:8px;align-items:center;margin-top:4px}.cp-ed .in{flex:1;font-size:18px;min-height:44px}.cp-ed .btn{min-height:44px}
+.cp-pl{grid-column:1/-1;font-size:14px;font-weight:700;color:#1d3f6e;background:#eef3fa;border-radius:8px;padding:6px 8px;position:relative;z-index:1}
+.cp-req{color:#8a4b00;background:#fff4e0}
+.cp-row.part{background:#fffaf0;border-color:#ecd7a8}.cp-row.part::after{background:rgba(154,91,0,.45)}
+.cp-acts{grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end}.cp-acts .btn{min-height:40px}
+.cp-col{flex-direction:column;align-items:stretch}.cp-col label{display:flex;flex-direction:column;gap:4px}.cp-calc{font-weight:700;color:#1d3f6e}
+.cp-hist{grid-column:1/-1;font-size:13.5px;background:#f6f8fb;border-radius:8px;padding:6px 8px;display:flex;flex-direction:column;gap:3px;position:relative;z-index:1}
 .cp-err{grid-column:1/-1;color:var(--err-fg,#b3261e);font-size:13px}
 .cp-st{position:fixed;inset-inline:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));background:#14305a;color:#fff;text-align:center;font-weight:700;font-size:15px}
 .cp-st.ok{background:#1e7a3c}.cp-st.wait{background:#9a5b00}.cp-st.err{background:#b3261e}

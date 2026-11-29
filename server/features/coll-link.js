@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { cleanColl, collKey, normStatus, normTime, ST_GOT, r2, num } from '../../public/js/calc.js';
 
 export async function register(ctx) {
-  const { r, err, need, can, getDoc, listDocs, putDoc, once, now, logAudit } = ctx;
+  const { r, err, need, can, db, getDoc, listDocs, putDoc, once, now, logAudit } = ctx;
   const baseUrl = (req) => (process.env.PUBLIC_URL || '').replace(/\/$/, '') || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
   const linkOf = (req, tok) => baseUrl(req) + '/coll.html#' + tok;
 
@@ -27,7 +27,7 @@ export async function register(ctx) {
     const W = getDoc('accounts', L.data.work); if (!W || W.deleted) throw err(404, 'רשימת האיסוף נמחקה. בקש מהמשרד קישור חדש.');
     return { L, W, k: collKey(L.data.c) };
   };
-  const pub = (e) => ({ _k: e._k, n: e.n || '', a: r2(num(e.a)), t: normTime(e.t) || '', s: normStatus(e.s) || '', ...(e.ga != null && e.ga !== '' ? { ga: num(e.ga) } : {}), ...(e.p ? { p: e.p } : {}), ...(e.pp ? { pp: e.pp } : {}) });
+  const pub = (e) => ({ _k: e._k, n: e.n || '', a: r2(num(e.a)), t: normTime(e.t) || '', s: normStatus(e.s) || '', ...(e.ga != null && e.ga !== '' ? { ga: num(e.ga) } : {}), ...(e.p ? { p: e.p } : {}), ...(e.pp ? { pp: e.pp } : {}), ...(e.areq ? { areq: { a: e.areq.a, reason: e.areq.reason } } : {}) });
   const mine = (W, k) => (W.data.entries || []).filter(e => e && (e.n || e.a) && collKey(cleanColl(e.c)) === k);
 
   r.get('/api/public/coll/:token', (req, res, { params }) => {
@@ -35,24 +35,96 @@ export async function register(ctx) {
     return { c: L.data.c, date: W.data.date, title: W.data.title || '', version: W.version, entries: mine(W, k).map(pub) };
   });
 
+  // ---- בקרת מנהל: כל פעולה של גובה נרשמת כ״עדכון גובה״ (טבלה cev) באותה טרנזקציה עם השינוי בחשבון ----
+  db.exec(`CREATE TABLE IF NOT EXISTS cev(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, work TEXT, date TEXT, c TEXT, key TEXT, n TEXT, kind TEXT, before TEXT, after TEXT, text TEXT, reason TEXT, status TEXT, seen INTEGER DEFAULT 0, seen_by TEXT, seen_at INTEGER, by TEXT)`);
+  db.exec('CREATE INDEX IF NOT EXISTS cev_work ON cev(work, key)');
+  const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const out = fn(); db.exec('COMMIT'); return out; } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; } };
+  const hhIL = (t) => new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', hour12: false });
+  const F = (n) => (Math.round((+n || 0) * 100) / 100).toLocaleString('he-IL', { maximumFractionDigits: 2 }) + ' ₪';
+  const gotOf = (e) => normStatus(e.s) === ST_GOT ? (e.ga != null && e.ga !== '' ? num(e.ga) : num(e.a)) : 0;
+  const addEv = (o) => {
+    const r0 = db.prepare('INSERT INTO cev(at,work,date,c,key,n,kind,before,after,text,reason,status,seen,by,seen_by,seen_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(o.at, o.work, o.date, o.c, o.key, o.n, o.kind, JSON.stringify(o.before || {}), JSON.stringify(o.after || {}), o.text, o.reason || '', o.status || '', o.seen ? 1 : 0, o.by || '', o.seen ? o.by : null, o.seen ? o.at : null);
+    return Number(r0.lastInsertRowid);
+  };
+  const evRow = (x) => ({ id: x.id, at: x.at, hh: hhIL(x.at), work: x.work, date: x.date, c: x.c, key: x.key, n: x.n, kind: x.kind, before: JSON.parse(x.before || '{}'), after: JSON.parse(x.after || '{}'), text: x.text, reason: x.reason || '', status: x.status || '', seen: !!x.seen, seenBy: x.seen_by || '', by: x.by || '' });
+  const ping = (id, work) => { try { ctx.bus.emit('change', { col: 'cev', id: String(id), work }); } catch { /* */ } };
+
+  // ״עדכוני גובים״: האחרונים קודם; מאז מזהה מסוים (השלמה אחרי ניתוק); רק של רשימה מסוימת; ומונה שטרם נבדקו
+  r.get('/api/cev', (req, res, { user, q }) => {
+    need(can.finance(user));
+    const since = +q.get('since') || 0, work = q.get('work') || '', lim = Math.min(300, +q.get('limit') || 100);
+    const rows = work ? db.prepare('SELECT * FROM cev WHERE work=? AND id>? ORDER BY id DESC LIMIT ?').all(work, since, lim) : db.prepare('SELECT * FROM cev WHERE id>? ORDER BY id DESC LIMIT ?').all(since, lim);
+    const unseen = work ? db.prepare('SELECT COUNT(*) n FROM cev WHERE work=? AND seen=0').get(work).n : db.prepare('SELECT COUNT(*) n FROM cev WHERE seen=0').get().n;
+    const last = db.prepare('SELECT MAX(id) m FROM cev').get().m || 0;
+    return { items: rows.map(evRow), unseen, last };
+  });
+  r.get('/api/cev/row', (req, res, { user, q }) => { need(can.finance(user)); return db.prepare('SELECT * FROM cev WHERE work=? AND key=? ORDER BY id ASC').all(q.get('work') || '', q.get('key') || '').map(evRow); });
+  r.post('/api/cev/:id/seen', (req, res, { user, params }) => {
+    need(can.finance(user));
+    db.prepare('UPDATE cev SET seen=1, seen_by=?, seen_at=? WHERE id=? AND seen=0').run(user.name, now(), +params.id);
+    ping(params.id, ''); return { ok: true };
+  });
+  // בקשה לשינוי סכום: ״אשר שינוי״ מעדכן את הסכום המתוכנן (באותה טרנזקציה); ״דחה״ — הסכום נשאר
+  r.post('/api/cev/:id/decide', (req, res, { user, params, body }) => {
+    need(can.finance(user), 'רק בעלים או מנהל יכולים לאשר שינוי סכום');
+    return tx(() => once(body.opId, user, () => {
+      const x = db.prepare('SELECT * FROM cev WHERE id=?').get(+params.id); if (!x || x.kind !== 'req') throw err(404, 'הבקשה לא נמצאה');
+      if (x.status !== 'pending') return { ok: true, already: true, status: x.status };
+      const ok = !!body.approve, W = getDoc('accounts', x.work); const t = now();
+      if (!W || W.deleted) throw err(404, 'רשימת האיסוף לא נמצאה');
+      const data = JSON.parse(JSON.stringify(W.data)), e = (data.entries || []).find(z => z && z._k === x.key); if (!e) throw err(404, 'השורה כבר לא ברשימה');
+      const A = JSON.parse(x.after || '{}'), before = { a: r2(num(e.a)), got: gotOf(e) };
+      if (ok) { e.a = r2(num(A.a)); if (e.ga != null && num(e.ga) >= e.a) delete e.ga; }
+      delete e.areq; data.updatedAt = t;
+      putDoc('accounts', W.id, data, { user, action: ok ? 'אישור שינוי סכום' : 'דחיית שינוי סכום', item: e.n + ' (' + e._k + ')', note: before.a + ' ← ' + A.a });
+      db.prepare('UPDATE cev SET status=?, seen=1, seen_by=?, seen_at=? WHERE id=?').run(ok ? 'approved' : 'rejected', user.name, t, x.id);
+      const id = addEv({ at: t, work: x.work, date: x.date, c: x.c, key: x.key, n: x.n, kind: ok ? 'approve' : 'reject', before, after: ok ? { a: e.a } : before, text: ok ? `שינוי הסכום אושר: ${F(before.a)} ← ${F(e.a)}.` : `בקשת שינוי הסכום ל-${F(A.a)} נדחתה. הסכום נשאר ${F(before.a)}.`, seen: true, by: user.name });
+      ping(id, x.work);
+      return { ok: true, status: ok ? 'approved' : 'rejected', entry: pub(e) };
+    }));
+  });
+  r.get('/api/public/coll/:token/hist', (req, res, { params, q }) => {
+    const { L } = byTok(params.token);
+    return db.prepare('SELECT * FROM cev WHERE work=? AND key=? ORDER BY id ASC').all(L.data.work, q.get('key') || '').map(x => { const v = evRow(x); return { id: v.id, hh: v.hh, at: v.at, text: v.text, kind: v.kind, status: v.status, by: v.by }; });
+  });
+
   r.post('/api/public/coll/:token/op', (req, res, { params, body }) => {
     const { L } = byTok(params.token);
     const who = { id: 'clink:' + params.token.slice(0, 8), name: L.data.c + ' (דף הגבייה)' };
-    return once(body.opId ? 'cl:' + params.token + ':' + String(body.opId).slice(0, 80) : null, who, () => { // מזהה הפעולה בתחום של הקישור בלבד
+    let evId = 0, workId = '';
+    const out = tx(() => once(body.opId ? 'cl:' + params.token + ':' + String(body.opId).slice(0, 80) : null, who, () => { // מזהה הפעולה בתחום של הקישור בלבד
       const { W, k } = byTok(params.token); // תמיד הגרסה העדכנית
       const data = JSON.parse(JSON.stringify(W.data));
       const e = (data.entries || []).find(x => x && x._k === body.key);
       if (!e || collKey(cleanColl(e.c)) !== k) throw err(404, 'השורה לא נמצאה ברשימה שלך (אולי הועברה לגובה אחר). רענן את הדף.');
-      const before = pub(e); let note = '';
-      if (body.op === 'mark') { e.s = ST_GOT; delete e.ga; e.by = '@'; e.mk = { u: who.name, at: now() }; note = 'נאסף'; }
-      else if (body.op === 'unmark') { if (normStatus(e.s) === ST_GOT) { e.s = ''; delete e.ga; if (e.by === '@') delete e.by; e.mk = { u: who.name, at: now() }; } note = 'בוטל ״נאסף״'; }
-      else if (body.op === 'amount') { const v = r2(num(body.v)); if (!(v > 0)) throw err(400, 'הסכום לא מובן'); e.a = v; delete e.ga; note = 'סכום ' + before.a + ' ← ' + v; }
-      else if (body.op === 'time') { const raw = String(body.v ?? '').trim(); const v = raw ? normTime(raw) : ''; if (raw && !v) throw err(400, 'השעה לא מובנת. כתוב למשל 09:30'); if (v) e.t = v; else delete e.t; note = 'שעה ' + (before.t || '—') + ' ← ' + (v || '—'); }
+      const t = now(), a = r2(num(e.a)), g0 = gotOf(e), st0 = normStatus(e.s) || '', t0 = normTime(e.t) || '';
+      const before = { s: st0, a, got: g0, t: t0 }; let text = '', kind = body.op, reason = '', status = '', after;
+      if (body.op === 'mark') { e.s = ST_GOT; delete e.ga; e.by = '@'; e.mk = { u: who.name, at: t }; text = st0 === ST_GOT ? `תיקון: נגבה במלואו ${F(a)} (קודם: ${F(g0)}).` : `סומן ״נאסף״ — נגבו ${F(a)}.`; }
+      else if (body.op === 'unmark') { if (st0 !== ST_GOT) return { ok: true, entry: pub(e), noop: true }; e.s = ''; delete e.ga; if (e.by === '@') delete e.by; e.mk = { u: who.name, at: t }; text = `בוטל ״נאסף״ (היה: נגבו ${F(g0)}). ${F(a)} חזרו לגבייה.`; }
+      else if (body.op === 'partial') { // נגבה בפועל פחות מהמתוכנן; סכום שווה למתוכנן = נגבה במלואו
+        const v = r2(num(body.v)); if (!(v > 0)) throw err(400, 'כתוב כמה נגבה בפועל'); if (v > a) throw err(400, `הסכום שנגבה (${F(v)}) גבוה מהמתוכנן (${F(a)}). אם הלקוח שילם יותר — שלח ״בקשה לשינוי סכום״.`);
+        e.s = ST_GOT; e.by = '@'; e.mk = { u: who.name, at: t }; if (v === a) delete e.ga; else e.ga = v;
+        const left = r2(a - v); kind = 'partial';
+        text = (st0 === ST_GOT ? `תיקון: נגבו ${F(v)} מתוך ${F(a)} (קודם: ${F(g0)}).` : `נגבו ${F(v)} מתוך ${F(a)}.`) + (left > 0 ? ` נותרו ${F(left)} לגבייה.` : ' נגבה במלואו.');
+      }
+      else if (body.op === 'time') { const raw = String(body.v ?? '').trim(); const v = raw ? normTime(raw) : ''; if (raw && !v) throw err(400, 'השעה לא מובנת. כתוב למשל 09:30'); if (v === t0) return { ok: true, entry: pub(e), noop: true }; if (v) e.t = v; else delete e.t; text = `שעת האיסוף שונתה מ-${t0 || '—'} ל-${v || '—'}.`; }
+      else if (body.op === 'amountReq') { // לא משנה את הסכום — רק בקשה שממתינה לאישור המנהל
+        const v = r2(num(body.v)); if (!(v > 0)) throw err(400, 'כתוב את הסכום המבוקש'); if (v === a) throw err(400, 'זה כבר הסכום המתוכנן');
+        reason = String(body.reason || '').trim().slice(0, 300); if (!reason) throw err(400, 'כתוב סיבה לבקשה');
+        kind = 'req'; status = 'pending'; text = `בקשה לשינוי סכום: ${F(a)} ← ${F(v)}. סיבה: ${reason}`;
+        after = { a: v };
+      }
       else throw err(400, 'פעולה לא מוכרת');
-      data.updatedAt = now();
-      const out = putDoc('accounts', W.id, data, { user: who, action: 'עדכון מדף הגבייה', item: e.n + ' (' + e._k + ')', note });
-      logAudit({ user: who, action: body.op === 'mark' || body.op === 'unmark' ? 'שינוי סטטוס' : 'עריכת גבייה', col: 'accounts', doc_id: W.id, item: e._k, before: { s: before.s, a: before.a, t: before.t }, after: { s: normStatus(e.s) || '', a: r2(num(e.a)), t: normTime(e.t) || '' }, note: e.n });
-      return { ok: true, entry: pub(e), version: out.version };
-    });
+      after = after || { s: normStatus(e.s) || '', a: r2(num(e.a)), got: gotOf(e), t: normTime(e.t) || '' };
+      evId = addEv({ at: t, work: W.id, date: W.data.date, c: L.data.c, key: e._k, n: e.n || '', kind, before, after, text, reason, status, by: who.name });
+      if (kind === 'req') e.areq = { ev: evId, a: after.a, reason, at: t };
+      data.updatedAt = t; workId = W.id;
+      const out = putDoc('accounts', W.id, data, { user: who, action: 'עדכון מדף הגבייה', item: e.n + ' (' + e._k + ')', note: text });
+      logAudit({ user: who, action: kind === 'mark' || kind === 'unmark' || kind === 'partial' ? 'שינוי סטטוס' : 'עריכת גבייה', col: 'accounts', doc_id: W.id, item: e._k, before: { s: before.s, a: before.a, t: before.t, ga: before.got }, after: { s: after.s ?? before.s, a: after.a, t: after.t ?? before.t, ga: after.got }, note: e.n });
+      return { ok: true, entry: pub(e), version: out.version, ev: evId };
+    }));
+    if (evId) ping(evId, workId);
+    return out;
   });
 }

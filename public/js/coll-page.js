@@ -5,7 +5,7 @@ import { normTime, timeMin, r2, num } from './calc.js';
 
 const tok = decodeURIComponent((location.hash || '').slice(1));
 const QK = 'clq:' + tok;
-const S = { c: '', date: '', es: [], order: new Map(), q: [], busy: false, edit: null, err: '', state: '' };
+const S = { c: '', date: '', es: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '' };
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => (Math.round((+n || 0) * 100) / 100).toLocaleString('he-IL', { maximumFractionDigits: 2 });
@@ -21,7 +21,8 @@ function applyLocal(op) {
   const e = ent(op.key); if (!e) return;
   if (op.op === 'mark') { e.s = GOT; delete e.ga; }
   else if (op.op === 'unmark') { e.s = ''; delete e.ga; }
-  else if (op.op === 'amount') { e.a = r2(num(op.v)); delete e.ga; }
+  else if (op.op === 'partial') { const v = r2(num(op.v)); e.s = GOT; if (v >= r2(num(e.a))) delete e.ga; else e.ga = v; }
+  else if (op.op === 'amountReq') e.areq = { a: r2(num(op.v)), reason: op.reason };
   else if (op.op === 'time') e.t = normTime(op.v) || '';
 }
 // מיון: לפי שעת האיסוף מהמוקדמת למאוחרת; בלי שעה — בסוף; אותה שעה — לפי הסדר המקורי
@@ -32,14 +33,24 @@ function totals() {
   const exp = r2(S.es.reduce((s, e) => s + num(e.a), 0)), got = r2(S.es.reduce((s, e) => s + (e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0), 0));
   return { exp, got, left: r2(exp - got), n: S.es.length, nGot: S.es.filter(e => e.s === GOT).length };
 }
+const gotOf = (e) => e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0;
 function rowHTML(e) {
-  const got = e.s === GOT, ed = S.edit && S.edit.key === e._k ? S.edit : null;
-  return `<div class="cp-row${got ? ' got' : ''}" data-k="${esc(e._k)}">
+  const got = e.s === GOT, part = got && e.ga != null && num(e.ga) < num(e.a), ed = S.edit && S.edit.key === e._k ? S.edit : null, H = S.hist && S.hist.key === e._k ? S.hist : null;
+  const form = !ed ? '' : ed.f === 't'
+    ? `<div class="cp-ed"><input class="in num" id="cp-in" inputmode="numeric" placeholder="HH:MM" maxlength="5" value="${esc(ed.v)}" aria-label="שעה חדשה (24 שעות)"><button type="button" class="btn" data-eok>שמור</button><button type="button" class="btn ghost" data-eno>ביטול</button></div>`
+    : ed.f === 'p'
+      ? `<div class="cp-ed cp-col"><label class="small">כמה נגבה בפועל? (מתוך ${fmt(e.a)} ₪)<input class="in num" id="cp-in" inputmode="decimal" value="${esc(ed.v)}" aria-label="כמה נגבה בפועל"></label><div class="cp-calc" id="cp-calc">${esc(ed.calc || '')}</div><div class="row"><button type="button" class="btn" data-eok>שמור ״נגבה חלקית״</button><button type="button" class="btn ghost" data-eno>ביטול</button></div></div>`
+      : `<div class="cp-ed cp-col"><b>בקשה לשינוי סכום</b><span class="small">הסכום המתוכנן עכשיו: ${fmt(e.a)} ₪. הסכום ישתנה רק אחרי אישור המשרד.</span><label class="small">סכום מבוקש<input class="in num" id="cp-in" inputmode="decimal" value="${esc(ed.v)}" aria-label="סכום מבוקש"></label><label class="small">סיבה<input class="in" id="cp-rs" value="${esc(ed.r || '')}" aria-label="סיבה לבקשה" placeholder="למשל: הלקוח שילם חלק אתמול"></label><div class="row"><button type="button" class="btn" data-eok>שלח בקשה</button><button type="button" class="btn ghost" data-eno>ביטול</button></div></div>`;
+  return `<div class="cp-row${got ? ' got' : ''}${part ? ' part' : ''}" data-k="${esc(e._k)}">
     <button type="button" class="cp-ck" role="checkbox" aria-checked="${got}" data-ck="${esc(e._k)}" aria-label="${got ? 'בטל סימון ״נאסף״ של' : 'סמן ״נאסף״ —'} ${esc(e.n)}"></button>
     <button type="button" class="cp-t${e.t ? '' : ' none'}" data-et="${esc(e._k)}" aria-label="שעה של ${esc(e.n)}">${e.t ? esc(e.t) : 'שעה'}</button>
-    <div class="cp-n"><b>${esc(e.n)}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</b>${e.p ? `<a href="tel:${esc(e.p)}">${esc(e.p)}</a>` : ''}${got ? ' <span class="small" style="color:#1e7a3c;font-weight:700">נאסף</span>' : ''}</div>
-    <button type="button" class="cp-a" data-ea="${esc(e._k)}" aria-label="סכום של ${esc(e.n)}">${fmt(e.a)} ₪</button>
-    ${ed ? `<div class="cp-ed">${ed.f === 'a' ? `<input class="in num" id="cp-in" inputmode="decimal" value="${esc(ed.v)}" aria-label="סכום חדש">` : `<input class="in num" id="cp-in" inputmode="numeric" placeholder="HH:MM" maxlength="5" value="${esc(ed.v)}" aria-label="שעה חדשה (24 שעות)">`}<button type="button" class="btn" data-eok>שמור</button><button type="button" class="btn ghost" data-eno>ביטול</button></div>${ed.err ? `<div class="cp-err">${esc(ed.err)}</div>` : ''}` : ''}
+    <div class="cp-n"><b>${esc(e.n)}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</b>${e.p ? `<a href="tel:${esc(e.p)}">${esc(e.p)}</a>` : ''}${got ? ` <span class="small" style="color:#1e7a3c;font-weight:700">${part ? 'נגבה חלקית' : 'נאסף'}</span>` : ''}</div>
+    <button type="button" class="cp-a" data-ea="${esc(e._k)}" aria-label="בקשה לשינוי הסכום של ${esc(e.n)}">${fmt(e.a)} ₪</button>
+    ${part ? `<div class="cp-pl">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | נותר לגבייה ${fmt(r2(num(e.a) - num(e.ga)))} ₪</div>` : ''}
+    ${e.areq ? `<div class="cp-pl cp-req">בקשה לשינוי סכום ל-${fmt(e.areq.a)} ₪ ממתינה לאישור המשרד</div>` : ''}
+    <div class="cp-acts"><button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button></div>
+    ${form}${ed && ed.err ? `<div class="cp-err">${esc(ed.err)}</div>` : ''}
+    ${H ? `<div class="cp-hist">${H.items ? (H.items.length ? H.items.map(h => `<div><span class="num">${esc(h.hh)}</span> · ${esc(h.text)}${h.status === 'pending' ? ' <b>(ממתין לאישור)</b>' : h.status === 'approved' ? ' (אושר)' : h.status === 'rejected' ? ' (נדחה)' : ''}</div>`).join('') : '<div class="small">אין עדיין שינויים בשורה הזו</div>') : '<div class="small">טוען…</div>'}</div>` : ''}
   </div>`;
 }
 function render() {
@@ -49,7 +60,7 @@ function render() {
   root.innerHTML = `<div class="cp-hd"><h1>${esc(S.c)}</h1><div class="d">דף הגבייה · ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
     <div class="cp-sum"><div><span>סה״כ לגבייה</span><b>${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b>${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b>${fmt(T.left)} ₪</b></div></div>
     <div class="cp-list">${list.map(rowHTML).join('') || '<div class="empty">אין לקוחות ברשימה</div>'}</div>
-    <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ (לחיצה נוספת מבטלת). לחיצה על השעה או על הסכום — תיקון.</p>`;
+    <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ במלואו (לחיצה נוספת מבטלת). ״נגבה חלקית״ — כשהתקבל פחות מהמתוכנן. לחיצה על השעה — תיקון השעה. לחיצה על הסכום — בקשה לשינוי הסכום (המשרד מאשר).</p>`;
   window.scrollTo(0, y);
   if (S.edit) { const i = $('#cp-in'); if (i) { i.focus(); try { i.setSelectionRange(0, i.value.length); } catch { /* */ } } }
 }
@@ -83,10 +94,12 @@ async function load(silent) {
   S.q = loadQ(); S.q.forEach(applyLocal); // פעולות שעוד לא נשמרו — מוצגות מיד
   render(); if (S.q.length) flush(); else if (!silent) status('', '');
 }
-function startEdit(key, f) { const e = ent(key); if (!e) return; S.edit = { key, f, v: f === 'a' ? String(num(e.a)) : (e.t || ''), err: '' }; render(); }
+function startEdit(key, f) { const e = ent(key); if (!e) return; S.hist = null; S.edit = { key, f, v: f === 'a' ? '' : f === 'p' ? (e.s === GOT ? String(gotOf(e)) : '') : (e.t || ''), r: '', err: '' }; if (f === 'p') S.edit.calc = calcTxt(e, S.edit.v); render(); }
+const calcTxt = (e, v) => { const g = r2(num(v)), a = r2(num(e.a)); if (!String(v).trim()) return 'כתוב כמה התקבל מהלקוח'; if (!(g > 0)) return 'הסכום לא מובן'; if (g > a) return 'גבוה מהמתוכנן — אם הלקוח שילם יותר, שלח ״בקשה לשינוי סכום״'; return g === a ? 'נגבה במלואו' : `נגבה בפועל ${fmt(g)} ₪ · נותר לגבייה ${fmt(r2(a - g))} ₪`; };
 function commitEdit() {
   const E = S.edit; if (!E) return; const i = $('#cp-in'); const v = i ? i.value.trim() : E.v; const e = ent(E.key);
-  if (E.f === 'a') { const a = r2(num(v)); if (!(a > 0)) { E.v = v; E.err = 'כתוב סכום, למשל 450'; return render(); } S.edit = null; if (a !== r2(num(e.a))) push({ key: E.key, op: 'amount', v: a }); else render(); }
+  if (E.f === 'a') { const a = r2(num(v)), rs = ($('#cp-rs') || {}).value || ''; E.v = v; E.r = rs; if (!(a > 0)) { E.err = 'כתוב את הסכום המבוקש, למשל 400'; return render(); } if (a === r2(num(e.a))) { E.err = 'זה כבר הסכום המתוכנן'; return render(); } if (!rs.trim()) { E.err = 'כתוב סיבה לבקשה'; return render(); } S.edit = null; push({ key: E.key, op: 'amountReq', v: a, reason: rs.trim() }); }
+  else if (E.f === 'p') { const g = r2(num(v)), a = r2(num(e.a)); E.v = v; if (!(g > 0) || g > a) { E.err = g > a ? 'הסכום גבוה מהמתוכנן. אם הלקוח שילם יותר — שלח ״בקשה לשינוי סכום״ (לחיצה על הסכום)' : 'כתוב כמה נגבה בפועל'; return render(); } S.edit = null; if (e.s === GOT && gotOf(e) === g) return render(); push({ key: E.key, op: 'partial', v: g }); }
   else { const t = v ? normTime(v) : ''; if (v && !t) { E.v = v; E.err = 'כתוב שעה בפורמט 24 שעות, למשל 09:30'; return render(); } S.edit = null; if (t !== (e.t || '')) push({ key: E.key, op: 'time', v: t }); else render(); }
 }
 document.addEventListener('click', (ev) => {
@@ -94,12 +107,16 @@ document.addEventListener('click', (ev) => {
   const et = ev.target.closest('[data-et]'); if (et) return startEdit(et.dataset.et, 't');
   const ea = ev.target.closest('[data-ea]'); if (ea) return startEdit(ea.dataset.ea, 'a');
   if (ev.target.closest('[data-eok]')) return commitEdit();
-  if (ev.target.closest('[data-eno]')) { S.edit = null; render(); }
+  if (ev.target.closest('[data-eno]')) { S.edit = null; render(); return; }
+  const ep = ev.target.closest('[data-ep]'); if (ep) return startEdit(ep.dataset.ep, 'p');
+  const eh = ev.target.closest('[data-eh]'); if (eh) { const k = eh.dataset.eh; if (S.hist && S.hist.key === k) { S.hist = null; return render(); } S.edit = null; S.hist = { key: k, items: null }; render();
+    fetch('/api/public/coll/' + encodeURIComponent(tok) + '/hist?key=' + encodeURIComponent(k), { cache: 'no-store' }).then(r => r.json()).then(items => { if (S.hist && S.hist.key === k) { S.hist.items = Array.isArray(items) ? items : []; render(); } }).catch(() => { if (S.hist) { S.hist.items = []; render(); } }); }
 });
 document.addEventListener('keydown', (ev) => { if (ev.target.id !== 'cp-in') return; if (ev.key === 'Enter') { ev.preventDefault(); commitEdit(); } else if (ev.key === 'Escape') { S.edit = null; render(); } });
 // שעה בפורמט 24 שעות: ״0930״ → ״09:30״ בזמן ההקלדה
-document.addEventListener('input', (ev) => { if (ev.target.id !== 'cp-in' || !S.edit || S.edit.f !== 't') return; const d = ev.target.value.replace(/\D/g, '').slice(0, 4); ev.target.value = d.length > 2 ? d.slice(0, 2) + ':' + d.slice(2) : d; });
+document.addEventListener('input', (ev) => { if (ev.target.id === 'cp-in' && S.edit && S.edit.f === 'p') { const c = $('#cp-calc'); if (c) c.textContent = calcTxt(ent(S.edit.key) || {}, ev.target.value); return; } if (ev.target.id !== 'cp-in' || !S.edit || S.edit.f !== 't') return; const d = ev.target.value.replace(/\D/g, '').slice(0, 4); ev.target.value = d.length > 2 ? d.slice(0, 2) + ':' + d.slice(2) : d; });
 window.addEventListener('online', flush);
 setInterval(() => { if (S.q.length) flush(); }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !S.edit && !S.q.length) load(true); });
+setInterval(() => { if (!document.hidden && !S.edit && !S.hist && !S.q.length && !S.busy) load(true); }, 30000); // אישור / דחייה של בקשה במשרד מתעדכנים גם בדף הגובה
 load();
