@@ -27,7 +27,7 @@ export async function register(ctx) {
     const W = getDoc('accounts', L.data.work); if (!W || W.deleted) throw err(404, 'רשימת האיסוף נמחקה. בקש מהמשרד קישור חדש.');
     return { L, W, k: collKey(L.data.c) };
   };
-  const pub = (e) => ({ _k: e._k, n: e.n || '', a: r2(num(e.a)), t: normTime(e.t) || '', s: normStatus(e.s) || '', ...(e.ga != null && e.ga !== '' ? { ga: num(e.ga) } : {}), ...(e.p ? { p: e.p } : {}), ...(e.pp ? { pp: e.pp } : {}), ...(e.areq ? { areq: { a: e.areq.a, reason: e.areq.reason } } : {}) });
+  const pub = (e) => ({ _k: e._k, n: e.n || '', a: r2(num(e.a)), t: normTime(e.t) || '', s: normStatus(e.s) || '', ...(e.ga != null && e.ga !== '' ? { ga: num(e.ga) } : {}), ...(e.p ? { p: e.p } : {}), ...(e.pp ? { pp: e.pp } : {}), ...(e.areq ? { areq: { a: e.areq.a, reason: e.areq.reason } } : {}), ...(e.dreq ? { dreq: 1 } : {}), ...(e.drej ? { drej: e.drej } : {}) });
   const mine = (W, k) => (W.data.entries || []).filter(e => e && (e.n || e.a) && collKey(cleanColl(e.c)) === k);
 
   // ההוצאות של הגובה באותו יום (רק שלו): מכל רשימות האיסוף של התאריך — שם נשמרת כל הוצאה פעם אחת
@@ -83,10 +83,11 @@ export async function register(ctx) {
   r.post('/api/cev/:id/decide', (req, res, { user, params, body }) => {
     need(can.finance(user), 'רק בעלים או מנהל יכולים לאשר שינוי סכום');
     return tx(() => once(body.opId, user, () => {
-      const x = db.prepare('SELECT * FROM cev WHERE id=?').get(+params.id); if (!x || x.kind !== 'req') throw err(404, 'הבקשה לא נמצאה');
+      const x = db.prepare('SELECT * FROM cev WHERE id=?').get(+params.id); if (!x || (x.kind !== 'req' && x.kind !== 'delreq')) throw err(404, 'הבקשה לא נמצאה');
       if (x.status !== 'pending') return { ok: true, already: true, status: x.status };
       const ok = !!body.approve, W = getDoc('accounts', x.work); const t = now();
       if (!W || W.deleted) throw err(404, 'רשימת האיסוף לא נמצאה');
+      if (x.kind === 'delreq') return decideDel(x, W, ok, user, t);
       const data = JSON.parse(JSON.stringify(W.data)), e = (data.entries || []).find(z => z && z._k === x.key); if (!e) throw err(404, 'השורה כבר לא ברשימה');
       const A = JSON.parse(x.after || '{}'), before = { a: r2(num(e.a)), got: gotOf(e) };
       if (ok) { e.a = r2(num(A.a)); if (e.ga != null && num(e.ga) === e.a) delete e.ga; } // נגבה יותר מהמתוכנן החדש — נשאר כתשלום עודף
@@ -98,6 +99,33 @@ export async function register(ctx) {
       return { ok: true, status: ok ? 'approved' : 'rejected', entry: pub(e) };
     }));
   });
+  // ״אשר מחיקה״ / ״דחה בקשה״ לבקשת מחיקה של גובה. אישור: בודקים ברגע האישור שעדיין נגבו בשורה 0 ₪ — אחרת עוצרים
+  // ומציגים כמה נגבה. רק השורה הזו (רק החלק הזה בפיצול) יוצאת מרשימת היום; כרטיס הלקוח, החוב וההיסטוריה נשארים.
+  function decideDel(x, W, ok, user, t) {
+    const data = JSON.parse(JSON.stringify(W.data)), list = data.entries || [], i = list.findIndex(z => z && z._k === x.key);
+    if (i < 0) { db.prepare('UPDATE cev SET status=?, seen=1, seen_by=?, seen_at=? WHERE id=?').run('approved', user.name, t, x.id); ping(x.id, x.work); return { ok: true, already: true, status: 'approved' }; }
+    const e = list[i], g = gotOf(e), dd = String(x.date || '').split('-').reverse().join('.');
+    if (ok) {
+      if (g > 0) throw err(409, `בינתיים נרשם תשלום בשורה הזו: נגבו ${F(g)}. המחיקה לא בוצעה — השורה נשארת ברשימה.`);
+      list.splice(i, 1); data.updatedAt = t;
+      putDoc('accounts', W.id, data, { user, action: 'מחיקת גבייה', item: e.n + ' (' + e._k + ')', note: (e.c || '') + ' · ' + num(e.a) + ' ₪' });
+      logAudit({ user, action: 'מחיקת גבייה', col: 'accounts', doc_id: W.id, item: e._k, before: { n: e.n, a: e.a, c: e.c || '', t: e.t || '' }, after: { _t: `נמחקה מהגבייה של ${dd} · ${F(e.a)} · ביקש: ${x.c} (${hhIL(x.at)}) · אישר: ${user.name} (${hhIL(t)})` }, note: e.n });
+    } else {
+      delete e.dreq; e.drej = { at: t, by: user.name }; data.updatedAt = t;
+      putDoc('accounts', W.id, data, { user, action: 'דחיית בקשת מחיקה', item: e.n + ' (' + e._k + ')' });
+      logAudit({ user, action: 'מחיקת גבייה', col: 'accounts', doc_id: W.id, item: e._k, before: {}, after: { _t: `בקשת המחיקה נדחתה · ביקש: ${x.c} (${hhIL(x.at)}) · דחה: ${user.name} (${hhIL(t)})` }, note: e.n });
+    }
+    db.prepare('UPDATE cev SET status=?, seen=1, seen_by=?, seen_at=? WHERE id=?').run(ok ? 'approved' : 'rejected', user.name, t, x.id);
+    const id = addEv({ at: t, work: x.work, date: x.date, c: x.c, key: x.key, n: x.n, kind: ok ? 'delok' : 'delno', before: { a: num(e.a) }, after: {}, text: ok ? `נמחקה מהגבייה של ${dd} (${F(e.a)}) — אושר ע״י ${user.name}` : `בקשת המחיקה נדחתה ע״י ${user.name} — השורה נשארת פעילה`, seen: true, by: user.name });
+    ping(id, x.work);
+    return { ok: true, status: ok ? 'approved' : 'rejected', deleted: ok };
+  }
+  ctx.resolveDelReq = (work, key, user) => { // מחיקה ישירה של המנהל — בקשה פתוחה לאותה שורה נסגרת כמאושרת
+    const rows = db.prepare("SELECT id FROM cev WHERE work=? AND key=? AND kind='delreq' AND status='pending'").all(work, key);
+    rows.forEach(r0 => db.prepare('UPDATE cev SET status=?, seen=1, seen_by=?, seen_at=? WHERE id=?').run('approved', user.name, now(), r0.id));
+    return rows.length;
+  };
+
   r.get('/api/public/coll/:token/hist', (req, res, { params, q }) => {
     const { L } = byTok(params.token);
     return db.prepare('SELECT * FROM cev WHERE work=? AND key=? ORDER BY id ASC').all(L.data.work, q.get('key') || '').map(x => { const v = evRow(x); return { id: v.id, hh: v.hh, at: v.at, text: v.text, kind: v.kind, status: v.status, by: v.by }; });
@@ -145,6 +173,13 @@ export async function register(ctx) {
           : `${cn} דיווח על גבייה מעבר למתוכנן — תוכנן ${F(a)}, נגבה ${F(v)}, שולם מעבר למתוכנן ${F(ov)}`;
         if (st0 === ST_GOT && g0 === v) return { ok: true, entry: pub(e), noop: true };
       }
+      else if (body.op === 'delReq') { // ״בקש מחיקה מהיום״ — רק כשנגבו 0 ₪; השורה נשארת עד החלטת המנהל
+        if (g0 > 0) throw err(400, `כבר נגבו בשורה הזו ${F(g0)} — אי אפשר לבקש מחיקה מהיום`);
+        if (e.dreq) return { ok: true, entry: pub(e), noop: true };
+        kind = 'delreq'; status = 'pending'; delete e.drej;
+        text = `${cn} ביקש למחוק מהגבייה של היום: ${e.n || ''} · ${String(W.data.date || '').split('-').reverse().join('.')} · מתוכנן ${F(a)}`;
+        after = { del: 1, a };
+      }
       else if (body.op === 'time') { const raw = String(body.v ?? '').trim(); const v = raw ? normTime(raw) : ''; if (raw && !v) throw err(400, 'השעה לא מובנת. כתוב למשל 09:30'); if (v === t0) return { ok: true, entry: pub(e), noop: true }; if (v) e.t = v; else delete e.t; text = `${cn} שינה את שעת האיסוף מ־${t0 || '—'} ל־${v || '—'}`; }
       else if (body.op === 'amountReq') { // לא משנה את הסכום — רק בקשה שממתינה לאישור המנהל
         const v = r2(num(body.v)); if (!(v > 0)) throw err(400, 'כתוב את הסכום המבוקש'); if (v === a) throw err(400, 'זה כבר הסכום המתוכנן');
@@ -156,9 +191,11 @@ export async function register(ctx) {
       after = after || { s: normStatus(e.s) || '', a: r2(num(e.a)), got: gotOf(e), t: normTime(e.t) || '' };
       evId = addEv({ at: t, work: W.id, date: W.data.date, c: L.data.c, key: e._k, n: e.n || '', kind, before, after, text, reason, status, by: who.name, ...(kind === 'time' ? { seen: true, seenBy: 'לא נדרשת בדיקה' } : {}) });
       if (kind === 'req') e.areq = { ev: evId, a: after.a, reason, at: t };
+      if (kind === 'delreq') e.dreq = { ev: evId, at: t };
       data.updatedAt = t; workId = W.id;
       const out = putDoc('accounts', W.id, data, { user: who, action: 'עדכון מדף הגבייה', item: e.n + ' (' + e._k + ')', note: text });
-      logAudit({ user: who, action: kind === 'mark' || kind === 'unmark' || kind === 'partial' || kind === 'over' ? 'שינוי סטטוס' : 'עריכת גבייה', col: 'accounts', doc_id: W.id, item: e._k, before: { s: before.s, a: before.a, t: before.t, ga: before.got }, after: { s: after.s ?? before.s, a: after.a, t: after.t ?? before.t, ga: after.got }, note: e.n });
+      if (kind === 'delreq') logAudit({ user: who, action: 'מחיקת גבייה', col: 'accounts', doc_id: W.id, item: e._k, before: {}, after: { _t: `בקשת מחיקה מהגבייה של היום · ${F(a)} · ביקש: ${cn} (${hhIL(t)}) — ממתינה לאישור המנהל` }, note: e.n });
+      else logAudit({ user: who, action: kind === 'mark' || kind === 'unmark' || kind === 'partial' || kind === 'over' ? 'שינוי סטטוס' : 'עריכת גבייה', col: 'accounts', doc_id: W.id, item: e._k, before: { s: before.s, a: before.a, t: before.t, ga: before.got }, after: { s: after.s ?? before.s, a: after.a, t: after.t ?? before.t, ga: after.got }, note: e.n });
       return { ok: true, entry: pub(e), version: out.version, ev: evId };
     }));
     if (evId) ping(evId, workId);

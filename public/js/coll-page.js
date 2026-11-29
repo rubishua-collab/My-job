@@ -26,6 +26,7 @@ function applyLocal(op) {
   else if (op.op === 'unmark') { e.s = ''; delete e.ga; }
   else if (op.op === 'partial') { const v = r2(num(op.v)); e.s = GOT; if (v >= r2(num(e.a))) delete e.ga; else e.ga = v; }
   else if (op.op === 'over') { e.s = GOT; e.ga = r2(num(op.v)); }
+  else if (op.op === 'delReq') { e.dreq = 1; delete e.drej; }
   else if (op.op === 'amountReq') e.areq = { a: r2(num(op.v)), reason: op.reason };
   else if (op.op === 'time') e.t = normTime(op.v) || '';
 }
@@ -43,7 +44,9 @@ function totals() {
 const gotOf = (e) => e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0;
 function rowHTML(e) {
   const got = e.s === GOT, part = got && e.ga != null && num(e.ga) < num(e.a), over = got && e.ga != null && num(e.ga) > num(e.a), ed = S.edit && S.edit.key === e._k ? S.edit : null, H = S.hist && S.hist.key === e._k ? S.hist : null;
-  const form = !ed ? '' : ed.f === 't'
+  const form = !ed ? '' : ed.f === 'd'
+    ? `<div class="cp-ed cp-col cp-del"><b>בקשה למחוק מהגבייה של היום</b><span>לקוח: <b>${esc(e.n)}</b> · תאריך: <span class="num">${esc(dmy(S.date))}</span> · מתוכנן: <b class="num">${fmt(e.a)} ₪</b></span><span class="small">השורה תימחק רק אחרי אישור המנהל. עד אז היא נשארת ברשימה ובסיכומי היום. כרטיס הלקוח והחוב לא משתנים.</span><div class="row"><button type="button" class="btn danger" data-eok>שלח בקשה למנהל</button><button type="button" class="btn ghost" data-eno>ביטול</button></div></div>`
+    : ed.f === 't'
     ? `<div class="cp-ed"><input class="in num" id="cp-in" inputmode="numeric" placeholder="HH:MM" maxlength="5" value="${esc(ed.v)}" aria-label="שעה חדשה (24 שעות)"><button type="button" class="btn" data-eok>שמור</button><button type="button" class="btn ghost" data-eno>ביטול</button></div>`
     : ed.f === 'o'
       ? `<div class="cp-ed cp-col"><b>נגבה יותר</b><span class="small">הסכום המתוכנן: ${fmt(e.a)} ₪</span><label class="small">כמה נגבה בפועל?<input class="in num" id="cp-in" inputmode="decimal" value="${esc(ed.v)}" aria-label="כמה נגבה בפועל"></label><div class="cp-calc" id="cp-calc">${esc(ed.calc || '')}</div><div class="row"><button type="button" class="btn" data-eok>שמור</button><button type="button" class="btn ghost" data-eno>ביטול</button></div></div>`
@@ -57,8 +60,10 @@ function rowHTML(e) {
     <button type="button" class="cp-a" data-ea="${esc(e._k)}" aria-label="בקשה לשינוי הסכום של ${esc(e.n)}">${fmt(e.a)} ₪</button>
     ${part ? `<div class="cp-pl">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | נותר לגבייה ${fmt(r2(num(e.a) - num(e.ga)))} ₪</div>` : ''}
     ${over ? `<div class="cp-pl cp-over">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | שולם מעבר למתוכנן ${fmt(r2(num(e.ga) - num(e.a)))} ₪</div>` : ''}
+    ${e.dreq ? `<div class="cp-pl cp-req" role="status">ממתין לאישור מחיקה — השורה נשארת ברשימה עד החלטת המנהל</div>` : ''}
+    ${!e.dreq && e.drej ? `<div class="cp-pl cp-rej" role="status">בקשת המחיקה נדחתה — השורה נשארת פעילה</div>` : ''}
     ${e.areq ? `<div class="cp-pl cp-req">בקשה לשינוי סכום ל-${fmt(e.areq.a)} ₪ ממתינה לאישור המשרד</div>` : ''}
-    <div class="cp-acts"><button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eo="${esc(e._k)}">נגבה יותר</button><button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button></div>
+    <div class="cp-acts"><button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eo="${esc(e._k)}">נגבה יותר</button><button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button>${gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר לבקש מחיקה">בקש מחיקה מהיום</button>` : e.dreq ? '' : `<button type="button" class="btn ghost sm cp-delb" data-ed="${esc(e._k)}">בקש מחיקה מהיום</button>`}</div>
     ${form}${ed && ed.err ? `<div class="cp-err">${esc(ed.err)}</div>` : ''}
     ${H ? `<div class="cp-hist">${H.items ? (H.items.length ? H.items.map(h => `<div><span class="num">${esc(h.hh)}</span> · ${esc(h.text)}${h.status === 'pending' ? ' <b>(ממתין לאישור)</b>' : h.status === 'approved' ? ' (אושר)' : h.status === 'rejected' ? ' (נדחה)' : ''}</div>`).join('') : '<div class="small">אין עדיין שינויים בשורה הזו</div>') : '<div class="small">טוען…</div>'}</div>` : ''}
   </div>`;
@@ -140,6 +145,7 @@ const calcTxt = (e, v) => { const g = r2(num(v)), a = r2(num(e.a)); if (!String(
 function commitEdit() {
   const E = S.edit; if (!E) return; const i = $('#cp-in'); const v = i ? i.value.trim() : E.v; const e = ent(E.key);
   if (E.f === 'a') { const a = r2(num(v)), rs = ($('#cp-rs') || {}).value || ''; E.v = v; E.r = rs; if (!(a > 0)) { E.err = 'כתוב את הסכום המבוקש, למשל 400'; return render(); } if (a === r2(num(e.a))) { E.err = 'זה כבר הסכום המתוכנן'; return render(); } if (!rs.trim()) { E.err = 'כתוב סיבה לבקשה'; return render(); } S.edit = null; push({ key: E.key, op: 'amountReq', v: a, reason: rs.trim() }); }
+  else if (E.f === 'd') { S.edit = null; if (gotOf(e) > 0) { status('err', 'כבר נגבה כסף בשורה הזו — אי אפשר לבקש מחיקה'); return render(); } push({ key: E.key, op: 'delReq' }); }
   else if (E.f === 'o') { const g = r2(num(v)), a = r2(num(e.a)); E.v = v; if (!(g > a)) { E.err = !(g > 0) ? 'כתוב כמה נגבה בפועל, למשל ' + fmt(a + 200) : g === a ? 'זה בדיוק הסכום המתוכנן — סמן ✓ ״נאסף״' : 'הסכום נמוך מהמתוכנן — השתמש ב״נגבה חלקית״'; return render(); } S.edit = null; if (e.s === GOT && gotOf(e) === g) return render(); push({ key: E.key, op: 'over', v: g }); }
   else if (E.f === 'p') { const g = r2(num(v)), a = r2(num(e.a)); E.v = v; if (!(g > 0) || g > a) { E.err = g > a ? 'הסכום גבוה מהמתוכנן. אם הלקוח שילם יותר — שלח ״בקשה לשינוי סכום״ (לחיצה על הסכום)' : 'כתוב כמה נגבה בפועל'; return render(); } S.edit = null; if (e.s === GOT && gotOf(e) === g) return render(); push({ key: E.key, op: 'partial', v: g }); }
   else { const t = v ? normTime(v) : ''; if (v && !t) { E.v = v; E.err = 'כתוב שעה בפורמט 24 שעות, למשל 09:30'; return render(); } S.edit = null; if (t !== (e.t || '')) push({ key: E.key, op: 'time', v: t }); else render(); }
@@ -155,6 +161,7 @@ document.addEventListener('click', (ev) => {
   if (ev.target.closest('[data-eno]')) { S.edit = null; render(); return; }
   const ep = ev.target.closest('[data-ep]'); if (ep) return startEdit(ep.dataset.ep, 'p');
   const eo = ev.target.closest('[data-eo]'); if (eo) return startEdit(eo.dataset.eo, 'o');
+  const ed0 = ev.target.closest('[data-ed]'); if (ed0) { const e = ent(ed0.dataset.ed); if (!e || gotOf(e) > 0 || e.dreq) return; S.hist = null; S.edit = { key: e._k, f: 'd', v: '', err: '' }; return render(); }
   const eh = ev.target.closest('[data-eh]'); if (eh) { const k = eh.dataset.eh; if (S.hist && S.hist.key === k) { S.hist = null; return render(); } S.edit = null; S.hist = { key: k, items: null }; render();
     fetch('/api/public/coll/' + encodeURIComponent(tok) + '/hist?key=' + encodeURIComponent(k), { cache: 'no-store' }).then(r => r.json()).then(items => { if (S.hist && S.hist.key === k) { S.hist.items = Array.isArray(items) ? items : []; render(); } }).catch(() => { if (S.hist) { S.hist.items = []; render(); } }); }
 });

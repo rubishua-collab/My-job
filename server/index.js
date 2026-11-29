@@ -228,7 +228,7 @@ r.post('/api/accounts/:id/entry', (req, res, { user, params, body }) => {
 });
 r.get('/api/accounts/:id/history',(req, res, { user, params }) => {
   // רק שינויים בשורות (לא רישום השמירה הכללי של המסמך, שכולל רק שדות מערכת כמו changedAt)
-  const rows = db.prepare("SELECT id,at,user_name,action,item,before,after,note FROM audit WHERE col='accounts' AND doc_id=? AND action IN ('שינוי סטטוס','שינוי גובה אחראי','עריכת גבייה') ORDER BY id DESC LIMIT 500").all(params.id)
+  const rows = db.prepare("SELECT id,at,user_name,action,item,before,after,note FROM audit WHERE col='accounts' AND doc_id=? AND action IN ('שינוי סטטוס','שינוי גובה אחראי','עריכת גבייה','מחיקת גבייה') ORDER BY id DESC LIMIT 500").all(params.id)
     .filter(x => !/"(changedAt|updatedAt|savedAt)"/.test(x.after || ''));
   if (!can.finance(user)) { const d = getDoc('accounts', params.id); const keys = new Set((d?.data?.entries || []).filter(e => collKey(cleanColl(e.c)) === collKey(user.collector_name)).map(e => e._k)); return rows.filter(x => keys.has(x.item)); }
   return rows;

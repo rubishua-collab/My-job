@@ -384,18 +384,18 @@ function workRow(ctx, e, gname) {
     ${mk && mk.st === 'err' ? `<div class="mkerr note err no-print" role="alert"><b>${mk.s ? '״' + esc(mk.s) + '״' : 'ביטול הסימון'} לא נשמר.</b> ${esc(mk.msg)}<div class="row" style="margin-top:6px"><button class="btn sm" data-mkretry="${esc(e._k)}">נסה שוב</button><button class="btn ghost sm" data-mkx="${esc(e._k)}">סגור</button></div></div>` : ''}
     ${ctx.edit && ctx.edit.key === e._k ? inlineEditor(ctx, e) : ''}
     ${!App.can.finance && s !== 'נאסף' ? `<div class="delent no-print">${s !== 'נאסף' ? `<button type="button" class="btn ghost sm partbtn" data-part="${esc(e._k)}" aria-expanded="${!!(ctx.part && ctx.part.key === e._k)}" aria-label="פיצול / תשלום חלקי — ${esc(e.n)}">פיצול / תשלום חלקי</button>` : ''}</div>` : ''}
-    ${App.can.finance ? `<div class="delent no-print">${s !== 'נאסף' ? `<button type="button" class="btn ghost sm partbtn" data-part="${esc(e._k)}" aria-expanded="${!!(ctx.part && ctx.part.key === e._k)}" aria-label="פיצול / תשלום חלקי — ${esc(e.n)}">פיצול / תשלום חלקי</button>` : ''}<button class="btn sm ghost" data-rhist="${esc(e._k)}" aria-label="היסטוריית שינויים של ${esc(e.n)}">היסטוריית שינויים</button><button class="btn sm ghost" data-edrow="${esc(e._k)}" aria-label="ערוך גבייה של ${esc(e.n)}"${ctx.edit && ctx.edit.key === e._k && ctx.edit.fields.length > 1 ? ' aria-expanded="true"' : ''}>✎ ערוך גבייה</button><button class="btn sm${collKey(cleanColl(e.c)) ? ' ghost' : ''}" data-assign="${esc(e._k)}" aria-label="${collKey(cleanColl(e.c)) ? 'העבר לגובה אחר' : 'שייך לגובה'}: ${esc(e.n)}">${collKey(cleanColl(e.c)) ? '⇄ העבר לגובה אחר' : '👤 שייך לגובה'}</button><button class="btn danger sm" data-delent="${esc(e._k)}" aria-label="מחק גבייה של ${esc(e.n)}">🗑 מחק גבייה</button></div>` : ''}</div>`;
+    ${App.can.finance ? `<div class="delent no-print">${s !== 'נאסף' ? `<button type="button" class="btn ghost sm partbtn" data-part="${esc(e._k)}" aria-expanded="${!!(ctx.part && ctx.part.key === e._k)}" aria-label="פיצול / תשלום חלקי — ${esc(e.n)}">פיצול / תשלום חלקי</button>` : ''}<button class="btn sm ghost" data-rhist="${esc(e._k)}" aria-label="היסטוריית שינויים של ${esc(e.n)}">היסטוריית שינויים</button><button class="btn sm ghost" data-edrow="${esc(e._k)}" aria-label="ערוך גבייה של ${esc(e.n)}"${ctx.edit && ctx.edit.key === e._k && ctx.edit.fields.length > 1 ? ' aria-expanded="true"' : ''}>✎ ערוך גבייה</button><button class="btn sm${collKey(cleanColl(e.c)) ? ' ghost' : ''}" data-assign="${esc(e._k)}" aria-label="${collKey(cleanColl(e.c)) ? 'העבר לגובה אחר' : 'שייך לגובה'}: ${esc(e.n)}">${collKey(cleanColl(e.c)) ? '⇄ העבר לגובה אחר' : '👤 שייך לגובה'}</button>${efGot(e) > 0 ? `<button class="btn danger sm" type="button" disabled aria-disabled="true" title="נגבו ${fmt(efGot(e))} ₪ — אי אפשר למחוק מהגבייה של היום" aria-label="מחיקה מהגבייה של היום חסומה — נגבו ${fmt(efGot(e))} ₪">🗑 מחק מהגבייה של היום</button>` : `<button class="btn danger sm" data-delent="${esc(e._k)}" aria-label="מחק מהגבייה של היום — ${esc(e.n)}">🗑 מחק מהגבייה של היום</button>`}</div>` : ''}</div>`;
 }
 // ״מחק גבייה״: מוחק רק את השורה שנבחרה (לפי המזהה שלה), בשרת. השורה יורדת מהמסך רק אחרי שהמחיקה נשמרה.
 function delEntrySheet(ctx, key) {
   const e = (ctx.a.entries || []).find(x => x._k === key); if (!e) return;
   const g = cleanColl(e.c) || 'ללא גובה', t = normStatus(e.s) ? '' : (e.t || '');
-  const s = openSheet(`<div class="hd"><h2>מחיקת גבייה</h2><button class="x" data-close>×</button></div>
-    <p style="font-size:17px;font-weight:700">למחוק מרשימת הגביות של ${esc(g)} את הגבייה של ${esc(e.n)} בסך ${fmt(num(e.a))} ₪${t ? ' לשעה ' + esc(t) : ''}?</p>
+  const s = openSheet(`<div class="hd"><h2>מחיקה מהגבייה של היום</h2><button class="x" data-close>×</button></div>
+    <p style="font-size:17px;font-weight:700">למחוק מהגבייה של ${dmy(ctx.a.date)} את ${esc(e.n)} — ${fmt(num(e.a))} ₪ (${esc(g)})?</p>
     <dl class="kv"><dt>לקוח</dt><dd>${esc(e.n)}</dd><dt>סכום</dt><dd>${money(num(e.a))}</dd><dt>גובה</dt><dd>${esc(g)}</dd><dt>תאריך</dt><dd>${esc(weekday(ctx.a.date))} ${dmy(ctx.a.date)}</dd><dt>שעה</dt><dd>${t ? esc(t) : 'ללא שעה'}</dd>${normStatus(e.s) ? `<dt>סטטוס</dt><dd>${esc(normStatus(e.s))}</dd>` : ''}</dl>
     <p class="small muted">תימחק רק הגבייה הזו מרשימת האיסוף של היום. כרטיס הלקוח, החוב המקורי, תשלומים שנרשמו וגביות אחרות של ${esc(e.n)} לא משתנים.</p>
     <div id="delerr"></div>
-    <div class="row"><button class="btn ghost xl" id="delno" style="flex:1">ביטול</button><button class="btn danger xl" id="delok" style="flex:1">מחק גבייה</button></div>`);
+    <div class="row"><button class="btn ghost xl" id="delno" style="flex:1">ביטול</button><button class="btn danger xl" id="delok" style="flex:1">מחק מהגבייה של היום</button></div>`);
   $('#delno', s.el).onclick = () => s.close();
   const opId = uid();
   $('#delok', s.el).onclick = async (ev) => {
@@ -404,10 +404,11 @@ function delEntrySheet(ctx, key) {
       const r = await save('POST', `/api/accounts/${ctx.a.id}/del-entry`, { key, opId }, { queue: false, label: 'מחיקת גבייה' });
       ctx.a.entries = (ctx.a.entries || []).filter(x => x._k !== key); if (r.version) ctx.a._version = r.version;
       ctx.sel.delete(key); persist(ctx); s.close(); draw(ctx); SaveCtl.saved();
-      toast(`הגבייה של ${e.n} (${fmt(num(e.a))} ₪) נמחקה מהרשימה של ${g}`);
+      toast(`${e.n} (${fmt(num(e.a))} ₪) נמחק מהגבייה של ${dmy(ctx.a.date)}`);
     } catch (err) {
-      SaveCtl.failed(); b.disabled = false; b.textContent = 'מחק גבייה';
-      $('#delerr', s.el).innerHTML = `<div class="note err">המחיקה לא נשמרה — השורה נשארה ברשימה. ${esc(err.network ? 'אין קליטה.' : err.message)} לחץ שוב ״מחק גבייה״ כדי לנסות שוב (המחיקה לא תתבצע פעמיים).</div>`;
+      SaveCtl.failed(); b.disabled = err.status === 409; b.textContent = 'מחק מהגבייה של היום';
+      $('#delerr', s.el).innerHTML = err.status === 409 ? `<div class="note err" role="alert">${esc(err.message)}</div>` : `<div class="note err">המחיקה לא נשמרה — השורה נשארה ברשימה. ${esc(err.network ? 'אין קליטה.' : err.message)} לחץ שוב כדי לנסות שוב (המחיקה לא תתבצע פעמיים).</div>`;
+      if (err.status === 409) freshLoad(ctx, true).catch(() => {});
     }
   };
 }
@@ -465,7 +466,7 @@ const EF_NAMES = { n: 'שם', p: 'טלפון', a: 'סכום', g: 'נגבה בפ�
 // טקסט שינוי להיסטוריה: כל שדה ששונה — שם השדה, הערך הקודם והערך החדש (סימון, סכום, נגבה בפועל, שעה, גובה...)
 const H_NAMES = { ...EF_NAMES, c: 'גובה אחראי', s: 'סטטוס', ga: 'נגבה בפועל', by: 'אסף בפועל', pmt: 'אמצעי תשלום', nt: 'הערה', got: 'נגבה בפועל' };
 const hVal = (k, v) => { if (k === 's') return v || 'ממתין'; if (k === 'by') return v === '@' ? 'הגובה' : (v || '—'); if (k === 'c') return v || 'ללא גובה'; return (v === '' || v == null) ? '—' : String(v); };
-const hTxt = (b, af) => { const ks = [...new Set(Object.keys(af).concat(Object.keys(b)))].filter(k => k !== '_e' && String(b[k] ?? '') !== String(af[k] ?? '')); return ks.length ? ks.map(k => `${H_NAMES[k] || k}: ${esc(hVal(k, b[k]))} ← ${esc(hVal(k, af[k]))}`).join(' · ') : `${esc(hVal('s', b.s))} ← ${esc(hVal('s', af.s))}`; };
+const hTxt = (b, af) => { if (af && af._t) return esc(af._t); const ks = [...new Set(Object.keys(af).concat(Object.keys(b)))].filter(k => k !== '_e' && String(b[k] ?? '') !== String(af[k] ?? '')); return ks.length ? ks.map(k => `${H_NAMES[k] || k}: ${esc(hVal(k, b[k]))} ← ${esc(hVal(k, af[k]))}`).join(' · ') : `${esc(hVal('s', b.s))} ← ${esc(hVal('s', af.s))}`; };
 // ---------- ״פיצול / תשלום חלקי״ ----------
 // כל חוב שנחלק = כמה שורות עם אותו מזהה חוב (dg). חוב מקורי = סכום כל החלקים; נגבה = החלקים שסומנו ״נאסף״; נשאר = החלקים הפתוחים.
 const dgParts = (ctx, e) => e && e.dg ? (ctx.a.entries || []).filter(x => x && x.dg === e.dg) : [];

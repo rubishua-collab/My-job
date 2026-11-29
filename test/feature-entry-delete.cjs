@@ -32,15 +32,15 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
     const n = await nums('בן'); assert.deepStrictEqual([n.cnt, n.exp, n.got, n.left], ['6', '10,980', '0', '10,980'], n.t);
   });
   await step('בכל שורת גבייה כפתור ״🗑 מחק גבייה״ בתוך השורה, בנפרד מכפתורי הסטטוס, נוח לאייפון', async () => {
-    const row = marcusBen(); const del = row.locator('[data-delent]'); assert.ok((await del.innerText()).includes('מחק גבייה'));
+    const row = marcusBen(); const del = row.locator('[data-delent]'); assert.ok((await del.innerText()).includes('מחק מהגבייה של היום'));
     assert.strictEqual(await row.locator('.st [data-delent]').count(), 0, 'לא בתוך כפתורי הסטטוס');
     const bx = await del.boundingBox(); assert.ok(bx.x >= 0 && bx.x + bx.width <= 391 && bx.height >= 40, JSON.stringify(bx));
   });
   await step('חלון אישור עם לקוח, סכום, גובה, תאריך ושעה; ״ביטול״ לא מוחק', async () => {
     await marcusBen().locator('[data-delent]').click(); await p.waitForSelector('#delok');
     const t = await p.locator('#sheet').innerText();
-    assert.ok(t.includes('למחוק מרשימת הגביות של בן את הגבייה של מרקוס דפס בסך 1,130 ₪ לשעה 16:00?'), t);
-    assert.ok(t.includes('22.11.2026') && t.includes('ביטול') && t.includes('מחק גבייה'));
+    assert.ok(t.includes('למחוק מהגבייה של 22.11.2026 את מרקוס דפס — 1,130 ₪ (בן)?'), t);
+    assert.ok(t.includes('22.11.2026') && t.includes('ביטול') && t.includes('מחק מהגבייה של היום'));
     await p.click('#delno'); assert.strictEqual((await api('GET', '/api/accounts/' + W)).entries.length, 8);
   });
   await step('שמירה שנכשלה: השורה נשארת והודעה מאפשרת לנסות שוב', async () => {

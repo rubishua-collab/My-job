@@ -11,7 +11,7 @@ const LK = 'cev:last';
 const lastGet = () => { try { return +localStorage.getItem(LK) || 0; } catch { return 0; } };
 const lastSet = (v) => { try { localStorage.setItem(LK, String(v)); } catch { /* */ } };
 const fin = () => !!(App.me && App.can && App.can.finance);
-const KIND = { over: 'נגבה יותר', exp: 'הוצאה', mark: 'נאסף', unmark: 'ביטול ״נאסף״', partial: 'נגבה חלקית', time: 'שינוי שעה', req: 'בקשה לשינוי סכום', approve: 'אושר שינוי סכום', reject: 'נדחתה בקשה' };
+const KIND = { delreq: 'בקשת מחיקה', delok: 'נמחקה מהיום', delno: 'בקשת מחיקה נדחתה', over: 'נגבה יותר', exp: 'הוצאה', mark: 'נאסף', unmark: 'ביטול ״נאסף״', partial: 'נגבה חלקית', time: 'שינוי שעה', req: 'בקשה לשינוי סכום', approve: 'אושר שינוי סכום', reject: 'נדחתה בקשה' };
 const F = (n) => (Math.round((+n || 0) * 100) / 100).toLocaleString('he-IL', { maximumFractionDigits: 2 }) + ' ₪';
 const dmy = (d) => String(d || '').split('-').reverse().join('.');
 
@@ -88,18 +88,18 @@ setInterval(() => { if (!started && fin()) { started = true; pull(true); } }, 70
 const panels = new Set();
 function refreshPanels() { panels.forEach(f => { try { f(); } catch { /* */ } }); }
 function itemHTML(x) {
-  const pend = x.kind === 'req' && x.status === 'pending';
+  const pend = (x.kind === 'req' || x.kind === 'delreq') && x.status === 'pending', isDel = x.kind === 'delreq';
   const bv = x.before || {}, av = x.after || {};
-  const vals = x.kind === 'exp' ? `סכום: ${F(av.a)} · תיאור: ${esc(av.n || '')}` : x.kind === 'time' ? `קודם: ${esc(bv.t || '—')} · חדש: ${esc(av.t || '—')}`
+  const vals = isDel ? `מתוכנן ${F(av.a)} · ${x.status === 'pending' ? 'ממתין לאישור מחיקה' : x.status === 'approved' ? 'נמחקה' : 'נדחתה'}` : (x.kind === 'delok' || x.kind === 'delno') ? `על ידי ${esc(x.by)}` : x.kind === 'exp' ? `סכום: ${F(av.a)} · תיאור: ${esc(av.n || '')}` : x.kind === 'time' ? `קודם: ${esc(bv.t || '—')} · חדש: ${esc(av.t || '—')}`
     : x.kind === 'req' ? `סכום קודם: ${F(bv.a)} · מבוקש: ${F(av.a)}${x.reason ? ' · סיבה: ' + esc(x.reason) : ''}`
       : (x.kind === 'approve' || x.kind === 'reject') ? `על ידי ${esc(x.by)}`
         : `קודם: ${bv.s === 'נאסף' ? 'נגבו ' + F(bv.got) : 'ממתין'} · חדש: ${av.s === 'נאסף' ? 'נגבו ' + F(av.got) + ' מתוך ' + F(av.a) : 'ממתין (' + F(av.a) + ')'}`;
   return `<div class="cev-i${x.seen ? '' : ' new'}${x.kind === 'req' ? ' req' : ''}" data-cev="${x.id}">
     <div class="cev-h"><span class="num">${esc(x.hh)}</span><span>${esc(x.c)}</span><span>· ${esc(x.n)}</span><span class="pill ${x.kind === 'req' ? 'warn' : x.kind === 'unmark' ? 'err' : 'acc'}">${esc(KIND[x.kind] || x.kind)}</span>${x.date ? `<span class="small muted">${esc(dmy(x.date))}</span>` : ''}</div>
     <div class="cev-x">${esc(x.text)}</div><div class="cev-v">${vals}</div>
-    <div class="cev-b">${pend ? `<button class="btn sm" type="button" data-cok="${x.id}">אשר שינוי</button><button class="btn danger sm" type="button" data-cno="${x.id}">דחה</button>` : ''}
-      ${x.kind === 'req' && !pend ? `<span class="small muted">${x.status === 'approved' ? 'אושר' : 'נדחה'}${x.seenBy ? ' · ' + esc(x.seenBy) : ''}</span>` : ''}
-      ${!x.seen && !pend ? `<span class="pill warn">ממתין לבדיקה</span><button class="btn ghost sm" type="button" data-cseen="${x.id}">בדקתי</button>` : (x.seen && x.kind !== 'req' ? `<span class="small muted">נבדק${x.seenBy ? ' · ' + esc(x.seenBy) : ''}</span>` : '')}
+    <div class="cev-b">${pend ? `<button class="btn sm${isDel ? ' danger' : ''}" type="button" data-cok="${x.id}">${isDel ? 'אשר מחיקה' : 'אשר שינוי'}</button><button class="btn ${isDel ? 'ghost' : 'danger'} sm" type="button" data-cno="${x.id}">${isDel ? 'דחה בקשה' : 'דחה'}</button>` : ''}
+      ${(x.kind === 'req' || isDel) && !pend ? `<span class="small muted">${x.status === 'approved' ? 'אושר' : 'נדחה'}${x.seenBy ? ' · ' + esc(x.seenBy) : ''}</span>` : ''}
+      ${!x.seen && !pend ? `<span class="pill warn">ממתין לבדיקה</span><button class="btn ghost sm" type="button" data-cseen="${x.id}">בדקתי</button>` : (x.seen && x.kind !== 'req' && !isDel ? `<span class="small muted">נבדק${x.seenBy ? ' · ' + esc(x.seenBy) : ''}</span>` : '')}
       <a class="btn plain sm" href="#/acc/${encodeURIComponent(x.work)}?hl=${encodeURIComponent(x.key)}">לשורה</a></div></div>`;
 }
 accountPanel('work', () => '', (ctx) => {
@@ -125,7 +125,7 @@ accountPanel('work', () => '', (ctx) => {
   main.onclick = async (e) => {
     const s1 = e.target.closest('[data-cseen]'); if (s1) { s1.disabled = true; try { await save('POST', '/api/cev/' + s1.dataset.cseen + '/seen', {}, { queue: false, label: 'בדקתי' }); } catch (x) { toast(x.message); } return load(); }
     const ok = e.target.closest('[data-cok]'), no = e.target.closest('[data-cno]');
-    if (ok || no) { const b = ok || no; b.disabled = true; try { await save('POST', '/api/cev/' + b.dataset[ok ? 'cok' : 'cno'] + '/decide', { approve: !!ok, opId: uid() }, { queue: false, label: ok ? 'אישור שינוי סכום' : 'דחיית שינוי סכום' }); toast(ok ? 'השינוי אושר — הסכום המתוכנן עודכן' : 'הבקשה נדחתה — הסכום לא השתנה'); await ctx.reload(); } catch (x) { toast(x.message); b.disabled = false; } return; }
+    if (ok || no) { const b = ok || no; b.disabled = true; try { const r = await save('POST', '/api/cev/' + b.dataset[ok ? 'cok' : 'cno'] + '/decide', { approve: !!ok, opId: uid() }, { queue: false, label: ok ? 'אישור שינוי סכום' : 'דחיית שינוי סכום' }); toast(r.deleted ? 'המחיקה אושרה — השורה הוסרה מהגבייה של היום' : r.status === 'rejected' && b.textContent.includes('בקשה') ? 'בקשת המחיקה נדחתה — השורה נשארת פעילה' : ok ? 'השינוי אושר — הסכום המתוכנן עודכן' : 'הבקשה נדחתה — הסכום לא השתנה'); await ctx.reload(); } catch (x) { toast(x.message); b.disabled = false; load(); } return; }
     if (e.target.closest('[data-call]')) { st.all = true; load(); }
   };
   panels.add(load); load();
@@ -136,12 +136,20 @@ accountPanel('work', () => '', (ctx) => {
 function rowMarks(view, L) {
   view.querySelectorAll('.cev-rp').forEach(x => x.remove());
   const pend = new Map();
-  L.filter(x => !x.seen && x.key && x.kind !== 'exp' && !(x.kind === 'req' && x.status !== 'pending')).forEach(x => { if (!pend.has(x.key)) pend.set(x.key, []); pend.get(x.key).push(x); }); // האחרון קודם
+  L.filter(x => !x.seen && x.key && x.kind !== 'exp' && !((x.kind === 'req' || x.kind === 'delreq') && x.status !== 'pending')).forEach(x => { if (!pend.has(x.key)) pend.set(x.key, []); pend.get(x.key).push(x); }); // האחרון קודם
   pend.forEach((xs, key) => {
     const row = view.querySelector(`[data-key="${window.CSS.escape(key)}"]`); if (!row) return;
     const el = document.createElement('div'); el.className = 'cev-rp no-print'; el.setAttribute('role', 'status');
-    el.innerHTML = xs.map(x => `<div class="cev-rpi"><span class="pill warn">ממתין לבדיקה</span><span class="small"><span class="num">${esc(x.hh)}</span> · ${esc(x.text)}</span>${x.kind === 'req' ? '<span class="small muted">אישור / דחייה ב״עדכוני גובים״</span>' : `<button class="btn ghost sm" type="button" data-rseen="${x.id}">בדקתי</button>`}</div>`).join('');
-    el.addEventListener('click', async (ev) => { ev.stopPropagation(); const b = ev.target.closest('[data-rseen]'); if (!b) return; b.disabled = true; try { await save('POST', '/api/cev/' + b.dataset.rseen + '/seen', {}, { queue: false, label: 'בדקתי' }); } catch (x) { toast(x.message); b.disabled = false; return; } refreshPanels(); });
+    el.innerHTML = xs.map(x => x.kind === 'delreq'
+      ? `<div class="cev-rpi cev-del"><span class="pill err">ממתין לאישור מחיקה</span><span class="small"><span class="num">${esc(x.hh)}</span> · ${esc(x.text)}</span><button class="btn danger sm" type="button" data-rdel="${x.id}" data-ok="1">אשר מחיקה</button><button class="btn ghost sm" type="button" data-rdel="${x.id}" data-ok="">דחה בקשה</button></div>`
+      : `<div class="cev-rpi"><span class="pill warn">ממתין לבדיקה</span><span class="small"><span class="num">${esc(x.hh)}</span> · ${esc(x.text)}</span>${x.kind === 'req' ? '<span class="small muted">אישור / דחייה ב״עדכוני גובים״</span>' : `<button class="btn ghost sm" type="button" data-rseen="${x.id}">בדקתי</button>`}</div>`).join('');
+    el.addEventListener('click', async (ev) => { ev.stopPropagation();
+      const d = ev.target.closest('[data-rdel]');
+      if (d) { el.querySelectorAll('[data-rdel]').forEach(x => { x.disabled = true; }); const ok = !!d.dataset.ok;
+        try { const r = await save('POST', '/api/cev/' + d.dataset.rdel + '/decide', { approve: ok, opId: uid() }, { queue: false, label: ok ? 'אישור מחיקה' : 'דחיית בקשת מחיקה' }); toast(r.deleted ? 'המחיקה אושרה — השורה הוסרה מהגבייה של היום' : 'בקשת המחיקה נדחתה — השורה נשארת פעילה'); }
+        catch (x) { toast(x.message); const n = document.createElement('div'); n.className = 'note err'; n.setAttribute('role', 'alert'); n.textContent = x.message; el.appendChild(n); el.querySelectorAll('[data-rdel]').forEach(y => { y.disabled = false; }); return; }
+        refreshPanels(); return; }
+      const b = ev.target.closest('[data-rseen]'); if (!b) return; b.disabled = true; try { await save('POST', '/api/cev/' + b.dataset.rseen + '/seen', {}, { queue: false, label: 'בדקתי' }); } catch (x) { toast(x.message); b.disabled = false; return; } refreshPanels(); });
     const ref = row.querySelector(':scope > .st, :scope > .delent'); // מתחת לכותרת ולפרטים — לפני שורות הכפתורים
     if (ref) row.insertBefore(el, ref); else row.appendChild(el);
   });

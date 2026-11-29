@@ -80,9 +80,14 @@ export async function registerEntryDelete(ctx) {
       const d = getDoc('accounts', params.id); if (!d || d.deleted || d.data.kind !== 'work') throw err(404, 'רשימת הגביות לא נמצאה');
       const list = d.data.entries || []; const i = list.findIndex(x => x && x._k === body.key);
       if (i < 0) return { ok: true, already: true, version: d.version };
+      // ״מחק מהגבייה של היום״ — רק שורה שנגבו בה בפועל 0 ₪ (נבדק כאן, ברגע הביצוע)
+      const g0 = list[i].s === 'נאסף' ? (list[i].ga != null && list[i].ga !== '' ? +list[i].ga || 0 : +list[i].a || 0) : 0;
+      if (g0 > 0) { const x = err(409, `בשורה הזו כבר נגבו ${g0.toLocaleString('he-IL')} ₪ — אי אפשר למחוק אותה מהגבייה של היום. בטל קודם את הגבייה אם היא נרשמה בטעות.`); x.got = g0; throw x; }
       const [gone] = list.splice(i, 1);
+      if (ctx.resolveDelReq) ctx.resolveDelReq(params.id, gone._k, user);
       const out = putDoc('accounts', params.id, { ...d.data, entries: list }, { user, action: 'מחיקת גבייה', item: gone.n + ' (' + gone._k + ')', note: (gone.c || '') + ' · ' + (gone.a || 0) + ' ₪' + (gone.t ? ' · ' + gone.t : '') });
-      logAudit({ user, action: 'מחיקת גבייה', col: 'accounts', doc_id: params.id, item: body.key, before: gone, note: gone.n });
+      const at = new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
+      logAudit({ user, action: 'מחיקת גבייה', col: 'accounts', doc_id: params.id, item: body.key, before: { n: gone.n, a: gone.a, c: gone.c || '', t: gone.t || '' }, after: { _t: `נמחקה מהגבייה של ${String(d.data.date || '').split('-').reverse().join('.')} · ${(+gone.a || 0).toLocaleString('he-IL')} ₪ · מחק: ${user.name} (${at})${gone.dreq ? ' · לבקשת הגובה' : ''}` }, note: gone.n });
       return { ok: true, version: out.version };
     }));
   });
