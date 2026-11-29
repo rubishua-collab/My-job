@@ -12,8 +12,8 @@ import { mountDemos } from './ui/anim.js';
 
 let sync = { pending: 0, online: navigator.onLine };
 function syncBadge() {
-  const cls = !sync.online ? 'off' : sync.pending ? 'pending' : '';
-  const txt = !sync.online ? `נשמר במכשיר · בלי חיבור${sync.pending ? ` (${sync.pending} ממתינים)` : ''}` : sync.pending ? `מסנכרן… (${sync.pending})` : sync.lastSync ? 'מסונכרן' : 'נשמר במכשיר';
+  const cls = sync.noServer ? '' : !sync.online ? 'off' : sync.pending ? 'pending' : '';
+  const txt = sync.noServer ? 'נשמר במכשיר בלבד' : !sync.online ? `נשמר במכשיר · בלי חיבור${sync.pending ? ` (${sync.pending} ממתינים)` : ''}` : sync.pending ? `מסנכרן… (${sync.pending})` : sync.lastSync ? 'מסונכרן' : 'נשמר במכשיר';
   return `<span class="syncDot ${cls}" id="syncDot" role="status"><i></i>${txt}</span>`;
 }
 
@@ -53,7 +53,7 @@ async function boot() {
   render();
   db.onSync((st) => { sync = st; const el = document.getElementById('syncDot'); if (el) el.outerHTML = syncBadge(); });
   db.kick(500);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 window.addEventListener('pageshow', (e) => { if (e.persisted) render(); });
 boot();

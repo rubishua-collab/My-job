@@ -94,7 +94,8 @@ export async function syncNow() {
     }
     emit({ pending: await pendingCount(), lastSync: Date.now(), error: null });
   } catch (e) {
-    emit({ error: String(e.message || e), pending: await pendingCount().catch(() => 0) });
+    // אין שרת (למשל תצוגה מקדימה סטטית): הנתונים נשמרים במכשיר בלבד
+    emit({ error: String(e.message || e), noServer: e instanceof TypeError && navigator.onLine, pending: await pendingCount().catch(() => 0) });
   } finally { syncing = false; }
 }
 window.addEventListener('online', () => { emit({ online: true }); kick(50); });
