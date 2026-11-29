@@ -2,6 +2,7 @@
 // הרשימה נשמרת במסמך settings/coll: coll = גובים ברשימה, off = לא פעילים (נשארים בהיסטוריה, לא מוצעים לשיוך חדש), del = נמחקו.
 // כל שינוי נשמר במסמך — העדכון החי (SSE) מעדכן את הרשימה בכל הלשוניות והמכשירים בלי רענון.
 import { cleanColl, collKey, normStatus, ST_GOT, CHANGE, NOC_SP } from '../../public/js/calc.js';
+import { normPhone, phoneProblem } from '../../public/js/phone.js';
 
 const ISO = (d) => d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
 
@@ -21,6 +22,21 @@ export async function register(ctx) {
     return m;
   };
   const isOff = (s, c) => (s.off || []).some(x => collKey(x) === collKey(c));
+
+  // מספרי הוואטסאפ של הגובים (לשליחת הרשימה של הגובה ישירות אליו). נשמרים לפי השם המנורמל — אותו גובה בכל כתיב
+  r.get('/api/collectors/phones', (req, res, { user }) => { need(can.finance(user)); return S().phones || {}; });
+  r.post('/api/collectors/phone', (req, res, { user, body }) => {
+    need(can.finance(user), 'רק בעלים או מנהל יכולים לשמור מספר של גובה');
+    return tx(() => once(body.opId, user, () => {
+      const c = valid(body.name), raw = String(body.phone || '').trim(), bad = phoneProblem(raw);
+      if (bad) throw err(400, bad === 'אין מספר טלפון' ? 'כתוב מספר נייד, למשל 050-1234567' : bad + ' — כתוב מספר נייד, למשל 050-1234567');
+      const s = S(), k = collKey(c), phones = { ...(s.phones || {}) }, before = phones[k] || '';
+      phones[k] = normPhone(raw);
+      putS({ ...s, phones }, user, 'מספר וואטסאפ של גובה', c + ': ' + phones[k]);
+      logAudit({ user, action: 'מספר וואטסאפ של גובה', col: 'settings', doc_id: 'coll', item: c, before: { phone: before }, after: { phone: phones[k] } });
+      return { ok: true, name: c, key: k, phone: phones[k] };
+    }));
+  });
 
   r.get('/api/collectors/all', (req, res, { user }) => {
     need(can.finance(user));
@@ -63,7 +79,8 @@ export async function register(ctx) {
       for (const q of listDocs('loan_requests')) if (q.data.given && same(q.data.given.c)) putDoc('loan_requests', q.id, { ...q.data, given: { ...q.data.given, c: to } }, { user, action: 'תיקון שם גובה' });
       try { for (const u of db.prepare('SELECT id, collector_name FROM users WHERE collector_name IS NOT NULL').all()) if (same(u.collector_name)) db.prepare('UPDATE users SET collector_name=? WHERE id=?').run(to, u.id); } catch { /* */ }
       const s = S(), rep = (L) => (L || []).map(x => collKey(x) === kf ? to : x);
-      putS({ ...s, coll: rep(s.coll).concat((s.coll || []).some(x => collKey(x) === kf) ? [] : [to]), off: rep(s.off), sel: rep(s.sel), del: (s.del || []).filter(x => collKey(x) !== kt) }, user, 'תיקון שם גובה', from + ' ← ' + to);
+      const phones = { ...(s.phones || {}) }; if (phones[kf] && !phones[kt]) phones[kt] = phones[kf]; delete phones[kf]; // המספר עובר עם השם
+      putS({ ...s, phones, coll: rep(s.coll).concat((s.coll || []).some(x => collKey(x) === kf) ? [] : [to]), off: rep(s.off), sel: rep(s.sel), del: (s.del || []).filter(x => collKey(x) !== kt) }, user, 'תיקון שם גובה', from + ' ← ' + to);
       logAudit({ user, action: 'תיקון שם גובה', col: 'settings', doc_id: 'coll', item: to, before: { name: from }, after: { name: to }, note: `${docs} חשבונות · ${rows} שורות` });
       return { ok: true, name: to, docs, rows };
     }));

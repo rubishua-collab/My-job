@@ -138,7 +138,7 @@ route('ledger', async (view, args, q) => {
   let t;
   return onLive((e) => {
     if (!(e.col === 'accounts' || (e.col === 'settings' && e.id === 'transfers'))) return;
-    clearTimeout(t); t = setTimeout(async () => { if (sheetOpen()) return; try { await lgLoad(); lgDirty(); } catch { /* */ } }, 400);
+    clearTimeout(t); t = setTimeout(async () => { if (sheetOpen() || document.activeElement?.closest?.('.lg-send')) return; try { await lgLoad(); lgDirty(); } catch { /* */ } }, 400);
   });
 });
 more({ href: '#/ledger', label: 'יומן גובים ושליחים · העברות כספים', can: App => App.can.finance, order: 20 });

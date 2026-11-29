@@ -95,6 +95,8 @@ export async function renderWa(view) {
   const [st, batches, consent] = await Promise.all([get('/api/wa/status'), get('/api/wa/batches'), get('/api/wa/consent')]);
   const ph = st.phone;
   view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">WhatsApp Business Platform</div><h1>וואטסאפ עסקי</h1></div></div>
+  ${App.can.finance ? `<div class="card" id="wa-coll"><h2>שליחת רשימה לגובה</h2><p class="small muted" style="margin:4px 0 8px">לכל גובה — רק הרשימה שלו ליום שנבחר, למספר הוואטסאפ שלו (נפתחת שיחה איתו והשליחה נעשית בוואטסאפ).</p>
+    <div class="row"><label class="field" style="flex:1;min-width:150px">תאריך<input class="in" type="date" id="wa-cd" value="${esc(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }))}"></label><a class="btn wa" id="wa-cgo" href="#/ledger">בחר גובה ושלח</a></div></div>` : ''}
   <div class="card"><div class="row sp"><h2>חיבור החשבון העסקי</h2>${st.configured && !st.error ? '<span class="pill ok">מחובר</span>' : '<span class="pill warn">לא הושלם</span>'}</div>
     ${ph ? `<dl class="kv"><dt>מספר עסקי</dt><dd class="num">${esc(ph.display_phone_number)}</dd><dt>שם מאומת</dt><dd>${esc(ph.verified_name || '')}</dd><dt>איכות</dt><dd>${esc(ph.quality_rating || '')}</dd>${ph.messaging_limit_tier ? `<dt>מכסת שליחה</dt><dd>${esc(ph.messaging_limit_tier)}</dd>` : ''}</dl>` : ''}
     ${st.error ? `<div class="note err">${esc(st.error)}</div>` : ''}
@@ -118,6 +120,7 @@ export async function renderWa(view) {
     <div class="row"><input class="in" id="ooph" placeholder="מספר להסרה ידנית" style="max-width:220px" inputmode="tel"><button class="btn ghost sm" id="oobtn">הסר מהודעות</button></div>
     ${consent.length ? `<details style="margin-top:8px"><summary>${consent.filter(c => c.status === 'opt_out').length} הוסרו · ${consent.filter(c => c.status === 'opt_in').length} הסכימו</summary><div class="list">${consent.map(c => `<div class="li noc"><div class="t num">${esc(fmtPhone(c.phone))}</div><div class="a">${c.status === 'opt_out' ? '<span class="pill err">הוסר</span>' : '<span class="pill ok">הסכים</span>'}</div><div class="m"><span>${esc(c.source || '')}</span><span>${when(c.at)}</span><span>${esc(c.by || '')}</span></div></div>`).join('')}</div></details>` : ''}</div>
   <div class="card"><h2>משלוחים אחרונים</h2>${batches.length ? `<div class="list">${batches.map(b => `<a class="li noc link" href="#/batch/${b.id}" style="text-decoration:none;color:inherit"><div class="t">${esc(b.source_title || 'משלוח')} · ${b.total} נמענים</div><div class="a small">${when(b.created_at)}</div><div class="m">${countsLine(b.counts)}</div></a>`).join('')}</div>` : '<div class="empty">עוד לא נשלחו הודעות</div>'}</div>`;
+  const cd = $('#wa-cd'), cgo = $('#wa-cgo'); if (cd && cgo) { const upd = () => { cgo.href = '#/ledger?d=' + encodeURIComponent(cd.value || ''); }; cd.oninput = upd; upd(); }
   const whst = $('#whst');
   const showWh = (w) => { if (!whst) return; whst.innerHTML = w.error ? `<span class="neg">${esc(w.error)}</span>` : (w.messages ? '<span class="pill ok">רשום לדיווחי מסירה ✓</span>' : '<span class="pill warn">לא רשום ל-messages</span>'); };
   if (whst) get('/api/wa/webhooks').then(showWh).catch(e => showWh({ error: e.message }));

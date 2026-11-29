@@ -5,6 +5,7 @@ import { get, save } from '../api.js';
 import { toast, openSheet, closeSheet } from '../ui.js';
 import { App } from '../app.js';
 import { r2, num, normTime, normStatus, ST_GOT, ST_NOT, ST_PASS, ST_NA, stripInv, cleanColl, collKey, NOC } from '../calc.js';
+import { lgSendMount } from './ledger-send.js';
 import { S, LG, buildLedger, fmtOrig as fmt, isoLabel, weekday, addDays, lgUi, lgView, lgLedger, lgRange, lgText, lgByNorm, lgPlan, lgRunOps, lgFind, lgHasV, LG_SELF, LG_PMT, LG_ST, LG_TST, LG_STL, lgRcLabel } from './ledger-calc.js';
 
 // ---- סביבה (במקום הפונקציות הכלליות של המקור) ----
@@ -176,12 +177,12 @@ function lgRender(k){
   }
   const single=V.blocks.length===1?V.blocks[0].rc:'';
   h+=lgKpis(V.tot,single||(V.blocks.length>1?'הגובים':''));
-  h+='<div class="row lg-acts"><button class="btn wa sm" type="button" data-lg="copy">העתק סיכום ופירוט לוואטסאפ</button><a class="btn ghost sm" data-lg="wa" target="_blank" rel="noopener" href="'+esc('https://wa.me/?text='+encodeURIComponent(lgText(V)))+'">שלח בוואטסאפ</a><span class="grow"></span><button class="btn ghost sm" type="button" data-lg-tradd="">+ העברה משליח לגובה</button></div>';
+  h+='<div class="row lg-acts"><button class="btn wa sm" type="button" data-lg="copy">העתק סיכום ופירוט לוואטסאפ</button><span class="grow"></span><button class="btn ghost sm" type="button" data-lg-tradd="">+ העברה משליח לגובה</button></div>';
   const many=V.blocks.length>1, rows=V.tot.rows;
   h+=V.blocks.map(B=>{
     const bk='b:'+B.rck, bo=lgOpenState(u,bk,!many||V.blocks.length<=3||!!(V.q||u.pin));
     const t=B.tot;
-    let s='<section class="lg-b'+(bo?' open':'')+'"><button class="lg-bh" type="button" data-lg-tg="'+esc(bk)+'" aria-expanded="'+bo+'"><span class="lg-car" aria-hidden="true">›</span>'+
+    let s='<section class="lg-b'+(bo?' open':'')+'" data-rck="'+esc(B.rck)+'"><button class="lg-bh" type="button" data-lg-tg="'+esc(bk)+'" aria-expanded="'+bo+'"><span class="lg-car" aria-hidden="true">›</span>'+
       '<span class="lg-bt"><b>'+esc(B.rc)+'</b><span class="small muted">גובה אחראי · '+lgPl(t.clients,'לקוח אחד','לקוחות')+' · '+lgPl(t.acts,'פעולה אחת','פעולות')+'</span></span>'+
       '<span class="lg-bs"><span>נאסף '+lgMoney(t.coll)+'</span><span>נטו '+lgMoney(t.net)+'</span></span></button>';
     if(bo){
@@ -203,6 +204,8 @@ function lgRender(k){
   if(V.blocks.some(B=>B.groups.some(g=>g.type==='cour'))) nt.push('היתרה אצל שליח מחושבת לפי הטווח שנבחר: נאסף, פחות הוצאות ששולמו מכספי האיסוף, פחות מה שהועבר לגובה.');
   if(nt.length) h+='<div class="note info small lg-notes">'+nt.map(esc).join('<br>')+'</div>';
   out.innerHTML=h;
+  // שליחה לכל גובה בוואטסאפ — למספר שלו, רק הרשימה שלו (ledger-send.js)
+  lgSendMount(out,V,{reload:async()=>{ await lgLoad(); LG.cache=null; LG.ver++; lgRender(k); }});
 }
 function lgOpenState(u,key,def){ return Object.prototype.hasOwnProperty.call(u.open,key)?!!u.open[key]:!!def; }
 function lgSchedule(k){ clearTimeout(LG.t[k]); LG.t[k]=setTimeout(()=>lgRender(k),140); }
