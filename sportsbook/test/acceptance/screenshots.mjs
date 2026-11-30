@@ -1,0 +1,26 @@
+// צילומי מסך לתיעוד (אייפון + מחשב + פאנל). דורש שירותים פעילים על 8080.
+import { createRequire } from 'node:module';
+import { totp } from '../../src/lib/crypto.js';
+const { chromium, devices } = createRequire(import.meta.url)('playwright');
+const out = 'docs/screenshots';
+const b = await chromium.launch();
+const ip = await (await b.newContext({ ...devices['iPhone 14'] })).newPage();
+await ip.goto('http://localhost:8080/'); await ip.screenshot({ path: `${out}/iphone-login.png` });
+await ip.fill('#u', 'player1'); await ip.fill('#p', 'Player!2345'); await ip.click('button[type=submit]'); await ip.waitForSelector('.sport-tabs');
+await ip.click('.country > button'); await ip.screenshot({ path: `${out}/iphone-home.png` });
+await ip.goto('http://localhost:8080/#/live'); await ip.waitForSelector('.match'); await ip.waitForTimeout(800);
+await ip.click('.match .odd[data-o]'); await ip.waitForTimeout(300); await ip.screenshot({ path: `${out}/iphone-live.png` });
+await ip.click('#sbar'); await ip.fill('.slip-sheet #stake', '50'); await ip.waitForTimeout(200); await ip.screenshot({ path: `${out}/iphone-slip.png` });
+const d = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+await d.goto('http://localhost:8080/'); await d.fill('#u', 'player1'); await d.fill('#p', 'Player!2345'); await d.click('button[type=submit]'); await d.waitForSelector('.sport-tabs');
+await d.screenshot({ path: `${out}/desktop-home.png` });
+const id = await d.evaluate(async () => (await (await fetch('/api/live')).json()).find((m) => m.home_he === 'ברצלונה').id);
+await d.goto(`http://localhost:8080/#/match/${id}`); await d.waitForSelector('.sb-score'); await d.click('.odd[data-o]'); await d.screenshot({ path: `${out}/desktop-match.png` });
+const a = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+await a.goto('http://admin.localhost:8080/'); await a.fill('#u', 'owner'); await a.fill('#p', 'Owner!2345'); await a.click('button'); await a.waitForSelector('#c');
+await a.fill('#c', totp(await a.$eval('#secret', (e) => e.textContent))); await a.click('button'); await a.waitForSelector('.feed-card');
+await a.goto('http://admin.localhost:8080/#/demo'); await a.waitForSelector('.demo-btns'); await a.waitForTimeout(500);
+await a.click('[data-b="0"]'); await a.waitForTimeout(400); await a.screenshot({ path: `${out}/admin-demo-goal.png` });
+await a.goto('http://admin.localhost:8080/#/sports'); await a.waitForSelector('table'); await a.screenshot({ path: `${out}/admin-coverage.png` });
+await a.goto('http://admin.localhost:8080/#/compliance'); await a.waitForSelector('table'); await a.screenshot({ path: `${out}/admin-compliance.png` });
+await b.close();

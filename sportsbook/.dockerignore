@@ -1,0 +1,6 @@
+node_modules
+test
+test-results
+infra
+docs
+*.log

@@ -1,0 +1,184 @@
+/* אתר השחקנים — מותאם קודם לאייפון ביד אחת, ומתרחב למחשב */
+.topbar { position: sticky; top: 0; z-index: 50; background: rgba(7, 11, 22, .88); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+.topbar-in { display: flex; align-items: center; gap: 10px; padding: 8px 14px; padding-top: max(8px, env(safe-area-inset-top)); max-width: 1440px; margin: 0 auto; }
+.balance-chip { margin-inline-start: auto; display: flex; align-items: center; gap: 8px; background: var(--card2); border: 1px solid var(--line2); border-radius: 999px; padding: 6px 6px 6px 14px; min-height: 42px; font-weight: 800; }
+.balance-chip .av { width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg, #3ff0c2, #5ab0ff); display: grid; place-items: center; color: #022; font-weight: 900; }
+.balance-chip small { color: var(--muted); font-weight: 600; font-size: 11px; display: block; line-height: 1; }
+.feed-banner { background: rgba(255, 176, 32, .14); border-bottom: 1px solid rgba(255, 176, 32, .5); color: #ffe6b5; padding: 8px 14px; font-size: 14px; font-weight: 600; text-align: center; }
+.layout { max-width: 1440px; margin: 0 auto; padding: 12px 12px 170px; display: block; }
+.sidenav, .slip-col { display: none; }
+main { min-width: 0; }
+
+/* ניווט תחתון — ביד אחת */
+.bottomnav { position: fixed; bottom: 0; inset-inline: 0; z-index: 60; background: rgba(9, 14, 28, .96); backdrop-filter: blur(14px); border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(5, 1fr); padding-bottom: env(safe-area-inset-bottom); }
+.bottomnav a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 60px; color: var(--muted); font-size: 12px; font-weight: 700; position: relative; }
+.bottomnav a svg { width: 24px; height: 24px; }
+.bottomnav a.on { color: var(--accent); }
+.bottomnav a.slipbtn { color: var(--text); }
+.bottomnav a.slipbtn .bubble { width: 50px; height: 50px; margin-top: -22px; border-radius: 16px; background: linear-gradient(180deg, var(--gold), var(--gold2)); color: #2b1700; display: grid; place-items: center; box-shadow: 0 8px 20px rgba(243, 156, 43, .35); font-weight: 900; font-size: 18px; border: 3px solid var(--bg); }
+.slipbar { position: fixed; inset-inline: 10px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 55; background: linear-gradient(180deg, #1b2a4d, #142039); border: 1px solid var(--line2); border-radius: 14px; padding: 10px 14px; display: flex; align-items: center; gap: 10px; box-shadow: var(--shadow); min-height: 52px; font-weight: 700; }
+
+/* ענפים וליגות */
+.search { position: relative; }
+.search input { padding-inline-start: 40px; min-height: 50px; border-radius: 14px; background: var(--card); }
+.search svg { position: absolute; inset-inline-start: 12px; top: 50%; transform: translateY(-50%); width: 20px; color: var(--muted); }
+.sport-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+.sport-tabs button { min-height: 46px; border-radius: 12px; border: 1px solid var(--line2); background: var(--card); font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 6px; }
+.sport-tabs button.on { background: linear-gradient(180deg, rgba(37, 224, 176, .22), rgba(37, 224, 176, .08)); border-color: var(--accent); color: #d9fff4; }
+.sport-tabs svg { width: 20px; height: 20px; flex: none; }
+.sport { margin-bottom: 14px; overflow: hidden; padding: 0; }
+.sport-head { display: flex; align-items: center; gap: 10px; padding: 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.sport-head .ico { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: rgba(255, 196, 77, .12); color: var(--gold); }
+.sport-head .ico svg { width: 24px; height: 24px; }
+.sport-head h2 { margin: 0; font-size: 20px; }
+.dates { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; }
+.dates a, .dates button { padding: 8px 12px; border-radius: 10px; background: var(--bg2); border: 1px solid var(--line2); font-weight: 700; font-size: 14px; color: var(--text); min-height: 40px; display: inline-flex; align-items: center; }
+.dates .today { color: var(--accent); border-color: rgba(37, 224, 176, .5); }
+.dates .fav { color: var(--gold); }
+.sec-label { background: linear-gradient(90deg, rgba(255, 196, 77, .22), rgba(255, 196, 77, .05)); color: #ffe2a3; font-weight: 800; font-size: 13px; padding: 7px 14px; }
+.countries { padding: 6px 8px 10px; }
+.country > button { width: 100%; display: flex; align-items: center; gap: 10px; background: none; border: 0; border-bottom: 1px solid var(--line); min-height: 52px; padding: 0 6px; font-weight: 700; text-align: right; }
+.country > button .cnt { margin-inline-start: auto; color: var(--muted); font-size: 13px; font-weight: 600; }
+.country > button .chev { width: 18px; color: var(--muted); transition: transform .15s; }
+.country.open > button .chev { transform: rotate(180deg); }
+.country .lgs { display: none; padding: 2px 0 8px; }
+.country.open .lgs { display: block; }
+.lg { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 4px 12px; border-bottom: 1px dashed rgba(45, 65, 112, .6); cursor: pointer; }
+.lg .nm { flex: 1; min-width: 0; font-size: 15px; }
+.lg .nm .c { color: var(--muted); }
+.lg.feat .nm { color: #c8ffee; }
+.lg .badge { font-size: 11px; }
+.selbar { position: fixed; inset-inline: 10px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 56; display: flex; gap: 8px; }
+.selbar .btn { flex: 1; box-shadow: var(--shadow); }
+
+/* משחקים */
+.lg-block { margin-bottom: 12px; padding: 0; overflow: hidden; }
+.lg-title { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--card2); font-weight: 800; font-size: 14px; border-bottom: 1px solid var(--line); }
+.lg-title .cols { margin-inline-start: auto; display: none; }
+.match { display: grid; grid-template-columns: 1fr; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); position: relative; }
+.match:last-child { border-bottom: 0; }
+.match.flash { animation: flash 2.4s ease-out; }
+@keyframes flash { 0% { background: rgba(255, 196, 77, .35); } 100% { background: transparent; } }
+.m-top { display: flex; align-items: flex-start; gap: 10px; }
+.m-time { min-width: 56px; text-align: center; font-size: 13px; color: var(--muted); font-weight: 700; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.m-time .live-min { color: var(--live); font-weight: 900; font-size: 15px; }
+.m-teams { flex: 1; min-width: 0; display: grid; gap: 4px; cursor: pointer; }
+.m-team { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; }
+.m-team .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-team .sc { font-weight: 900; font-size: 18px; min-width: 24px; text-align: center; color: var(--gold); }
+.m-team .sc.sets { color: var(--muted); font-size: 13px; font-weight: 700; min-width: auto; }
+.m-meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--dim); }
+.star { background: none; border: 0; width: 40px; height: 40px; display: grid; place-items: center; color: var(--dim); flex: none; }
+.star.on { color: var(--gold); }
+.star svg { width: 22px; height: 22px; }
+.more { min-width: 48px; min-height: 44px; border-radius: 10px; border: 1px solid var(--line2); background: var(--bg2); font-weight: 800; color: var(--muted); font-size: 13px; }
+.mk-row { display: flex; gap: 6px; align-items: stretch; }
+.mk-row .mk-name { display: none; }
+.odds-grid { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; flex: 1; }
+.odd {
+  position: relative; min-height: 52px; border-radius: 11px; border: 1px solid var(--line2); background: linear-gradient(180deg, #1a2745, #15203a);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 4px 4px; font-weight: 800; transition: background .15s, border-color .15s;
+}
+.odd .lbl { font-size: 11px; color: var(--muted); font-weight: 700; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.odd .val { font-size: 17px; font-variant-numeric: tabular-nums; color: var(--text); direction: ltr; }
+.odd.sel { background: linear-gradient(180deg, rgba(37, 224, 176, .35), rgba(37, 224, 176, .15)); border-color: var(--accent); }
+.odd.sel .val { color: #fff; }
+.odd.up { border-color: var(--up); } .odd.up .val { color: var(--up); }
+.odd.down { border-color: var(--down); } .odd.down .val { color: var(--down); }
+.odd .trend { font-size: 12px; font-weight: 900; margin-inline-end: 3px; }
+.odd.up .trend { color: var(--up); } .odd.down .trend { color: var(--down); }
+.odd.locked { background: repeating-linear-gradient(-45deg, #121a2e, #121a2e 6px, #0f1628 6px, #0f1628 12px); color: var(--dim); cursor: not-allowed; border-style: dashed; }
+.odd.locked .val { color: var(--dim); font-size: 13px; }
+.mtabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.mtabs button { min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line2); background: var(--card); font-weight: 700; }
+.mtabs button.on { border-color: var(--accent); color: var(--accent); }
+.updated { font-size: 12px; color: var(--dim); }
+.updated.stale { color: var(--warn); font-weight: 700; }
+
+/* עמוד משחק */
+.scoreboard { text-align: center; padding: 18px 12px; background: radial-gradient(400px 160px at 50% 0%, rgba(37, 224, 176, .15), transparent), var(--card); }
+.sb-teams { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; margin: 10px 0; }
+.sb-team { font-weight: 800; font-size: 17px; }
+.sb-score { font-size: 40px; font-weight: 900; color: var(--gold); font-variant-numeric: tabular-nums; direction: ltr; letter-spacing: 2px; }
+.sb-sub { color: var(--muted); font-size: 14px; }
+.periods { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
+.periods span { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 2px 8px; direction: ltr; }
+.market { padding: 0; overflow: hidden; margin-bottom: 10px; }
+.market-h { display: flex; align-items: center; gap: 8px; padding: 10px 12px; font-weight: 800; border-bottom: 1px solid var(--line); background: var(--card2); }
+.market .odds-grid { padding: 10px; }
+.market .odds-grid.many { grid-auto-flow: row; grid-template-columns: repeat(3, 1fr); }
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.timeline .min { min-width: 40px; font-weight: 900; color: var(--muted); direction: ltr; text-align: center; }
+.timeline .ic { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--card2); flex: none; font-size: 15px; }
+.timeline li.goal .ic { background: rgba(255, 196, 77, .2); }
+.timeline li.cancelled .txt { text-decoration: line-through; color: var(--muted); }
+.timeline li.annul { background: rgba(255, 77, 94, .08); }
+
+/* טופס הימור */
+.slip { display: flex; flex-direction: column; gap: 10px; }
+.slip-sheet { position: fixed; inset-inline: 0; bottom: 0; z-index: 100; max-height: 88vh; overflow: auto; background: var(--bg2); border-top: 1px solid var(--line2); border-radius: 20px 20px 0 0; padding: 8px 14px calc(16px + env(safe-area-inset-bottom)); box-shadow: 0 -20px 40px rgba(0, 0, 0, .5); }
+.slip-sheet .grab { width: 44px; height: 5px; background: var(--line2); border-radius: 3px; margin: 4px auto 10px; }
+.sel-item { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 4px; }
+.sel-item.blocked { border-color: rgba(255, 77, 94, .6); }
+.sel-item.changed { border-color: rgba(255, 196, 77, .7); }
+.sel-item .x { background: none; border: 0; color: var(--muted); width: 36px; height: 36px; font-size: 20px; }
+.sel-item .o { font-weight: 800; }
+.sel-item .oddv { font-weight: 900; font-size: 17px; direction: ltr; }
+.oldodds { text-decoration: line-through; color: var(--muted); font-weight: 600; margin-inline-end: 6px; }
+.quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.quick button { min-height: 42px; border-radius: 10px; border: 1px solid var(--line2); background: var(--card); font-weight: 800; }
+.sum { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.sum .big { font-size: 20px; font-weight: 900; color: var(--accent); }
+.sum .profit { color: var(--gold); font-weight: 800; }
+.notice { border-radius: 12px; padding: 10px 12px; font-weight: 600; font-size: 14px; }
+.notice.bad { background: rgba(255, 77, 94, .12); border: 1px solid rgba(255, 77, 94, .5); color: #ffd3d8; }
+.notice.warn { background: rgba(255, 176, 32, .12); border: 1px solid rgba(255, 176, 32, .5); color: #ffe6b5; }
+.notice.ok { background: rgba(62, 224, 143, .12); border: 1px solid rgba(62, 224, 143, .5); color: #c8ffe3; }
+.notice.info { background: rgba(90, 176, 255, .1); border: 1px solid rgba(90, 176, 255, .4); color: #d6ecff; }
+
+/* טפסים, חשבון */
+.ticket { padding: 0; overflow: hidden; margin-bottom: 10px; }
+.ticket-h { display: flex; align-items: center; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.ticket-b { padding: 10px 12px; display: grid; gap: 8px; }
+.ticket .ts { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
+.tx { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+.menu-list a { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 0 12px; border-bottom: 1px solid var(--line); color: var(--text); font-weight: 600; }
+.menu-list a::after { content: '‹'; margin-inline-start: auto; color: var(--muted); font-size: 22px; }
+
+/* כניסה */
+.login { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background:
+  radial-gradient(500px 260px at 80% 10%, rgba(37, 224, 176, .25), transparent 70%),
+  radial-gradient(500px 300px at 10% 90%, rgba(255, 196, 77, .18), transparent 70%),
+  conic-gradient(from 210deg at 50% 40%, #0a1430, #070b16 30%, #0b1838 60%, #070b16); }
+.login .box { width: 100%; max-width: 400px; background: rgba(12, 19, 38, .82); border: 1px solid var(--line2); border-radius: 22px; padding: 28px 22px; box-shadow: 0 30px 80px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .05); backdrop-filter: blur(10px); }
+.login .logo { justify-content: center; width: 100%; margin-bottom: 6px; }
+.login .logo svg { height: 42px; width: 200px; }
+.login .tag { text-align: center; color: var(--muted); margin-bottom: 22px; }
+.pitch { position: fixed; inset: 0; z-index: -1; opacity: .12; background-image: linear-gradient(rgba(255, 255, 255, .5) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, .5) 1px, transparent 1px); background-size: 60px 60px; mask-image: radial-gradient(circle at 50% 60%, black, transparent 70%); }
+
+.restricted { position: fixed; inset: 0; z-index: 150; background: rgba(5, 8, 18, .94); display: grid; place-items: center; padding: 20px; }
+.restricted .card { max-width: 460px; width: 100%; }
+.legal h2 { margin-top: 18px; } .legal p, .legal li { color: #d3dcf3; }
+
+/* מחשב: שלוש עמודות — ניווט, תוכן, טופס */
+@media (min-width: 1000px) {
+  .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr) 340px; gap: 16px; padding: 16px 16px 40px; align-items: start; }
+  .sidenav { display: block; position: sticky; top: 76px; }
+  .sidenav a { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 14px; border-radius: 12px; color: var(--text); font-weight: 700; }
+  .sidenav a.on { background: var(--card2); color: var(--accent); box-shadow: inset 0 0 0 1px var(--line2); }
+  .sidenav svg { width: 20px; height: 20px; }
+  .slip-col { display: block; position: sticky; top: 76px; max-height: calc(100vh - 90px); overflow: auto; }
+  .bottomnav, .slipbar { display: none; }
+  .selbar { position: sticky; bottom: 12px; inset-inline: auto; }
+  .sport-tabs { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+  .countries.cols { columns: 3; column-gap: 18px; padding: 10px 14px; }
+  .countries.cols .country, .countries.cols .country .lgs { display: contents; }
+  .countries.cols .country > button { display: none; }
+  .countries.cols .lg { min-height: 42px; border-bottom: 1px solid var(--line); break-inside: avoid; padding: 4px 6px; }
+  .match { grid-template-columns: minmax(240px, 1fr) minmax(320px, 1.4fr); align-items: center; }
+  .mk-row .mk-name { display: none; }
+  .lg-title .cols { display: flex; gap: 6px; }
+  .market .odds-grid.many { grid-template-columns: repeat(4, 1fr); }
+}
+@media (max-width: 380px) { .odd .val { font-size: 15px; } .m-team { font-size: 15px; } .sport-tabs { grid-template-columns: repeat(2, 1fr); } }

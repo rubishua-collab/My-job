@@ -1,0 +1,316 @@
+// שרת ה-API: אתר השחקנים בדומיין הראשי, ופאנל הניהול בדומיין נפרד (admin.*) — אותו קוד, הפרדה לפי Host
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { pool } from '../db/pool.js';
+import { publish } from '../db/bus.js';
+import { config } from '../lib/config.js';
+import { AppError, bad, forbidden, notFound, unauthorized } from '../lib/errors.js';
+import { Router, parseCookies, readBody, send, serveStatic, SECURITY_HEADERS } from './http.js';
+import { attachWs } from './ws.js';
+import * as S from '../domain/sessions.js';
+import * as U from '../domain/users.js';
+import * as RG from '../domain/rg.js';
+import * as T from '../domain/tickets.js';
+import * as CAT from '../domain/catalog.js';
+import * as REP from '../domain/reports.js';
+import * as MAP from '../domain/mapping.js';
+import * as COMP from '../domain/compliance.js';
+import { audit } from '../domain/audit.js';
+import { getSetting, setSetting } from '../domain/settings.js';
+import { migrate } from '../db/migrate.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../public');
+const COOKIE = { player: 'ob_s', admin: 'ob_adm' };
+
+export function surfaceOf(req) {
+  const host = String(req.headers.host || '').split(':')[0].toLowerCase();
+  if (host === config.adminHost || host.startsWith('admin.')) return 'admin';
+  return 'player';
+}
+
+const ipOf = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+const qs = (url) => Object.fromEntries(url.searchParams.entries());
+const cookieOpts = (surface, maxAge) => `HttpOnly; Path=/; Max-Age=${maxAge}; SameSite=${surface === 'admin' ? 'Strict' : 'Lax'}${config.cookieSecure ? '; Secure' : ''}`;
+
+// ===================== אתר השחקנים =====================
+const P = new Router();
+P.post('/api/login', async (ctx) => {
+  const r = await S.login('player', ctx.body.username, ctx.body.password, ctx);
+  ctx.setCookie = `${COOKIE.player}=${r.token}; ${cookieOpts('player', r.maxAge)}`;
+  return { user: U.publicUser(r.user) };
+});
+P.post('/api/logout', async (ctx) => { await S.logout(ctx.token); ctx.setCookie = `${COOKIE.player}=; ${cookieOpts('player', 0)}`; return { ok: true }; });
+P.get('/api/config', async () => ({ mode: config.mode, brand: await getSetting('brand'), support: await getSetting('support'), server_time: Date.now() }));
+P.get('/api/me', async (ctx) => {
+  const u = S.requireUser(ctx);
+  const restrictions = await RG.activeRestrictions(pool, u.id);
+  const profile = await U.getProfile(u, u.id);
+  return { user: U.publicUser(u), restrictions, suspended: u.status !== 'active', profile, mode: config.mode, support: await getSetting('support') };
+});
+P.get('/api/sports', async (ctx) => { S.requireUser(ctx); return CAT.sportsTree(); });
+P.get('/api/matches', async (ctx) => {
+  const u = S.requireUser(ctx); const q = qs(ctx.url);
+  return CAT.matchesList({ leagueIds: (q.leagues || '').split(',').filter(Boolean), date: q.date || null, sportKey: q.sport || null, today: q.today === '1', favoritesOf: q.fav === '1' ? u.id : null });
+});
+P.get('/api/live', async (ctx) => { S.requireUser(ctx); return CAT.matchesList({ live: true, sportKey: qs(ctx.url).sport || null }); });
+P.get('/api/match/:id', async (ctx) => { S.requireUser(ctx); const m = await CAT.matchDetail(Number(ctx.params.id)); if (!m) throw notFound('המשחק לא נמצא'); return m; });
+P.get('/api/search', async (ctx) => { S.requireUser(ctx); return CAT.search(qs(ctx.url).q); });
+P.get('/api/favorites', async (ctx) => { const u = S.requireUser(ctx); return (await pool.query('SELECT kind, ref_id FROM favorites WHERE user_id=$1', [u.id])).rows; });
+P.post('/api/favorites', async (ctx) => {
+  const u = S.requireUser(ctx); const { kind, ref_id, on } = ctx.body;
+  if (!['match', 'league'].includes(kind)) throw bad('סוג לא תקין');
+  if (on) await pool.query('INSERT INTO favorites(user_id, kind, ref_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [u.id, kind, Number(ref_id)]);
+  else await pool.query('DELETE FROM favorites WHERE user_id=$1 AND kind=$2 AND ref_id=$3', [u.id, kind, Number(ref_id)]);
+  return { ok: true };
+});
+P.post('/api/tickets', async (ctx) => { const u = S.requireUser(ctx); return T.placeTicket(u, ctx.body); });
+P.get('/api/tickets', async (ctx) => {
+  const u = S.requireUser(ctx); const st = qs(ctx.url).status;
+  const ids = (await pool.query(`SELECT id FROM tickets WHERE user_id=$1 ${st === 'open' ? "AND status='open'" : st === 'settled' ? "AND status<>'open'" : ''} ORDER BY created_at DESC LIMIT 100`, [u.id])).rows;
+  return Promise.all(ids.map((r) => T.ticketView(r.id)));
+});
+P.get('/api/tickets/:id', async (ctx) => {
+  const u = S.requireUser(ctx); const t = await T.ticketView(Number(ctx.params.id));
+  if (!t || Number(t.user_id) !== Number(u.id)) throw notFound('הטופס לא נמצא');
+  return t;
+});
+P.get('/api/transactions', async (ctx) => {
+  const u = S.requireUser(ctx);
+  const rows = (await pool.query(`SELECT tx.*, t.ref ticket_ref FROM transactions tx LEFT JOIN tickets t ON t.id=tx.ticket_id WHERE tx.user_id=$1 ORDER BY tx.at DESC, tx.id DESC LIMIT 300`, [u.id])).rows;
+  return rows.map((r) => ({ ...r, type_he: REP.TX_HE[r.type] }));
+});
+P.get('/api/rg', async (ctx) => { const u = S.requireUser(ctx); return RG.rgOverview(u.id); });
+P.post('/api/rg/limit', async (ctx) => { const u = S.requireUser(ctx); return RG.setLimit(u, u.id, ctx.body, ctx.ip); });
+P.post('/api/rg/restrict', async (ctx) => { const u = S.requireUser(ctx); return RG.selfRestrict(u, ctx.body, ctx.ip); });
+P.get('/api/rules', async () => ({ betting: await T.bettingRules(), rg: await getSetting('rg'), support: await getSetting('support') }));
+P.get('/api/time', async () => ({ server: Date.now() }));
+
+// ===================== פאנל הניהול =====================
+const A = new Router();
+const staff = (ctx) => { if (!ctx.user) throw unauthorized(); if (!ctx.session.mfa_ok) throw new AppError(401, 'MFA_REQUIRED', 'נדרש אימות דו־שלבי'); return ctx.user; };
+const owner = (ctx) => { const u = staff(ctx); if (u.role !== 'owner') throw forbidden('פעולה זו שמורה לאדמין הראשי'); return u; };
+
+A.post('/admin-api/login', async (ctx) => {
+  const r = await S.login('admin', ctx.body.username, ctx.body.password, ctx);
+  ctx.setCookie = `${COOKIE.admin}=${r.token}; ${cookieOpts('admin', r.maxAge)}`;
+  return { step: 'totp', totp: await S.totpStatus(r.user) };
+});
+A.post('/admin-api/totp', async (ctx) => { if (!ctx.user) throw unauthorized(); await S.verifySecondFactor(ctx.token, ctx.user, ctx.body.code, ctx.ip); return { user: U.publicUser(ctx.user) }; });
+A.post('/admin-api/logout', async (ctx) => { await S.logout(ctx.token); ctx.setCookie = `${COOKIE.admin}=; ${cookieOpts('admin', 0)}`; return { ok: true }; });
+A.get('/admin-api/me', async (ctx) => {
+  if (!ctx.user) throw unauthorized();
+  if (!ctx.session.mfa_ok) return { step: 'totp', totp: await S.totpStatus(ctx.user) };
+  return { user: U.publicUser(ctx.user), mode: config.mode, perm_defs: U.PERM_DEFS, role_he: U.ROLE_HE, child_role: U.CHILD_ROLE[ctx.user.role] || null };
+});
+
+// --- היררכיה ---
+async function childrenWithStats(actor, parentId, q) {
+  const parent = await U.getUser(parentId);
+  if (!parent) throw notFound();
+  await U.assertInScope(actor, parent.id);
+  const kids = (await pool.query(`SELECT u.*, (SELECT count(*)::int FROM users c WHERE c.parent_id=u.id) children FROM users u WHERE parent_id=$1 ORDER BY username`, [parent.id])).rows;
+  const childRole = U.CHILD_ROLE[parent.role];
+  const rep = childRole ? await REP.summary(actor, { from: q.from, to: q.to, group: childRole, under: parent.id }) : { rows: [] };
+  const balances = childRole === 'player' ? null : (await pool.query(
+    `WITH RECURSIVE t AS (SELECT id, id root FROM users WHERE parent_id=$1 UNION ALL SELECT u.id, t.root FROM users u JOIN t ON u.parent_id=t.id)
+     SELECT t.root, coalesce(sum(u.balance) FILTER (WHERE u.role='player'),0)::bigint bal, count(*) FILTER (WHERE u.role='player')::int players FROM t JOIN users u ON u.id=t.id GROUP BY t.root`, [parent.id])).rows;
+  const openAll = (await pool.query(
+    `WITH RECURSIVE t AS (SELECT id, id root FROM users WHERE parent_id=$1 UNION ALL SELECT u.id, t.root FROM users u JOIN t ON u.parent_id=t.id)
+     SELECT t.root, count(tk.id)::int open_now, coalesce(sum(tk.stake),0)::bigint open_now_stake FROM t JOIN tickets tk ON tk.user_id=t.id AND tk.status='open' GROUP BY t.root`, [parent.id])).rows;
+  const ancestors = (await pool.query(`WITH RECURSIVE up AS (SELECT id, parent_id, username, role, display_name, 0 d FROM users WHERE id=$1 UNION ALL SELECT u.id, u.parent_id, u.username, u.role, u.display_name, up.d+1 FROM users u JOIN up ON u.id=up.parent_id) SELECT * FROM up ORDER BY d DESC`, [parent.id])).rows;
+  const visibleAnc = [];
+  for (const a of ancestors) if (actor.role === 'owner' || Number(a.id) === Number(actor.id) || visibleAnc.length) visibleAnc.push({ id: a.id, username: a.username, role: a.role, role_he: U.ROLE_HE[a.role], display_name: a.display_name });
+  return {
+    parent: U.publicUser(parent), child_role: childRole, child_role_he: U.ROLE_HE[childRole], breadcrumbs: visibleAnc, from: rep.from, to: rep.to,
+    rows: kids.map((k) => {
+      const s = rep.rows.find((r) => Number(r.key) === Number(k.id)) || {};
+      const b = balances?.find((x) => Number(x.root) === Number(k.id));
+      const o = openAll.find((x) => Number(x.root) === Number(k.id)) || {};
+      return { ...U.publicUser(k), children: k.children, players: b?.players ?? null, balance_total: b ? b.bal : k.balance,
+        stakes: s.stakes || 0, tickets: s.tickets || 0, payouts: s.payouts || 0, refunds: s.refunds || 0, corrections: s.corrections || 0, gross: s.gross || 0,
+        open_now: o.open_now || 0, open_now_stake: o.open_now_stake || 0 };
+    }),
+    total: rep.total,
+  };
+}
+A.get('/admin-api/tree', async (ctx) => { const u = staff(ctx); const q = qs(ctx.url); return childrenWithStats(u, Number(q.parent_id || u.id), q); });
+A.post('/admin-api/users', async (ctx) => U.createUser(staff(ctx), ctx.body, ctx.ip));
+A.get('/admin-api/users/:id', async (ctx) => {
+  const u = staff(ctx); const id = Number(ctx.params.id);
+  await U.assertInScope(u, id);
+  const t = await U.getUser(id);
+  const out = { user: U.publicUser(t), parent: t.parent_id ? U.publicUser(await U.getUser(t.parent_id)) : null };
+  if (t.role === 'player') {
+    out.profile = await U.getProfile(u, id);
+    out.restrictions = (await pool.query('SELECT r.*, c.username created_by_name FROM restrictions r LEFT JOIN users c ON c.id=r.created_by WHERE r.user_id=$1 ORDER BY r.id DESC', [id])).rows;
+    out.limits = await RG.effectiveLimits(pool, id);
+  }
+  return out;
+});
+A.patch('/admin-api/users/:id', async (ctx) => U.updateUser(staff(ctx), Number(ctx.params.id), ctx.body, ctx.ip));
+A.post('/admin-api/users/:id/balance', async (ctx) => U.adjustBalance(staff(ctx), Number(ctx.params.id), Math.round(Number(ctx.body.amount) * 100), ctx.body.note, ctx.ip));
+A.post('/admin-api/users/:id/block', async (ctx) => RG.operatorBlock(staff(ctx), Number(ctx.params.id), ctx.body, ctx.ip));
+A.post('/admin-api/restrictions/:id/lift', async (ctx) => {
+  const u = staff(ctx);
+  const r = (await pool.query('SELECT user_id FROM restrictions WHERE id=$1', [Number(ctx.params.id)])).rows[0];
+  if (!r) throw notFound();
+  await U.assertInScope(u, r.user_id);
+  return RG.liftRestriction(u, Number(ctx.params.id), ctx.ip);
+});
+A.get('/admin-api/users/:id/tickets', async (ctx) => {
+  const u = staff(ctx); const id = Number(ctx.params.id); await U.assertInScope(u, id);
+  const ids = (await pool.query(`WITH RECURSIVE tree AS (SELECT id FROM users WHERE id=$1 UNION ALL SELECT x.id FROM users x JOIN tree ON x.parent_id=tree.id)
+    SELECT t.id FROM tickets t WHERE t.user_id IN (SELECT id FROM tree) ORDER BY t.created_at DESC LIMIT 200`, [id])).rows;
+  return Promise.all(ids.map((r) => T.ticketView(r.id)));
+});
+A.get('/admin-api/users/:id/transactions', async (ctx) => {
+  const u = staff(ctx); const id = Number(ctx.params.id); await U.assertInScope(u, id);
+  const rows = (await pool.query(`SELECT tx.*, t.ref ticket_ref, a.username actor_name FROM transactions tx LEFT JOIN tickets t ON t.id=tx.ticket_id LEFT JOIN users a ON a.id=tx.actor_id WHERE tx.user_id=$1 ORDER BY tx.at DESC, tx.id DESC LIMIT 500`, [id])).rows;
+  return rows.map((r) => ({ ...r, type_he: REP.TX_HE[r.type] }));
+});
+A.get('/admin-api/tickets/:id', async (ctx) => {
+  const u = staff(ctx); const t = await T.ticketView(Number(ctx.params.id));
+  if (!t) throw notFound(); await U.assertInScope(u, t.user_id);
+  t.transactions = (await pool.query('SELECT * FROM transactions WHERE ticket_id=$1 ORDER BY id', [t.id])).rows.map((r) => ({ ...r, type_he: REP.TX_HE[r.type] }));
+  return t;
+});
+
+// --- דוחות ---
+A.get('/admin-api/reports', async (ctx) => REP.summary(staff(ctx), qs(ctx.url)));
+A.get('/admin-api/reports/detail', async (ctx) => REP.detail(staff(ctx), qs(ctx.url)));
+A.get('/admin-api/reports.csv', async (ctx) => {
+  const u = staff(ctx); REP.assertExport(u);
+  const q = qs(ctx.url); const rep = await REP.summary(u, q);
+  await audit(null, { actor: u, action: 'ייצוא דוח', after: { from: rep.from, to: rep.to, group: rep.group, under: q.under || null }, ip: ctx.ip });
+  ctx.raw = { body: REP.toCsv(rep), headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="report-${rep.from}-${rep.to}.csv"` } };
+});
+
+// --- ענפים, ליגות וכיסוי ---
+A.get('/admin-api/sports', async (ctx) => { staff(ctx); return CAT.sportsTree({ admin: true }); });
+A.patch('/admin-api/sports/:id', async (ctx) => {
+  const u = owner(ctx); const id = Number(ctx.params.id);
+  const b = (await pool.query('SELECT * FROM sports WHERE id=$1', [id])).rows[0]; if (!b) throw notFound();
+  if (ctx.body.enabled && !b.in_package) throw bad('הענף לא כלול בחבילת הספק');
+  await pool.query('UPDATE sports SET enabled=$2 WHERE id=$1', [id, !!ctx.body.enabled]);
+  await audit(null, { actor: u, action: 'הפעלת/כיבוי ענף', target: { name: b.name_he }, before: { enabled: b.enabled }, after: { enabled: !!ctx.body.enabled }, ip: ctx.ip });
+  return { ok: true };
+});
+A.patch('/admin-api/leagues/:id', async (ctx) => {
+  const u = owner(ctx); const id = Number(ctx.params.id);
+  const b = (await pool.query('SELECT * FROM leagues WHERE id=$1', [id])).rows[0]; if (!b) throw notFound();
+  if (ctx.body.enabled && !b.in_package) throw bad('הליגה לא כלולה בחבילת הספק');
+  const after = { enabled: ctx.body.enabled ?? b.enabled, featured: ctx.body.featured ?? b.featured };
+  await pool.query('UPDATE leagues SET enabled=$2, featured=$3 WHERE id=$1', [id, !!after.enabled, !!after.featured]);
+  await audit(null, { actor: u, action: 'עדכון ליגה', target: { name: b.name_he }, before: { enabled: b.enabled, featured: b.featured }, after, ip: ctx.ip });
+  return { ok: true };
+});
+
+// --- חיבורים, התאמות ולייב ---
+A.get('/admin-api/feeds', async (ctx) => {
+  staff(ctx);
+  const feeds = (await pool.query('SELECT * FROM feed_status ORDER BY feed')).rows;
+  const incidents = (await pool.query('SELECT * FROM feed_incidents ORDER BY id DESC LIMIT 20')).rows;
+  const ids = [...new Set(incidents.flatMap((i) => i.affected || []).concat(feeds.flatMap((f) => f.affected || [])))].slice(0, 300);
+  const names = ids.length ? (await pool.query('SELECT id, home_he, away_he FROM matches WHERE id = ANY($1)', [ids])).rows : [];
+  const lat = (await pool.query(
+    `SELECT kind, device, count(*)::int n, percentile_cont(0.5) WITHIN GROUP (ORDER BY ms) p50, percentile_cont(0.95) WITHIN GROUP (ORDER BY ms) p95, max(ms) max
+     FROM latency_samples WHERE at > now() - interval '1 hour' GROUP BY kind, device ORDER BY kind, device`)).rows;
+  const hb = (await pool.query(`SELECT value, updated_at FROM settings WHERE key='ingest_heartbeat'`)).rows[0];
+  return { feeds, incidents, match_names: Object.fromEntries(names.map((n) => [n.id, `${n.home_he} – ${n.away_he}`])), latency: lat, ingest: hb ? { ...hb.value, updated_at: hb.updated_at, alive: Date.now() - new Date(hb.updated_at) < 15000 } : null, mode: config.mode, providers: config.providers };
+});
+A.get('/admin-api/mapping', async (ctx) => { staff(ctx); return MAP.mappingQueue(); });
+A.post('/admin-api/mapping/:id', async (ctx) => MAP.resolveMapping(owner(ctx), Number(ctx.params.id), ctx.body, ctx.ip));
+A.get('/admin-api/live', async (ctx) => { staff(ctx); return CAT.matchesList({ live: true }); });
+A.get('/admin-api/match/:id', async (ctx) => { staff(ctx); return CAT.matchDetail(Number(ctx.params.id)); });
+
+// --- ספק הדגמה ---
+A.post('/admin-api/demo/:cmd', async (ctx) => {
+  const u = owner(ctx);
+  if (config.mode !== 'demo') throw forbidden('ספק ההדגמה זמין רק בסביבת הדגמה');
+  const cmd = String(ctx.params.cmd);
+  const r = (await pool.query(`INSERT INTO commands(target, cmd, args, actor_id) VALUES ('ingest',$1,$2,$3) RETURNING id`, [cmd, ctx.body || {}, u.id])).rows[0];
+  await publish({ t: 'command', id: r.id });
+  await audit(null, { actor: u, action: `ספק הדגמה: ${cmd}`, after: ctx.body || {}, ip: ctx.ip });
+  for (let i = 0; i < 40; i++) {
+    const row = (await pool.query('SELECT result FROM commands WHERE id=$1', [r.id])).rows[0];
+    if (row?.result) return { id: r.id, result: row.result };
+    await new Promise((res) => setTimeout(res, 75));
+  }
+  return { id: r.id, result: { pending: true, note: 'שירות הקליטה לא ענה — ודא שהוא פועל' } };
+});
+
+// --- יומן ביקורת ---
+A.get('/admin-api/audit', async (ctx) => {
+  const u = staff(ctx); const q = qs(ctx.url);
+  const scope = await U.subtreeIds(u);
+  const rows = (await pool.query(
+    `SELECT * FROM audit_log WHERE ($1::bigint[] IS NULL OR actor_id = ANY($1) OR target_id = ANY($1)) AND ($2::bigint IS NULL OR target_id=$2 OR actor_id=$2)
+     ORDER BY id DESC LIMIT ${Math.min(1000, Number(q.limit) || 300)}`, [scope, q.user_id ? Number(q.user_id) : null])).rows;
+  if (q.user_id) await U.assertInScope(u, Number(q.user_id));
+  return rows;
+});
+
+// --- ציות והגדרות ---
+A.get('/admin-api/compliance', async (ctx) => { staff(ctx); return COMP.complianceStatus(); });
+A.patch('/admin-api/compliance/:key', async (ctx) => COMP.updateComplianceItem(owner(ctx), ctx.params.key, ctx.body, ctx.ip));
+A.get('/admin-api/settings', async (ctx) => { owner(ctx); return { betting: await T.bettingRules(), support: await getSetting('support'), rg: await getSetting('rg'), brand: await getSetting('brand') }; });
+A.put('/admin-api/settings/:key', async (ctx) => {
+  const u = owner(ctx); const key = ctx.params.key;
+  if (!['betting', 'support', 'rg', 'brand'].includes(key)) throw bad('הגדרה לא קיימת');
+  const before = await getSetting(key);
+  await setSetting(key, ctx.body);
+  await audit(null, { actor: u, action: `הגדרות: ${key}`, before, after: ctx.body, ip: ctx.ip });
+  return { ok: true };
+});
+
+// ===================== הרצה =====================
+async function handle(req, res) {
+  const surface = surfaceOf(req);
+  const url = new URL(req.url, 'http://x');
+  const router = surface === 'admin' ? A : P;
+  const apiPrefix = surface === 'admin' ? '/admin-api/' : '/api/';
+  try {
+    if (url.pathname === '/healthz') return send(req, res, 200, { ok: true, mode: config.mode });
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin-api/')) {
+      if (!url.pathname.startsWith(apiPrefix)) throw notFound(); // API של פאנל לא זמין בדומיין השחקנים, ולהפך
+      const hit = router.match(req.method, url.pathname);
+      if (!hit) throw notFound();
+      // הגנת CSRF: כותרת מותאמת שדפדפן זר לא יכול לשלוח בלי אישור CORS
+      if (req.method !== 'GET' && req.headers['x-orbet'] !== '1') throw forbidden('בקשה לא מאושרת');
+      const token = parseCookies(req.headers.cookie)[COOKIE[surface]];
+      const s = await S.sessionFromToken(surface, token);
+      const ctx = { req, url, params: hit.params, body: req.method === 'GET' ? {} : await readBody(req), token, user: s?.user || null, session: s?.session || null, ip: ipOf(req), ua: req.headers['user-agent'], surface };
+      const out = await hit.fn(ctx);
+      if (ctx.raw) { res.writeHead(200, { ...SECURITY_HEADERS, 'Cache-Control': 'no-store', ...ctx.raw.headers }); res.end(ctx.raw.body); return; }
+      return send(req, res, 200, out ?? { ok: true }, ctx.setCookie ? { 'Set-Cookie': ctx.setCookie } : {});
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw notFound();
+    const roots = surface === 'admin' ? [path.join(ROOT, 'admin'), path.join(ROOT, 'shared')] : [path.join(ROOT, 'player'), path.join(ROOT, 'shared')];
+    if (serveStatic(req, res, roots, url.pathname)) return;
+    // ניתוב צד־לקוח: כל נתיב אחר מחזיר את האפליקציה
+    if (!path.extname(url.pathname) && serveStatic(req, res, roots, '/index.html')) return;
+    throw notFound();
+  } catch (e) {
+    if (!(e instanceof AppError)) console.error('[api]', req.method, req.url, e);
+    const status = e.status || 500;
+    send(req, res, status, { error: { code: e.code || 'ERROR', message: e instanceof AppError ? e.message : 'שגיאת שרת. נסה שוב.', ...(e.extra || {}) } });
+  }
+}
+
+export async function startApi(port = config.port) {
+  // עדכון סכמה + אתחול ענפים/ליגות/הגדרות (בטוח להרצה חוזרת; לא דורס הפעלות שבוצעו בניהול)
+  const { seed } = await import('../db/seed.js');
+  await seed({ quiet: true });
+  const server = http.createServer((req, res) => { handle(req, res); });
+  server.keepAliveTimeout = 65000;
+  const hub = attachWs(server, { surfaceOf, cookieName: (s) => COOKIE[s] });
+  await new Promise((r) => server.listen(port, r));
+  console.log(`שרת ה-API פעיל: http://${config.playerHost}:${port}  |  פאנל: http://${config.adminHost}:${port}  |  מצב: ${config.mode === 'demo' ? 'הדגמה' : 'כסף אמיתי'}`);
+  return { server, hub };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  startApi().catch((e) => { console.error(e); process.exit(1); });
+  process.on('SIGTERM', () => process.exit(0));
+}
