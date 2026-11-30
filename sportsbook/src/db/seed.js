@@ -61,8 +61,11 @@ export async function seed({ quiet = false } = {}) {
     const owner = (await c.query(`SELECT id FROM users WHERE role='owner'`)).rows[0];
     if (!owner) {
       const u = process.env.OWNER_USERNAME || 'owner';
-      const p = process.env.OWNER_PASSWORD || (config.mode === 'demo' ? 'Owner!2345' : null);
-      if (!p) throw new Error('במצב אמיתי חובה להגדיר OWNER_PASSWORD');
+      // סיסמת ההדגמה הקבועה מותרת רק בהרצה מקומית. בשרת ציבורי (HTTPS / Render) — חובה OWNER_PASSWORD.
+      const isPublic = config.cookieSecure || !!process.env.RENDER;
+      const p = process.env.OWNER_PASSWORD || (config.mode === 'demo' && !isPublic ? 'Owner!2345' : null);
+      if (!p) throw new Error('חובה להגדיר OWNER_PASSWORD (סיסמת האדמין הראשי) — לפחות 12 תווים');
+      if (isPublic && p.length < 12) throw new Error('OWNER_PASSWORD קצרה מדי — לפחות 12 תווים');
       const o = (await c.query(`INSERT INTO users(role, username, display_name, pass_hash, is_test) VALUES ('owner',$1,'אדמין ראשי',$2,$3) RETURNING id`,
         [u, hashPassword(p), config.mode === 'demo'])).rows[0];
       if (!quiet) console.log(`נוצר אדמין ראשי: ${u}`);

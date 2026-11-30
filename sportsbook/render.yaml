@@ -1,0 +1,84 @@
+# אורבט — פריסת הדגמה ב-Render (Blueprint). בעת יצירת ה-Blueprint יש להגדיר Blueprint Path: sportsbook/render.yaml
+# שלושה שירותים: אתר השחקנים, פאנל הניהול (כתובת נפרדת), ושירות הקליטה הקבוע — ומסד PostgreSQL מנוהל. אזור: פרנקפורט.
+# מצב הדגמה בלבד: יתרות בדיקה, ספק הדגמה, ללא כסף אמיתי.
+databases:
+  - name: orbet-db
+    region: frankfurt
+    plan: basic-256mb
+    postgresMajorVersion: "16"
+    databaseName: orbet
+    user: orbet
+
+envVarGroups:
+  - name: orbet-common
+    envVars:
+      - key: APP_MODE
+        value: demo
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: SEED_DEMO_USERS
+        value: "0"
+      - key: LIVE_DATA_PROVIDER
+        value: demo
+      - key: ODDS_PROVIDER
+        value: demo
+      - key: EMF_METRICS
+        value: "0"
+      - key: REGION
+        value: render-frankfurt
+      - key: OWNER_PASSWORD
+        sync: false
+
+services:
+  - type: web
+    name: orbet-player
+    runtime: docker
+    rootDir: sportsbook
+    dockerfilePath: ./Dockerfile
+    region: frankfurt
+    plan: starter
+    healthCheckPath: /healthz
+    envVars:
+      - fromGroup: orbet-common
+      - key: SURFACE
+        value: player
+      - key: PORT
+        value: "8080"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: orbet-db
+          property: connectionString
+
+  - type: web
+    name: orbet-admin
+    runtime: docker
+    rootDir: sportsbook
+    dockerfilePath: ./Dockerfile
+    region: frankfurt
+    plan: starter
+    healthCheckPath: /healthz
+    envVars:
+      - fromGroup: orbet-common
+      - key: SURFACE
+        value: admin
+      - key: PORT
+        value: "8080"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: orbet-db
+          property: connectionString
+
+  - type: worker
+    name: orbet-ingest
+    runtime: docker
+    rootDir: sportsbook
+    dockerfilePath: ./Dockerfile
+    dockerCommand: node src/ingest/service.js
+    region: frankfurt
+    plan: starter
+    envVars:
+      - fromGroup: orbet-common
+      - key: DATABASE_URL
+        fromDatabase:
+          name: orbet-db
+          property: connectionString

@@ -29,6 +29,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../p
 const COOKIE = { player: 'ob_s', admin: 'ob_adm' };
 
 export function surfaceOf(req) {
+  // בפריסה עם שירות נפרד לכל אתר (למשל Render): SURFACE=player / SURFACE=admin קובע את סוג האתר בלי תלות בדומיין
+  if (process.env.SURFACE === 'admin' || process.env.SURFACE === 'player') return process.env.SURFACE;
   const host = String(req.headers.host || '').split(':')[0].toLowerCase();
   if (host === config.adminHost || host.startsWith('admin.')) return 'admin';
   return 'player';
