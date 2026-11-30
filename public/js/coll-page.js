@@ -7,6 +7,12 @@ import { normTime, timeMin, r2, num, normStatus, cleanColl, collKey } from './ca
 const QS = new URLSearchParams(location.search);
 // ״איסוף כללי״ (?all=<רשימה>): אותו דף, לכל הגובים יחד, לעריכה של המנהל (כניסה עם הרשאת מנהל) — מול אותה רשומת גבייה
 const ALL = QS.get('all') || '';
+// נפתח מאייקון במסך הבית? — אז זו תמיד ״כניסה קבועה״ להיום (גם אם האייקון נשמר מדף של יום מסוים / רשימה מסוימת)
+const STANDALONE = (() => { try { return !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches)); } catch { return false; } })();
+if (STANDALONE && ALL && ALL !== 'today') location.replace('/coll.html?all=today');
+let WID = ALL === 'today' ? '' : ALL; // ״איסוף כללי״ של היום: הרשומה נקבעת מול השרת בכל טעינה
+const todayClient = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
+if (ALL) { const m = document.querySelector('meta[name="apple-mobile-web-app-title"]'); if (m) m.content = 'איסוף כללי'; }
 const tok = ALL ? '' : (QS.get('k') || decodeURIComponent((location.hash || '').slice(1)));
 const QK = 'clq:' + (ALL ? 'all:' + ALL : tok);
 const NOC = 'ללא גובה';
@@ -95,7 +101,8 @@ function render() {
     ${homeHTML()}
     <div class="cp-sum"><div><span>סה״כ לגבייה</span><b id="cp-s-exp">${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b id="cp-s-got">${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b id="cp-s-left">${fmt(T.left)} ₪</b></div></div>
     ${xpHTML(T)}
-    <div class="cp-list">${list.map(rowHTML).join('') || '<div class="empty cp-empty">עדיין לא שובצו לך גביות להיום</div>'}</div>
+    ${S.stale ? `<div class="note err cp-stale" role="alert">אין חיבור לעדכון דף הגבייה. הדף המוצג הוא של ${esc(dmy(S.date))} — אי אפשר לרשום עליו גבייה. נסה שוב כשיש קליטה.</div>` : ''}
+    <div class="cp-list">${list.map(rowHTML).join('') || (S.perm && !S.published ? `<div class="empty cp-empty cp-unpub">טרם פורסם דף גבייה להיום<br><span class="small">${esc(wday(S.date))} ${esc(dmy(S.date))}</span></div>` : '<div class="empty cp-empty">עדיין לא שובצו לך גביות להיום</div>')}</div>
     <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ במלואו (לחיצה נוספת מבטלת). ״נגבה חלקית״ — כשהתקבל פחות מהמתוכנן. לחיצה על השעה — תיקון השעה. לחיצה על הסכום — בקשה לשינוי הסכום (המשרד מאשר).</p>`;
   window.scrollTo(0, y);
   if (fid) { const i = document.getElementById(fid); if (i) { i.focus(); try { i.setSelectionRange(sel[0], sel[1]); } catch { /* */ } } }
@@ -111,10 +118,12 @@ function groups() {
 }
 function renderAll() {
   const root = $('#cp'), T = totals(), y = window.scrollY;
+  if (S.unpub) { root.innerHTML = `<div class="cp-hd"><div class="cp-my">כל הגובים</div><h1>איסוף כללי</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))}</div></div>${homeHTML()}<div class="empty cp-empty cp-unpub">טרם פורסם דף גבייה להיום<br><span class="small">${esc(wday(S.date))} ${esc(dmy(S.date))}</span></div>`; return; }
   const ae = document.activeElement, fid = ae && (ae.id === 'cp-xa' || ae.id === 'cp-xn') ? ae.id : '', sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
-  const wa = 'https://wa.me/?text=' + encodeURIComponent(`איסוף כללי · ${dmy(S.date)}\nדף חי לעדכון (כניסת מנהל): ${location.origin}/coll.html?all=${encodeURIComponent(ALL)}`);
+  const wa = 'https://wa.me/?text=' + encodeURIComponent(`איסוף כללי · ${dmy(S.date)}\nדף חי לעדכון (כניסת מנהל): ${location.origin}/coll.html?all=${encodeURIComponent(WID)}`);
   root.innerHTML = `<div class="cp-hd"><div class="cp-my">כל הגובים</div><h1>איסוף כללי</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
     ${homeHTML()}
+    ${S.stale ? `<div class="note err cp-stale" role="alert">אין חיבור לעדכון דף הגבייה. הדף המוצג הוא של ${esc(dmy(S.date))} — אי אפשר לרשום עליו. נסה שוב כשיש קליטה.</div>` : ''}
     <div class="cp-share"><a class="btn wa" href="${esc(wa)}" target="_blank" rel="noopener" data-allwa>שתף קישור בוואטסאפ</a><button type="button" class="btn ghost" data-allpdf>PDF מעודכן</button></div><div id="cp-pdfbox"></div>
     <div class="cp-sum"><div><span>סה״כ לגבייה</span><b id="cp-s-exp">${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b id="cp-s-got">${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b id="cp-s-left">${fmt(T.left)} ₪</b></div></div>
     <div class="cp-sum cp-sum2"><div><span>סה״כ הוצאות</span><b id="cp-s-xp">${fmt(T.xp)} ₪</b></div><div class="g"><span>נטו למסירה</span><b id="cp-s-net">${fmt(T.net)} ₪</b></div></div>
@@ -195,7 +204,7 @@ function saveExpense() {
 const focusX = (id) => { const i = document.getElementById(id); if (i) i.focus(); };
 const HN = { n: 'שם', p: 'טלפון', a: 'סכום צפוי', g: 'נגבה בפועל', ga: 'נגבה בפועל', t: 'שעה', c: 'גובה', s: 'סטטוס', by: 'אסף בפועל', h: 'קושי' };
 async function histAll(k) {
-  const W = encodeURIComponent(ALL);
+  const W = encodeURIComponent(WID);
   const [ev, au] = await Promise.all([fetch(`/api/cev/row?work=${W}&key=${encodeURIComponent(k)}`, { cache: 'no-store' }).then(r => r.ok ? r.json() : []), fetch(`/api/accounts/${W}/history`, { cache: 'no-store' }).then(r => r.ok ? r.json() : [])]);
   const hh = (t) => new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
   const desk = (au || []).filter(h => h.item === k && !/דף הגבייה/.test(h.user_name || '')).map(h => { const b = JSON.parse(h.before || '{}'), a = JSON.parse(h.after || '{}');
@@ -208,7 +217,7 @@ async function allPdf(btn) {
   btn.disabled = true; status('', 'מכין PDF מעודכן…');
   try {
     const [D, P, LB] = await Promise.all([import('/js/features/work-day-pdf.js'), import('/js/features/work-tools-pdf.js'), import('/js/features/loans-box.js')]);
-    const r = await fetch('/api/accounts/' + encodeURIComponent(ALL), { cache: 'no-store' }); const src = await r.json(); if (!r.ok) throw new Error(src.error || 'שגיאה');
+    const r = await fetch('/api/accounts/' + encodeURIComponent(WID), { cache: 'no-store' }); const src = await r.json(); if (!r.ok) throw new Error(src.error || 'שגיאה');
     if (!document.getElementById('dr-css')) { const st = document.createElement('style'); st.id = 'dr-css'; st.textContent = D.DR_CSS; document.head.appendChild(st); }
     const a = { kind: 'work', date: src.date, entries: (src.entries || []).filter(e => e && (e.n || e.a)), expenses: (src.expenses || []).filter(x => x && (x.n || x.a)), loans: LB.givenOf ? LB.givenOf(src) : [] }, at = Date.now();
     await P.sharePdf(D.dayReportHTML(a, { at }), a, D.dayReportText(a, at), $('#cp-pdfbox'), btn);
@@ -222,6 +231,13 @@ const standalone = () => !!(navigator.standalone || (window.matchMedia && matchM
 const wday = (iso) => { try { return new Date(iso + 'T12:00:00').toLocaleDateString('he-IL', { weekday: 'long' }); } catch { return ''; } };
 let installEv = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEv = e; if (S.home) render(); });
+// בלי חיבור: אם הדף המוצג הוא של יום קודם — לא רושמים עליו; אם עוד אין נתונים — הודעה ברורה
+function offlineMark() {
+  S.offline = true;
+  if (!S.es.length && !S.date) { S.state = 'err'; S.err = 'אין חיבור לעדכון דף הגבייה. נסה שוב כשיש קליטה.'; return render(); }
+  if ((S.perm || ALL === 'today') && S.date && S.date !== todayClient()) { S.stale = true; S.edit = null; S.xf = false; S.xr = null; }
+  render(); status('wait', 'אין חיבור לעדכון דף הגבייה');
+}
 function permHead() { // שם וסמל לקיצור במסך הבית (לפי הגובה), ומניפסט עם כתובת קבועה
   if (document.getElementById('cp-mf')) return;
   const l = document.createElement('link'); l.rel = 'manifest'; l.id = 'cp-mf'; l.href = '/api/public/coll/' + encodeURIComponent(tok) + '/manifest'; document.head.appendChild(l);
@@ -240,12 +256,15 @@ function homeHTML() {
   return `<section class="cp-home" aria-label="הוספה למסך הבית"><b>הוסף פעם אחת — ובכל יום לחיצה על הסמל תפתח את הגבייה שלך להיום</b>${steps}<button type="button" class="btn plain sm" data-homex>סגור</button></section>`;
 }
 async function goHome() {
+  if (ALL && ALL !== 'today') { location.href = '/coll.html?all=today&add=1'; return; }
   if (S.perm || ALL) { S.home = !S.home; return render(); }
   try { const r = await fetch('/api/public/coll/' + encodeURIComponent(tok) + '/home', { method: 'POST' }); const j = await r.json(); if (r.ok && j.url) { location.href = j.url + '&add=1'; return; } status('err', (j && j.error) || 'לא הצלחנו להכין את הקישור'); }
   catch { status('wait', 'אין חיבור — נסה שוב כשיש קליטה'); }
 }
 const baseOf = (e) => e ? { a: String(r2(num(e.a))), g: String(gotOf(e)), t: e.t || '', n: e.n || '', p: e.p || '' } : {};
-function push(op) { if (S.perm) op.date = S.date; if (ALL && op.key && !op.base) op.base = baseOf(ent(op.key)); op.opId = uid(); S.q.push(op); saveQ(); applyLocal(op); render(); flush(); }
+function push(op) {
+  if (S.stale) { status('err', `אין חיבור לעדכון דף הגבייה — הדף המוצג הוא של ${dmy(S.date)}, אי אפשר לרשום עליו. נסה שוב כשיש קליטה.`); return; }
+  if (S.perm) op.date = S.date; if (ALL && op.key && !op.base) op.base = baseOf(ent(op.key)); op.opId = uid(); S.q.push(op); saveQ(); applyLocal(op); render(); flush(); }
 
 let retryT = null;
 async function flush() {
@@ -270,7 +289,7 @@ async function flush() {
 // הדף הכללי (מנהל) עובד מול אותה רשומת גבייה דרך הפעולות הקיימות של המנהל; דף הגובה — דרך הקישור שלו
 function opReq(op) {
   if (!ALL) return ['/api/public/coll/' + encodeURIComponent(tok) + '/op', op];
-  const W = encodeURIComponent(ALL), b = { opId: op.opId }, E = `/api/accounts/${W}/entry`, B = op.base || {};
+  const W = encodeURIComponent(WID), b = { opId: op.opId }, E = `/api/accounts/${W}/entry`, B = op.base || {};
   switch (op.op) {
     case 'mark': return [`/api/accounts/${W}/mark`, { ...b, key: op.key, s: GOT, ga: '' }];
     case 'unmark': return [`/api/accounts/${W}/mark`, { ...b, key: op.key, s: '', ga: '' }];
@@ -278,7 +297,7 @@ function opReq(op) {
     case 'time': return [E, { ...b, key: op.key, set: { t: op.v }, base: { t: B.t } }];
     case 'set': return [E, { ...b, key: op.key, set: op.set, base: Object.fromEntries(Object.keys(op.set).map(k => [k, B[k]])) }];
     case 'del': return [`/api/accounts/${W}/del-entry`, { ...b, key: op.key }];
-    case 'expense': return ['/api/day-expense', { ...b, date: S.date, c: op.c, a: op.a, n: op.n, workId: ALL }];
+    case 'expense': return ['/api/day-expense', { ...b, date: S.date, c: op.c, a: op.a, n: op.n, workId: WID }];
     case 'expEdit': return ['/api/day-expense/edit', { ...b, date: S.date, key: op.key, a: op.a, n: op.n, ...(op.t !== undefined ? { t: normTime(op.t) || '' } : {}) }];
     case 'expDel': return ['/api/day-expense/remove', { ...b, date: S.date, key: op.key }];
     default: return [E, { ...b, key: op.key, set: {} }];
@@ -287,9 +306,17 @@ function opReq(op) {
 async function loadAll(silent) {
   let r, a, cv = { items: [] };
   try {
-    r = await fetch('/api/accounts/' + encodeURIComponent(ALL), { cache: 'no-store', credentials: 'same-origin' }); a = await r.json().catch(() => null);
-    if (r.ok) { const r2_ = await fetch('/api/cev?work=' + encodeURIComponent(ALL) + '&limit=300', { cache: 'no-store', credentials: 'same-origin' }); if (r2_.ok) cv = await r2_.json(); }
-  } catch { if (!S.es.length) { S.state = 'err'; S.err = 'אין חיבור לאינטרנט. נסה שוב כשיש קליטה.'; render(); } return; }
+    if (ALL === 'today') { // הקיצור הקבוע ״איסוף כללי״: מה שפורסם להיום לפי שעון ישראל
+      const t = await fetch('/api/work-today', { cache: 'no-store', credentials: 'same-origin' }); const tj = await t.json().catch(() => ({}));
+      if (t.status === 401 || t.status === 403) { S.state = 'err'; S.err = 'login'; return render(); }
+      if (!tj.id) { S.state = 'on'; S.unpub = true; S.date = tj.date || todayClient(); S.es = []; S.x = []; S.offline = S.stale = false; WID = ''; document.title = 'איסוף כללי · ' + dmy(S.date); return render(); }
+      if (WID !== tj.id) { S.edit = null; S.hist = null; S.xf = false; S.xr = null; } WID = tj.id;
+    }
+    S.unpub = false;
+    r = await fetch('/api/accounts/' + encodeURIComponent(WID), { cache: 'no-store', credentials: 'same-origin' }); a = await r.json().catch(() => null);
+    if (r.ok) { const r2_ = await fetch('/api/cev?work=' + encodeURIComponent(WID) + '&limit=300', { cache: 'no-store', credentials: 'same-origin' }); if (r2_.ok) cv = await r2_.json(); }
+  } catch { offlineMark(); return; }
+  S.offline = S.stale = false;
   if (r.status === 401 || r.status === 403) { S.state = 'err'; S.err = 'login'; return render(); }
   if (!r.ok || !a || a.kind !== 'work') { S.state = 'err'; S.err = (a && a.error) || 'רשימת האיסוף לא נמצאה'; return render(); }
   S.state = 'on'; S.c = 'איסוף כללי'; S.date = a.date;
@@ -305,12 +332,16 @@ async function loadAll(silent) {
 async function load(silent) {
   if (ALL) return loadAll(silent);
   if (!tok) { S.state = 'err'; S.err = 'הקישור לא שלם. פתח אותו שוב מהקובץ או מההודעה.'; return render(); }
+  if (STANDALONE && !QS.get('k')) { // אייקון ישן שנשמר מקישור של יום מסוים — עוברים לכניסה הקבועה של הגובה (נפתחת תמיד להיום)
+    try { const h = await fetch('/api/public/coll/' + encodeURIComponent(tok) + '/home', { method: 'POST' }); const hj = await h.json(); if (h.ok && hj.url) { location.replace(hj.url); return; } }
+    catch { S.state = 'err'; S.err = 'אין חיבור לעדכון דף הגבייה. נסה שוב כשיש קליטה.'; return render(); }
+  }
   let r, j;
   try { r = await fetch('/api/public/coll/' + encodeURIComponent(tok), { cache: 'no-store' }); j = await r.json(); }
-  catch { if (!S.es.length) { S.state = 'err'; S.err = 'אין חיבור לאינטרנט. נסה שוב כשיש קליטה.'; render(); } return; }
+  catch { offlineMark(); return; }
   if (!r.ok) { S.state = 'err'; S.err = (j && j.error) || 'הקישור לא תקף'; return render(); }
   const dayChanged = S.date && S.date !== j.date; if (dayChanged) { S.edit = null; S.hist = null; S.xf = false; }
-  S.state = 'on'; S.perm = !!j.perm; S.c = j.c; S.date = j.date; if (S.perm) permHead(); S.es = j.entries; S.x = j.exp || []; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
+  S.state = 'on'; S.perm = !!j.perm; S.published = j.published !== false; S.offline = S.stale = false; S.c = j.c; S.date = j.date; permHead(); S.es = j.entries; S.x = j.exp || []; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
   document.title = (S.perm ? 'הגבייה שלי · ' : 'דף הגבייה · ') + j.c;
   S.q = loadQ(); S.q.forEach(applyLocal); // פעולות שעוד לא נשמרו — מוצגות מיד
   render(); if (S.q.length) flush(); else if (!silent) status('', '');
@@ -381,7 +412,7 @@ function live() {
   if (es || (!tok && !ALL) || document.hidden) return;
   try {
     es = new EventSource(ALL ? '/api/events' : '/api/public/coll/' + encodeURIComponent(tok) + '/events');
-    es.onmessage = (m) => { if (ALL) { let e = {}; try { e = JSON.parse(m.data); } catch { /* */ } if (!((e.col === 'accounts' && e.id === ALL) || (e.col === 'cev' && (!e.work || e.work === ALL)))) return; } clearTimeout(liveT); liveT = setTimeout(() => { if (!S.edit && !S.q.length && !S.busy) load(true); else S.pendingLoad = true; }, 150); };
+    es.onmessage = (m) => { if (ALL) { let e = {}; try { e = JSON.parse(m.data); } catch { /* */ } if (!(e.col === 'day' || (e.col === 'accounts' && (e.id === WID || (ALL === 'today' && !WID))) || (e.col === 'cev' && (!e.work || e.work === WID)))) return; } clearTimeout(liveT); liveT = setTimeout(() => { if (!S.edit && !S.q.length && !S.busy) load(true); else S.pendingLoad = true; }, 150); };
     es.onerror = () => { if (es && es.readyState === 2) { es = null; setTimeout(live, 3000); } };
   } catch { es = null; }
 }
@@ -389,6 +420,10 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { try
 setInterval(() => { if (S.pendingLoad && !S.edit && !S.q.length && !S.busy) { S.pendingLoad = false; load(true); } }, 1000);
 // מעבר יום בחצות (שעון ישראל): הדף הפתוח טוען את היום החדש לבד (גם השרת מודיע על כך בערוץ העדכונים)
 function msToMidnightIL() { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).formatToParts(new Date()).map(x => [x.type, x.value])); const sec = (+p.hour % 24) * 3600 + (+p.minute) * 60 + (+p.second); return (86400 - sec) * 1000 + 1500; }
-function atMidnight() { setTimeout(() => { if (S.perm) load(true); atMidnight(); }, Math.min(msToMidnightIL(), 6 * 3600e3)); }
+function atMidnight() { setTimeout(() => { if (S.perm || ALL === 'today') load(true); atMidnight(); }, Math.min(msToMidnightIL(), 6 * 3600e3)); }
 atMidnight();
+// חזרה לאפליקציה מהרקע / מסך ששוחזר מהמטמון של הדפדפן: בודקים מול השרת מה פורסם להיום
+window.addEventListener('pageshow', (e) => { if (e.persisted) load(true); });
+window.addEventListener('focus', () => { if ((S.perm || ALL === 'today') && S.date && S.date !== todayClient()) load(true); });
+window.addEventListener('online', () => { if (S.stale || S.offline) load(true); });
 load().then(live);

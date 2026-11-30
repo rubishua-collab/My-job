@@ -36,7 +36,13 @@ export async function register(ctx) {
 
   const byTok = (tok) => {
     const L = getDoc('clinks', String(tok || '')); if (!L || L.deleted || !L.data || L.data.off) throw err(404, 'הקישור לא תקף. בקש מהמשרד קישור חדש.');
-    if (L.data.perm) { const date = todayIL(); const W = mainWork(listDocs, date); return { L, W: W && !W.deleted ? W : null, k: collKey(L.data.c), date, perm: true }; }
+    if (L.data.perm) {
+      const date = todayIL(), k = collKey(L.data.c);
+      const shared = listDocs('clinks').filter(x => x.data && !x.data.perm && !x.data.off && x.data.date === date && collKey(x.data.c) === k).sort((p, q) => (q.data.created || 0) - (p.data.created || 0))
+        .map(x => getDoc('accounts', x.data.work)).find(w => w && !w.deleted && w.data.kind === 'work' && w.data.date === date);
+      const W = shared || mainWork(listDocs, date);
+      return { L, W: W && !W.deleted ? W : null, k, date, perm: true };
+    }
     const W = getDoc('accounts', L.data.work); if (!W || W.deleted) throw err(404, 'רשימת האיסוף נמחקה. בקש מהמשרד קישור חדש.');
     return { L, W, k: collKey(L.data.c), date: W.data.date };
   };
@@ -58,14 +64,14 @@ export async function register(ctx) {
     .flatMap(d => (d.data.expenses || []).filter(x => x && (x.n || x.a) && collKey(cleanColl(x.c)) === k)).map(pubX).sort((x, y) => String(x.t).localeCompare(String(y.t)));
   r.get('/api/public/coll/:token', (req, res, { params }) => {
     const { L, W, k, date, perm } = byTok(params.token);
-    return { c: L.data.c, date, perm: !!perm, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(pub) : [], exp: myExp(date, k) };
+    return { c: L.data.c, date, perm: !!perm, published: !!W, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(pub) : [], exp: myExp(date, k) };
   });
   // ״הוסף את הגבייה שלי למסך הבית״ מכל קישור של הגובה — מחזיר את הקישור הקבוע שלו
   r.post('/api/public/coll/:token/home', (req, res, { params }) => { const { L } = byTok(params.token); const tok = L.data.perm ? params.token : permFor(L.data.c, L.data.c + ' (דף הגבייה)'); return { url: permOf(req, tok) }; });
   // מניפסט לסמל ״הגבייה שלי״ (אנדרואיד / אייפון): שם, סמל התוכנה, וכתובת קבועה שנפתחת ישר לגבייה של היום
   r.get('/api/public/coll/:token/manifest', (req, res, { params }) => {
-    const { L } = byTok(params.token);
-    return { name: 'הגבייה שלי · ' + L.data.c, short_name: 'הגבייה שלי', lang: 'he', dir: 'rtl', start_url: '/coll.html?k=' + params.token, scope: '/coll.html', display: 'standalone', background_color: '#0f2444', theme_color: '#14305a',
+    const { L } = byTok(params.token); const pt = L.data.perm ? params.token : permFor(L.data.c, L.data.c + ' (דף הגבייה)');
+    return { name: 'הגבייה שלי · ' + L.data.c, short_name: 'הגבייה שלי', lang: 'he', dir: 'rtl', start_url: '/coll.html?k=' + pt, id: '/coll.html?k=' + pt, scope: '/coll.html', display: 'standalone', background_color: '#0f2444', theme_color: '#14305a',
       icons: [{ src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' }, { src: '/icons/icon-512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }] };
   });
 

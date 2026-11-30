@@ -15,6 +15,8 @@ export async function register(ctx) {
   };
   ctx.ensureTodayWork = ensureToday;
   r.get('/api/today-date', () => ({ date: todayIL() }));
+  // ״איסוף כללי״ של היום (הקיצור הקבוע של המנהל): הרשומה שפורסמה להיום — בלי ליצור חדשה
+  r.get('/api/work-today', (req, res, { user }) => { need(can.finance(user)); const date = todayIL(), W = mainWork(listDocs, date); return { id: W ? W.id : null, date }; });
   r.post('/api/work-today', (req, res, { user, body }) => { need(can.finance(user)); return once(body.opId, user, () => ensureToday(user)); });
 
   if (process.env.ALLOW_TEST_CLOCK === '1') { // בדיקות בלבד: הזזת השעון (למשל לחצות)
