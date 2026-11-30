@@ -59,6 +59,7 @@ nav.tabs button.on { color: var(--acc); font-weight: 700; }
 .note { border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-size: .93rem; }
 .note.info { background: var(--infoSoft); } .note.warn { background: var(--warnSoft); } .note.bad { background: var(--badSoft); } .note.ok { background: var(--okSoft); }
 .opt { display: block; width: 100%; text-align: start; min-height: 56px; padding: 12px 14px; margin: 8px 0; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; }
+.opt:disabled { opacity: .5; cursor: default; }
 .opt.on { border: 2px solid var(--acc); background: var(--accSoft); }
 .opt b { display: block; } .opt small { color: var(--muted); }
 label.field { display: block; margin: 10px 0; } label.field > span { display: block; font-weight: 600; margin-bottom: 4px; }
@@ -111,8 +112,9 @@ table.vol { width: 100%; border-collapse: collapse; font-size: .9rem; } table.vo
 .bar { height: 8px; background: var(--surface2); border-radius: 99px; position: relative; overflow: hidden; min-width: 60px; }
 .bar i { position: absolute; inset-block: 0; inset-inline-start: 0; background: var(--acc); border-radius: 99px; }
 .bar u { position: absolute; inset-block: 0; background: rgba(127,127,127,.25); }
-.week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .week .d { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 6px 2px; text-align: center; font-size: .78rem; min-height: 64px; }
+.week button.d { font: inherit; color: inherit; cursor: pointer; width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; overflow-wrap: break-word; hyphens: none; line-height: 1.25; }
 .week .d.t { border-color: var(--acc); background: var(--accSoft); } .week .d.rest { opacity: .7; } .week .d.today { outline: 2px solid var(--info); }
 .demo svg { width: 100%; max-height: 260px; background: var(--surface2); border-radius: 12px; display: block; }
 .demo .limb { stroke: var(--fig); } .demo .mHi { stroke: var(--acc); } .demo .mSec { stroke: var(--acc2); }

@@ -227,6 +227,57 @@ async function logSet(p, weight, reps) {
     await c.close();
   });
 
+  // ---------- עריכת ימי אימון: חמישי → רביעי ----------
+  const WED = '2026-12-02', THU = '2026-12-03', TUE = '2026-12-01';
+  const sched = { goal: 'עלייה במסת שריר', age: 34, exp: 'יותר משנתיים', days: 4, toggleRest: [5], minutes: 60, where: 'חדר כושר' };
+  const dayBtn = (p, date) => p.locator(`#weekGrid [data-date="${date}"]`);
+  const exNames = async (p, date) => { await dayBtn(p, date).click(); await p.waitForSelector('.sheet .exRow'); const n = await p.locator('.sheet .exRow b').allInnerTexts(); await p.locator('.sheet [data-act=closeSheet]').first().click(); return n; };
+  const planned = (p, date) => p.evaluate(async (d) => { const m = await import('/js/store.js'); const x = m.plannedFor(d); return x && ['planned', 'movedIn'].includes(x.status) ? x.template.name : null; }, date);
+  async function moveThuToWed(p, scope) {
+    await btn(p, 'עריכת ימי אימון').click();
+    await p.locator(`[data-act=edFrom][data-date="${THU}"]`).click();
+    assert.match(await p.locator(`[data-act=edTo][data-date="${WED}"]`).innerText(), /פנוי/);
+    assert.match(await p.locator(`[data-act=edTo][data-date="${TUE}"]`).innerText(), /משובץ: פלג גוף עליון B/);
+    await p.locator(`[data-act=edTo][data-date="${WED}"]`).click();
+    assert.equal(await p.locator('[data-act=edScope][data-v=week]').getAttribute('class'), 'opt on'); // ברירת מחדל: רק השבוע
+    if (scope === 'always') await p.locator('[data-act=edScope][data-v=always]').click();
+    await p.locator('[data-act=edSave]').click(); await p.waitForSelector('.sheetBg', { state: 'detached' });
+  }
+  for (const scope of ['week', 'always']) {
+    await step(`עריכת ימי אימון (${scope === 'week' ? 'רק השבוע' : 'מהשבוע הזה והלאה'}): חמישי → רביעי`, async () => {
+      const c = await b.newContext(phone); const p = await newPage(c, MONDAY);
+      await onboard(p, sched); await p.locator('[data-act=obFinish]').click(); await p.waitForSelector('#weekGrid');
+      assert.match(await dayBtn(p, THU).innerText(), /תחתון B/); assert.match(await p.innerText('#weekCount'), /מתוך 4/);
+      // היסטוריה: אימון של היום שבוצע לפני השינוי
+      await p.locator('[data-act=startWorkout]').click(); await logSet(p, 50, 8);
+      await p.locator('[data-act=finishOpen]').click(); await p.locator('[data-act=finDo]').click(); await p.waitForSelector('text=מה כדאי לעשות בפעם הבאה'); await p.locator('.sheet [data-act=closeSheet]').first().click();
+      const before = await exNames(p, THU);
+      await moveThuToWed(p, scope);
+      assert.match(await dayBtn(p, WED).innerText(), /תחתון B/); assert.doesNotMatch(await dayBtn(p, THU).innerText(), /תחתון|עליון/); assert.match(await dayBtn(p, THU).innerText(), /פנוי/);
+      assert.match(await p.innerText('#weekCount'), /1 מתוך 4/);
+      assert.deepEqual(await exNames(p, WED), before, 'same workout on Wednesday');
+      await p.locator('nav [data-tab=plan]').click(); assert.match(await dayBtn(p, WED).innerText(), /תחתון B/);
+      await p.reload(); await p.waitForSelector('#weekGrid'); await p.locator('nav [data-tab=today]').click();
+      assert.match(await dayBtn(p, WED).innerText(), /תחתון B/); assert.match(await p.innerText('#app'), /בוצע ונשמר/);
+      assert.equal(await planned(p, WED), 'פלג גוף תחתון B'); assert.equal(await planned(p, THU), null);
+      if (scope === 'week') { assert.equal(await planned(p, '2026-12-10'), 'פלג גוף תחתון B'); assert.equal(await planned(p, '2026-12-09'), null); }
+      else { assert.equal(await planned(p, '2026-12-09'), 'פלג גוף תחתון B'); assert.equal(await planned(p, '2026-12-10'), null); assert.match(await p.locator('nav [data-tab=plan]').click().then(() => p.innerText('#app')), /הימים הקבועים: .*רביעי \(פלג גוף תחתון B\)/); await p.locator('nav [data-tab=today]').click(); }
+      await p.screenshot({ path: path.join(SHOTS, `sched-${scope}.png`), fullPage: true });
+      if (scope === 'week') {
+        // יום יעד תפוס: מוצגים שני האימונים, ״בחר יום אחר״ לא משנה כלום, החלפה רק אחרי אישור
+        await btn(p, 'עריכת ימי אימון').click(); await p.locator(`[data-act=edFrom][data-date="${TUE}"]`).click();
+        await p.locator(`[data-act=edTo][data-date="${WED}"]`).click();
+        const conf = await p.innerText('.sheet'); assert.match(conf, /כבר מתוכנן/); assert.match(conf, /פלג גוף עליון B/); assert.match(conf, /פלג גוף תחתון B/);
+        await p.locator('[data-act=edOther]').click(); assert.equal(await planned(p, WED), 'פלג גוף תחתון B');
+        await p.locator(`[data-act=edTo][data-date="${WED}"]`).click(); await p.locator('[data-act=edSwap]').click();
+        assert.equal(await planned(p, WED), 'פלג גוף תחתון B'); // עדיין לא נשמר
+        await p.locator('[data-act=edSave]').click(); await p.waitForSelector('.sheetBg', { state: 'detached' });
+        assert.equal(await planned(p, WED), 'פלג גוף עליון B'); assert.equal(await planned(p, TUE), 'פלג גוף תחתון B'); assert.match(await p.innerText('#weekCount'), /מתוך 4/);
+      }
+      assert.deepEqual(p.errs, []); await c.close();
+    });
+  }
+
   await b.close(); srv.kill();
   const ok = results.filter((r) => r.ok).length; console.log(`\n${ok}/${results.length} עברו`);
   process.exit(ok === results.length ? 0 : 1);

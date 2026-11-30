@@ -114,3 +114,12 @@ test('top of range but harder than planned → hold with explanation', () => {
   const h = [{ date: 'b', sets: W([12, 12, 12], { rir: 0 }) }, { date: 'a', sets: W([12, 12, 12], { rir: 0 }) }];
   const r = recommend(item, h, ctx); assert.equal(r.kind, 'hold'); assert.match(r.detail, /המאמץ|המתוכנן/);
 });
+
+test('scheduleMap moves a workout to another weekday and keeps the same template', () => {
+  const base = generatePlan({ ...advMass, restDays: [5, 6], cardioIncluded: false }, S);
+  const map = Object.fromEntries(Object.entries(base.schedule).map(([wd, id]) => [wd, base.templates[id].base]));
+  const thu = map[4]; map[3] = thu; delete map[4];
+  const moved = generatePlan({ ...advMass, restDays: [5, 6], cardioIncluded: false, scheduleMap: map, availableDays: [0, 1, 2, 3, 4] }, S);
+  assert.equal(moved.templates[moved.schedule[3]].base, thu); assert.equal(moved.schedule[4], undefined);
+  assert.deepEqual(moved.templates[moved.schedule[3]].items.map((i) => i.exId), base.templates[base.schedule[4]].items.map((i) => i.exId));
+});

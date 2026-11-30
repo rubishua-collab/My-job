@@ -1,10 +1,10 @@
 // מסך ״האימון שלי היום״: מה עושים היום, מה בוצע בפעם הקודמת, והתאמות למצבים שקורים בחיים.
 import { S, today, plannedFor, planAt, activeSession, sessionsOn, missedThisWeek, freeDaysForMove, skipDay, moveDay, clearOverride, exposures, targetFor,
-  startSession, eqFor, fatigueCheck, setKV, setsOfSession, deloadOn, weekStats, doneSessions } from '../store.js';
+  startSession, eqFor, fatigueCheck, setKV, setsOfSession, deloadOn, weekStats, doneSessions, weekBoard, rescheduleThisWeek, rescheduleForever } from '../store.js';
 import { ACT, UI, h, sheet, closeSheet, toast, whyBtn, confirmChanges, setText, restText, effortText, units } from './common.js';
 import { EX, MUSCLES } from '../engine/exercises.js';
 import { shortenTemplate, adaptToEquipment, templateMinutes, itemSeconds, WARMUP_SEC } from '../engine/plan.js';
-import { fmtDate, addDays, weekStart, DAYS_HE, toUnit, unitLabel, fmtMin } from '../engine/util.js';
+import { fmtDate, addDays, weekStart, DAYS_HE, DAYS_SHORT, toUnit, unitLabel, fmtMin } from '../engine/util.js';
 import { renderWorkout } from './workout.js';
 
 export function renderToday() {
@@ -32,7 +32,7 @@ export function renderToday() {
   }
   if (!p || ['skipped', 'movedOut', 'deloadRest'].includes(p.status)) {
     const next = nextPlanned(d);
-    out.push(`<div class="card"><h2>היום יום מנוחה</h2><p class="muted">${p && p.status === 'skipped' ? 'האימון של היום סומן כדילוג. ' : ''}${p && p.status === 'movedOut' ? `האימון של היום הוזז ל${fmtDate(p.to)}. ` : ''}${p && p.status === 'deloadRest' ? 'שבוע מנוחה. ' : ''}${next ? `האימון הבא: ${h(next.p.template.name)} ב${fmtDate(next.date)}.` : ''}</p>
+    out.push(`<div class="card"><h2>היום יום מנוחה</h2><p class="muted">${p && p.status === 'skipped' ? 'האימון של היום סומן כדילוג. ' : ''}${p && p.status === 'movedOut' ? (p.to ? `האימון של היום הוזז ל${fmtDate(p.to)}. ` : 'האימון של היום הוזז. ') : ''}${p && p.status === 'deloadRest' ? 'שבוע מנוחה. ' : ''}${next ? `האימון הבא: ${h(next.p.template.name)} ב${fmtDate(next.date)}.` : ''}</p>
       ${p && ['skipped', 'movedOut'].includes(p.status) ? `<button class="btn sm" data-act="undoOverride" data-date="${d}">ביטול ${p.status === 'skipped' ? 'הדילוג' : 'ההזזה'}</button>` : ''}
       <button class="btn" data-act="trainAnyway">להתאמן בכל זאת</button></div>`);
     out.push(weekStrip(d));
@@ -89,13 +89,15 @@ export function targetText(ex, tg) {
   return `${toUnit(tg.load, u)} ${U}${ex.load === 'perHand' ? ' לכל יד' : ''} × ${reps}`;
 }
 
-function weekStrip(d) {
-  const ws = weekStart(d); const st = weekStats(ws);
-  return `<div class="card"><div class="row between"><h3>השבוע</h3><span class="small muted">${st.done + st.partial} מתוך ${st.planned} אימונים${st.skipped ? ` · ${st.skipped} דולגו` : ''}</span></div>
-  <div class="week">${[0, 1, 2, 3, 4, 5, 6].map((i) => { const x = addDays(ws, i); const p = plannedFor(x); const ses = sessionsOn(x).find((s) => s.status !== 'active');
-    const lbl = ses ? (ses.status === 'partial' ? '◐ חלקי' : '✓ בוצע') : p ? ({ planned: 'מתוכנן', movedIn: 'הוזז לכאן', skipped: 'דולג', movedOut: 'הוזז', deloadRest: 'מנוחה' }[p.status]) : ((S.profile.restDays || []).includes(i) ? 'מנוחה קבועה' : '');
-    return `<div class="d ${p && ['planned', 'movedIn'].includes(p.status) ? 't' : 'rest'} ${x === d ? 'today' : ''}"><b>${DAYS_HE[i]}</b><br>${p && ['planned', 'movedIn'].includes(p.status) ? h(p.template.name.split(' (')[0]) + '<br>' : ''}<span class="tiny">${lbl}</span></div>`; }).join('')}</div>
-  ${new Date().getDay() >= 5 || weekDone(st) ? '<button class="btn sm" data-act="weekSummary" style="margin-top:8px">סיכום השבוע</button>' : ''}</div>`;
+const shortName = (n) => n.split(' (')[0].replace('פלג גוף ', '');
+export function weekStrip(d, opt = {}) {
+  const ws = weekStart(d); const st = weekStats(ws); const board = weekBoard(ws);
+  return `<div class="card"><div class="row between"><h3>${opt.title || 'השבוע'}</h3><span class="small muted" id="weekCount">${st.done + st.partial} מתוך ${st.planned} אימונים${st.skipped ? ` · ${st.skipped} דולגו` : ''}</span></div>
+  <div class="week" id="weekGrid">${board.map((b) => { const p = b.p; const ses = sessionsOn(b.date).find((x) => x.status !== 'active');
+    const lbl = ses ? (ses.status === 'partial' ? '◐ חלקי' : '✓ בוצע') : p ? ({ planned: 'מתוכנן', movedIn: 'הוזז לכאן', skipped: 'דולג', movedOut: 'פנוי · הוזז', deloadRest: 'מנוחה' }[p.status]) : (b.rest ? 'מנוחה קבועה' : 'פנוי');
+    return `<button class="d ${b.tid ? 't' : 'rest'} ${b.date === d ? 'today' : ''}" data-act="dayOpen" data-date="${b.date}" data-wd="${b.wd}" aria-label="${DAYS_HE[b.wd]}: ${b.template ? h(b.template.name) : lbl}"><b>${DAYS_SHORT[b.wd]} ${Number(b.date.slice(8))}</b>${b.template ? `<span>${h(shortName(b.template.name))}</span>` : ''}<span class="tiny">${lbl}</span></button>`; }).join('')}</div>
+  ${opt.note || ''}
+  <div class="row wrap" style="margin-top:8px"><button class="btn sm" data-act="schedEdit">עריכת ימי אימון</button>${new Date().getDay() >= 5 || weekDone(st) ? '<button class="btn sm" data-act="weekSummary">סיכום השבוע</button>' : ''}</div></div>`;
 }
 const weekDone = (st) => st.planned > 0 && st.done + st.partial + st.skipped >= st.planned;
 
@@ -153,3 +155,73 @@ ACT.deloadOpen = () => {
   ACT.deloadPick = async (el) => { await setKV('deload', { mode: el.dataset.k, start, end }); closeSheet(); UI.rerender(); toast('שבוע הורדת עומס נקבע'); };
 };
 ACT.deloadEnd = async () => { await setKV('deload', null); UI.rerender(); };
+
+// ---------- יום בלוח השבועי ----------
+ACT.dayOpen = (el) => {
+  const date = el.dataset.date; const b = weekBoard(weekStart(date)).find((x) => x.date === date);
+  if (!b.template) {
+    sheet(`${fmtDate(date)}`, `<p>${b.rest ? 'יום מנוחה קבוע.' : b.p && b.p.status === 'movedOut' ? 'האימון של היום הזה הוזז ליום אחר.' : 'אין אימון משובץ ביום הזה.'}</p>${b.past || b.rest ? '' : '<button class="btn" data-act="schedEdit">להעביר לכאן אימון</button>'}`);
+    return;
+  }
+  const t = b.template; const loc = t.loc;
+  const canStart = date === today() && !b.done && !b.active && !activeSession();
+  sheet(`${fmtDate(date)} · ${t.name}`, `<p class="muted">כ־${templateMinutes(t)} דקות · ${loc === 'home' ? 'בבית' : 'בחדר כושר'}${t.cardioMin ? ` · כולל ${t.cardioMin} דק׳ אירובי` : ''}${b.p.status === 'movedIn' ? ' · הוזז ליום הזה' : ''}${b.done ? ' · בוצע ונשמר' : ''}</p>
+    ${canStart ? '<button class="btn pri big" data-act="dayStart">התחל אימון</button>' : b.done ? '' : `<div class="note info small">${date < today() ? 'היום הזה כבר עבר.' : `אפשר להתחיל את האימון הזה ביום ${DAYS_HE[b.wd]}.`} ${!b.done && date !== today() && !activeSession() ? 'רוצה להתאמן בו היום? אפשר להעביר אותו להיום.' : ''}</div>${!b.done && date !== today() ? `<button class="btn" data-act="moveToTodayFrom" data-date="${date}">להעביר להיום</button>` : ''}`}
+    <div class="card">${t.items.map((it, i) => exPreview(it, i, loc)).join('')}</div>
+    ${b.done || b.past ? '' : `<button class="btn" data-act="schedEdit" data-from="${date}">להעביר ליום אחר</button>`}`);
+  ACT.dayStart = async () => { closeSheet(); await ACT.startWorkout({ disabled: false }); };
+};
+ACT.moveToTodayFrom = (el) => { closeSheet(); openScheduleEditor({ from: el.dataset.date, to: today() }); };
+
+// ---------- עריכת ימי אימון ----------
+ACT.schedEdit = (el) => { closeSheet(); openScheduleEditor({ from: el && el.dataset && el.dataset.from || null }); };
+export function openScheduleEditor(init = {}) {
+  UI.ed = { from: null, to: null, swap: false, scope: 'week', ...init };
+  if (UI.ed.to) { const tb = weekBoard().find((b) => b.date === UI.ed.to); if (tb && tb.tid) UI.ed.conflict = true; }
+  sheet('עריכת ימי אימון', '<div id="edBody"></div>', { onMount: () => renderEditor() });
+}
+function renderEditor() {
+  const el = document.getElementById('edBody'); if (!el) return;
+  const e = UI.ed; const board = weekBoard(); const by = Object.fromEntries(board.map((b) => [b.date, b]));
+  const dayLbl = (b) => `${DAYS_HE[b.wd]} ${fmtDate(b.date).split(' ')[1]}`;
+  let html = '';
+  if (!e.from) {
+    const src = board.filter((b) => b.tid && !b.done && !b.active);
+    html = `<p class="muted">שלב 1 מתוך 3 · איזה אימון להעביר?</p>${src.length ? src.map((b) => `<button class="opt" data-act="edFrom" data-date="${b.date}"><b>${dayLbl(b)} · ${h(b.template.name)}</b><small>כ־${templateMinutes(b.template)} דקות${b.past ? ' · היום הזה כבר עבר' : ''}</small></button>`).join('') : '<p>אין השבוע אימון שאפשר להעביר.</p>'}`;
+  } else if (!e.to) {
+    const f = by[e.from];
+    html = `<p class="muted">שלב 2 מתוך 3 · לאיזה יום להעביר את ״${h(f.template.name)}״ (${dayLbl(f)})?</p>${board.map((b) => {
+      let why = ''; if (b.date === e.from) why = 'היום הנוכחי של האימון'; else if (b.rest) why = 'יום מנוחה קבוע'; else if (b.past) why = 'היום הזה כבר עבר'; else if (b.done) why = 'בוצע בו אימון'; else if (b.active) why = 'יש בו אימון פעיל'; else if (b.skipped) why = 'סומן כדילוג';
+      const st = b.tid ? `משובץ: ${h(b.template.name)}` : 'פנוי';
+      return `<button class="opt" data-act="edTo" data-date="${b.date}" ${why ? 'disabled' : ''}><b>${dayLbl(b)}</b><small>${why || st}</small></button>`; }).join('')}
+      <button class="btn sm ghost" data-act="edBack">→ בחירת אימון אחר</button>`;
+  } else if (e.conflict && !e.swap) {
+    const f = by[e.from], t = by[e.to];
+    html = `<p class="muted">ב${dayLbl(t)} כבר מתוכנן אימון.</p>
+      <div class="card"><b>${dayLbl(f)}:</b> ${h(f.template.name)} · כ־${templateMinutes(f.template)} דק׳<br><b>${dayLbl(t)}:</b> ${h(t.template.name)} · כ־${templateMinutes(t.template)} דק׳</div>
+      <button class="opt" data-act="edSwap"><b>להחליף בין הימים</b><small>${h(f.template.name)} יעבור ל${DAYS_HE[t.wd]}, ו${h(t.template.name)} יעבור ל${DAYS_HE[f.wd]}</small></button>
+      <button class="opt" data-act="edOther"><b>לבחור יום אחר</b></button>`;
+  } else {
+    const f = by[e.from], t = by[e.to];
+    const lines = e.swap ? [`${h(f.template.name)}: ${dayLbl(f)} ← ${dayLbl(t)}`, `${h(t.template.name)}: ${dayLbl(t)} ← ${dayLbl(f)}`] : [`${h(f.template.name)}: ${dayLbl(f)} ← ${dayLbl(t)}`, `${dayLbl(f)} יתפנה`];
+    html = `<p class="muted">שלב 3 מתוך 3 · אישור</p><div class="card"><ul style="margin:0;padding-inline-start:20px">${lines.map((l) => `<li>${l}</li>`).join('')}</ul>
+      <p class="small muted" style="margin:6px 0 0">האימון עובר כמו שהוא: אותם תרגילים, סטים ומשקלים. מספר האימונים בשבוע לא משתנה. אימונים שכבר בוצעו נשארים בהיסטוריה.</p></div>
+      <h3>לכמה זמן?</h3>
+      <button class="opt ${e.scope === 'week' ? 'on' : ''}" data-act="edScope" data-v="week"><b>רק השבוע</b><small>מהשבוע הבא חוזרים לימים הקבועים</small></button>
+      <button class="opt ${e.scope === 'always' ? 'on' : ''}" data-act="edScope" data-v="always"><b>מהשבוע הזה והלאה</b><small>ימי האימון הקבועים בתוכנית מתעדכנים</small></button>
+      <div class="row" style="margin-top:12px"><button class="btn pri grow" data-act="edSave">שמור שינויים</button><button class="btn" data-act="edOther">בחירת יום אחר</button></div>`;
+  }
+  el.innerHTML = html;
+}
+ACT.edFrom = (b) => { UI.ed.from = b.dataset.date; renderEditor(); };
+ACT.edBack = () => { UI.ed.from = null; UI.ed.to = null; renderEditor(); };
+ACT.edTo = (b) => { const t = weekBoard().find((x) => x.date === b.dataset.date); UI.ed.to = t.date; UI.ed.conflict = !!t.tid; UI.ed.swap = false; renderEditor(); };
+ACT.edSwap = () => { UI.ed.swap = true; renderEditor(); };
+ACT.edOther = () => { UI.ed.to = null; UI.ed.swap = false; UI.ed.conflict = false; renderEditor(); };
+ACT.edScope = (b) => { UI.ed.scope = b.dataset.v; renderEditor(); };
+ACT.edSave = async (b) => {
+  b.disabled = true; const e = UI.ed;
+  if (e.scope === 'always') await rescheduleForever(e.from, e.to, e.swap); else await rescheduleThisWeek(e.from, e.to, e.swap);
+  closeSheet(); UI.rerender();
+  toast(e.scope === 'always' ? 'ימי האימון הקבועים עודכנו מהשבוע הזה' : 'השינוי נשמר לשבוע הזה');
+};

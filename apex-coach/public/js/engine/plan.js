@@ -248,17 +248,27 @@ export function volumeTarget(profile, muscle) {
 
 export function generatePlan(profile, settings = DEFAULT_SETTINGS, opt = {}) {
   const daysCount = Number(profile.daysPerWeek) || 2;
-  const trainingDays = pickDays(profile.availableDays && profile.availableDays.length ? profile.availableDays : [0, 1, 2, 3, 4, 5, 6], profile.restDays || [], daysCount);
+  const candDays = profile.availableDays && profile.availableDays.length ? profile.availableDays : [0, 1, 2, 3, 4, 5, 6];
   const minutesOf = (wd) => Number((profile.durations || {})[wd]) || Number(profile.defaultDuration) || 45;
   const cardioOf = (wd) => (profile.cardioIncluded ? Math.min(Number(profile.cardioMin) || 0, minutesOf(wd) - 15) : 0);
-  const minStrength = Math.min(...trainingDays.map((wd) => minutesOf(wd) - cardioOf(wd)));
-  const sp = chooseSplit(profile, trainingDays.length, minStrength);
+  const splitFor = (days) => chooseSplit(profile, days.length, Math.min(...days.map((wd) => minutesOf(wd) - cardioOf(wd))));
+  let trainingDays = pickDays(candDays, profile.restDays || [], daysCount);
+  let sp = splitFor(trainingDays);
+  // שיבוץ קבוע שנבחר ידנית (״מהשבוע הזה והלאה״): יום → סוג אימון. תקף רק אם הוא מתאים לחלוקה ולימי המנוחה
+  let baseIds = null;
+  const map = profile.scheduleMap;
+  if (map && Object.keys(map).length) {
+    const wds = Object.keys(map).map(Number).sort((a, b) => a - b);
+    const ids = wds.map((wd) => map[wd]);
+    const sp2 = wds.length === trainingDays.length && !wds.some((wd) => (profile.restDays || []).includes(wd)) ? splitFor(wds) : null;
+    if (sp2 && ids.every((id) => sp2.ids.includes(id))) { trainingDays = wds; sp = sp2; baseIds = ids; }
+  }
   const adaptation = !!opt.adaptation;
   const locOf = (wd) => (profile.location === 'mixed' ? ((profile.dayLocation || {})[wd] || 'gym') : (profile.location || 'gym'));
   const templates = {}; const schedule = {};
   const seenA = new Set();
   trainingDays.forEach((wd, i) => {
-    const base = sp.ids[i % sp.ids.length];
+    const base = baseIds ? baseIds[i] : sp.ids[i % sp.ids.length];
     // אותו סוג אימון בימים עם תנאים שונים (זמן/מקום) מקבל גרסה משלו
     const loc = locOf(wd); const minutes = minutesOf(wd); const cardioMin = cardioOf(wd);
     let id = base; let n = 2;
@@ -279,7 +289,7 @@ export function generatePlan(profile, settings = DEFAULT_SETTINGS, opt = {}) {
   });
   const vol = weeklyVolume(templates, Object.values(schedule));
   const volume = Object.fromEntries(Object.entries(vol).map(([m, v]) => [m, { ...v, target: volumeTarget(profile, m) }]));
-  const plan = { version: 1, goal: profile.goal, split: sp.split, splitWhy: sp.why, trainingDays, schedule, templates, volume, adaptation, generatedAt: Date.now() };
+  const plan = { version: 1, goal: profile.goal, custom: !!baseIds, split: sp.split, splitWhy: sp.why, trainingDays, schedule, templates, volume, adaptation, generatedAt: Date.now() };
   plan.explanation = explainPlan(profile, plan);
   return plan;
 }

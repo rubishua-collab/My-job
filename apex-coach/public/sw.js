@@ -1,5 +1,5 @@
 // עובד ברקע: האפליקציה נפתחת גם בלי קליטה. בקשות API לא נשמרות במטמון.
-const V = 'apex-v1';
+const V = 'apex-v2';
 const SHELL = ['/', '/index.html', '/css/app.css', '/manifest.webmanifest', '/icon.svg',
   '/js/app.js', '/js/db.js', '/js/store.js', '/js/ui/common.js', '/js/ui/onboarding.js', '/js/ui/today.js', '/js/ui/workout.js',
   '/js/ui/planview.js', '/js/ui/library.js', '/js/ui/progress.js', '/js/ui/settings.js', '/js/ui/anim.js',

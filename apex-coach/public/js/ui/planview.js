@@ -5,6 +5,7 @@ import { EX, MUSCLES } from '../engine/exercises.js';
 import { GOALS, splitLabel, templateMinutes, diffPlans, ROLE_LABEL, swapCandidates } from '../engine/plan.js';
 import { DAYS_HE, addDays, weekStart, fmtDate } from '../engine/util.js';
 import { startOnboarding } from './onboarding.js';
+import { weekStrip } from './today.js';
 
 export function renderPlan() {
   const plan = planAt(today()); const p = profileAt(today());
@@ -15,10 +16,8 @@ export function renderPlan() {
   <div class="card"><div class="row between"><h3>${GOALS[p.goal]}${p.goal2 ? ` · ומשנית: ${GOALS[p.goal2]}` : ''}</h3><button class="btn sm" data-act="goalOpen">שינוי מטרה</button></div>
     ${plan.explanation.map((l) => `<p class="small" style="margin:4px 0">${h(l)}</p>`).join('')}
     <div class="row wrap">${whyBtn('plan_goal')}${whyBtn('split', 'למה החלוקה הזו?')}${p.goal === 'cut' ? whyBtn('cut', 'למה כוח במרכז?') : ''}</div></div>
-  <div class="card"><h3>השבוע · ${splitLabel(plan.split)}</h3><div class="week">${DAYS_HE.map((d, wd) => { const t = plan.schedule[wd] != null ? plan.templates[plan.schedule[wd]] : null;
-    return `<div class="d ${t ? 't' : 'rest'}"><b>${d}</b><br>${t ? `${h(t.name.split(' (')[0])}<br>${templateMinutes(t)} דק׳` : ((p.restDays || []).includes(wd) ? 'מנוחה קבועה' : 'מנוחה')}</div>`; }).join('')}</div>
-    ${deloadOn(today()) ? '<p class="small">השבוע: הורדת עומס.</p>' : ''}
-    <div class="row wrap" style="margin-top:8px"><button class="btn sm" data-act="editAnswers">עריכת תשובות השאלון</button><button class="btn sm" data-act="deloadOpen">שבוע הורדת עומס</button></div></div>
+  ${weekStrip(today(), { title: `השבוע · ${splitLabel(plan.split)}`, note: `<p class="small muted" style="margin:6px 0 0">הימים הקבועים: ${plan.trainingDays.map((d) => `${DAYS_HE[d]} (${h(plan.templates[plan.schedule[d]].name.split(' (')[0])})`).join(' · ')}${deloadOn(today()) ? ' · השבוע: הורדת עומס' : ''}</p>` })}
+  <div class="row wrap"><button class="btn sm" data-act="editAnswers">עריכת תשובות השאלון</button><button class="btn sm" data-act="deloadOpen">שבוע הורדת עומס</button></div>
   ${Object.values(plan.templates).map((t) => templateCard(t, plan)).join('')}
   ${volumeCard(plan)}`;
 }

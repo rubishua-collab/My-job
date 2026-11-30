@@ -99,7 +99,73 @@ export async function moveDay(from, to) {
   const p = plannedFor(from);
   await setKV('dayOverrides', { ...S.dayOverrides, [from]: { type: 'movedOut', to }, [to]: { type: 'moveIn', templateId: p.templateId, from } });
 }
-export async function clearOverride(date) { const o = { ...S.dayOverrides }; const ov = o[date]; delete o[date]; if (ov && ov.type === 'movedOut') delete o[ov.to]; if (ov && ov.type === 'moveIn') delete o[ov.from]; await setKV('dayOverrides', o); }
+export async function clearOverride(date) {
+  const o = { ...S.dayOverrides }; const ov = o[date]; delete o[date];
+  if (ov && ov.type === 'movedOut' && ov.to && o[ov.to] && o[ov.to].from === date) delete o[ov.to];
+  if (ov && ov.type === 'moveIn' && ov.from && o[ov.from] && o[ov.from].to === date) delete o[ov.from];
+  await setKV('dayOverrides', o);
+}
+
+// ---------- עריכת ימי אימון ----------
+export const weekDates = (ws) => [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(ws, i));
+// מצב כל יום בשבוע: איזה אימון משובץ בו בפועל, והאם אפשר להעביר אליו/ממנו
+export function weekBoard(ws = weekStart(today())) {
+  const t = today(); const rest = (S.profile && S.profile.restDays) || [];
+  return weekDates(ws).map((date) => {
+    const p = plannedFor(date); const wd = weekday(date);
+    const ses = sessionsOn(date).find((s) => s.status === 'done' || s.status === 'partial');
+    const active = sessionsOn(date).some((s) => s.status === 'active');
+    const tid = p && ['planned', 'movedIn'].includes(p.status) ? p.templateId : null;
+    return { date, wd, p, tid, template: tid ? p.template : null, done: !!ses, active, past: date < t, rest: rest.includes(wd), skipped: p && p.status === 'skipped' };
+  });
+}
+// ״רק השבוע״: מחשבים מחדש את השינויים החד-פעמיים של השבוע לפי השיבוץ בפועל
+export async function rescheduleThisWeek(fromDate, toDate, swap) {
+  const ws = weekStart(fromDate); const dates = weekDates(ws);
+  const board = Object.fromEntries(weekBoard(ws).map((b) => [b.date, b]));
+  const eff = Object.fromEntries(dates.map((d) => [d, board[d].tid]));
+  const a = eff[fromDate]; const b = eff[toDate];
+  eff[toDate] = a; eff[fromDate] = swap ? b : null;
+  const base = (d) => planAt(d).schedule[weekday(d)] ?? null;
+  const o = { ...S.dayOverrides };
+  for (const d of dates) {
+    if (board[d].skipped) continue;
+    delete o[d];
+    if (eff[d] === base(d)) continue;
+    if (eff[d] == null) o[d] = { type: 'movedOut', to: dates.find((x) => eff[x] === base(d) && base(x) !== base(d)) || null };
+    else o[d] = { type: 'moveIn', templateId: eff[d], from: dates.find((x) => base(x) === eff[d] && eff[x] !== eff[d]) || null };
+  }
+  await setKV('dayOverrides', o);
+}
+// ״מהשבוע הזה והלאה״: משנים את השיבוץ הקבוע בכל גרסאות הפרופיל מתחילת השבוע. ההיסטוריה לא נוגעת.
+export async function rescheduleForever(fromDate, toDate, swap) {
+  const ws = weekStart(fromDate); const fw = weekday(fromDate); const tw = weekday(toDate);
+  const transform = (p) => {
+    const plan = generatePlan(p, S.settings, { overrides: S.overrides, edits: S.edits });
+    const map = Object.fromEntries(Object.entries(plan.schedule).map(([wd, id]) => [wd, plan.templates[id].base || id]));
+    if (map[fw] == null) return p;
+    const dur = { ...(p.durations || {}) }; const loc = { ...(p.dayLocation || {}) };
+    const mins = (wd) => dur[wd] ?? p.defaultDuration;
+    if (swap && map[tw] != null) {
+      [map[fw], map[tw]] = [map[tw], map[fw]];
+      const m1 = mins(fw), m2 = mins(tw); dur[fw] = m2; dur[tw] = m1;
+      const l1 = loc[fw], l2 = loc[tw]; if (l2 != null) loc[fw] = l2; else delete loc[fw]; if (l1 != null) loc[tw] = l1; else delete loc[tw];
+    } else {
+      map[tw] = map[fw]; delete map[fw]; dur[tw] = mins(fw); if (loc[fw] != null) loc[tw] = loc[fw];
+    }
+    const avail = [...new Set([...(p.availableDays || []), tw])].sort((a, b) => a - b);
+    return { ...p, scheduleMap: map, durations: dur, dayLocation: loc, availableDays: avail };
+  };
+  const before = S.profiles.filter((v) => v.from < ws);
+  const after = S.profiles.filter((v) => v.from >= ws).map((v) => ({ ...v, profile: transform(v.profile) }));
+  if (!after.length || after[0].from !== ws) after.unshift({ from: ws, profile: transform(profileAt(ws)), savedAt: Date.now() });
+  const list = [...before, ...after];
+  // שינויים חד-פעמיים של השבוע בימים האלה כבר לא נחוצים
+  const o = { ...S.dayOverrides };
+  for (const d of weekDates(ws)) { const ov = o[d]; if (ov && ov.type !== 'skip') delete o[d]; }
+  S.dayOverrides = o; await db.kvSet('dayOverrides', o);
+  await setKV('profiles', list); S.profile = list[list.length - 1].profile;
+}
 
 // ---------- היסטוריית תרגיל ----------
 export function setsOfSession(id) { return S.sets.filter((s) => s.sessionId === id && !s._del).sort((a, b) => a.ts - b.ts); }
