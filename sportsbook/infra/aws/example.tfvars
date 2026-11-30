@@ -11,4 +11,4 @@ app_mode              = "demo"
 live_data_provider    = "demo" # sportradar אחרי חוזה ומפתחות
 odds_provider         = "demo"
 allowed_countries     = []      # למשל ["MT","GB"] — לפי הרישיון
-enable_shield_advanced = true
+enable_shield_advanced = false # להפעיל לפני כסף אמיתי — התחייבות לשנה, כ־$3,000 לחודש

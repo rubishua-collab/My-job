@@ -95,7 +95,7 @@ variable "allowed_countries" {
   default     = []
 }
 variable "enable_shield_advanced" {
-  description = "AWS Shield Advanced — הגנת DDoS מורחבת עם צוות תגובה 24/7 (מנוי שנתי, ראו COSTS.md)"
+  description = "AWS Shield Advanced — הגנת DDoS מורחבת עם צוות תגובה 24/7. מנוי בהתחייבות לשנה (כ־$3,000 לחודש). כבוי כברירת מחדל; להפעיל לפני כסף אמיתי ועומס גבוה (ראו COSTS.md)"
   type        = bool
-  default     = true
+  default     = false
 }

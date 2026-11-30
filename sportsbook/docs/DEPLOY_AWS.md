@@ -4,7 +4,7 @@
 
 ## ארכיטקטורה
 ```
-משתמשים ──► CloudFront (עולמי, HTTP/3, WebSocket) + AWS WAF + Shield Advanced
+משתמשים ──► CloudFront (עולמי, HTTP/3, WebSocket) + AWS WAF + Shield (Advanced — אופציונלי)
                  │
                  ▼  origin.<domain> — Route 53 failover (בדיקת בריאות כל 10 שניות)
    ┌───────────── אזור ראשי (eu-central-1, 3 אזורי זמינות) ─────────────┐      ┌──── אזור גיבוי (eu-west-1) ────┐
