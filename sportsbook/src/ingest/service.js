@@ -64,6 +64,7 @@ export async function startIngest() {
   }
   await pipeline.init();
   await provider.start();
+  (await import('../domain/health.js')).startClockMonitor('ingest');
   log(`שירות הקליטה פעיל — נתוני משחק: ${config.providers.liveData}, יחסים: ${config.providers.odds}`);
 
   // פקודות מהפאנל (ספק ההדגמה בלבד)

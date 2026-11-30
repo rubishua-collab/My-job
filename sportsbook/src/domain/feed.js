@@ -21,6 +21,9 @@ export function scoreKey(sport, s) {
   return `${s.home}:${s.away}`;
 }
 
+export const GOAL_TYPES = new Set(['goal', 'penalty_goal', 'own_goal', 'touchdown', 'field_goal']);
+// אירועים מהותיים — כאלה שעשויים להשפיע על יחסים ועל בחירות
+export const MATERIAL = new Set(['goal', 'penalty_goal', 'own_goal', 'penalty_awarded', 'red_card', 'yellow_red_card', 'touchdown', 'field_goal', 'score', 'point', 'game', 'set', 'goal_cancelled', 'var_check', 'var_decision']);
 const HOLDS = ['hold_bet_stop', 'hold_score', 'hold_feed', 'hold_provider', 'hold_manual'];
 // מצב השוק (active/suspended) מחושב בטריגר markets_status_trg מתוך סיבות ההשהיה החדשות
 const STATUS_SQL = `status = status`;
@@ -49,10 +52,17 @@ function matchView(m) {
   return { id: m.id, status: m.status, score: m.score, clock: m.clock, ld_updated_at: m.ld_updated_at, odds_updated_at: m.odds_updated_at, sync_state: m.sync_state, version: m.version };
 }
 
+const ORD = { 2: 'שני', 3: 'שלישי', 4: 'רביעי', 5: 'חמישי' };
 function eventText(type, teamHe, minute, data = {}) {
   const min = minute != null ? `, דקה ${minute}` : '';
   switch (type) {
-    case 'goal': return `שער ל${teamHe}${min}`;
+    case 'goal': return `${data.ordinal && data.ordinal > 1 ? (ORD[data.ordinal] ? `השער ה${ORD[data.ordinal]} של ${teamHe}` : `שער מס׳ ${data.ordinal} של ${teamHe}`) : `שער ל${teamHe}`}${min}`;
+    case 'penalty_goal': return `שער מפנדל ל${teamHe}${min}`;
+    case 'penalty_awarded': return `פנדל ל${teamHe}${min}`;
+    case 'var_check': return `בדיקת VAR${min}`;
+    case 'var_decision': return data.outcome === 'overturned' ? `החלטת VAR: השער של ${teamHe} נפסל${min}` : `החלטת VAR: השער של ${teamHe} אושר${min}`;
+    case 'time_correction': return 'תיקון זמן אירוע על ידי הספק';
+    case 'time_conflict': return `סתירה בזמן האירוע (${data.source || 'ספק נוסף'})`;
     case 'goal_cancelled': return `השער של ${teamHe} נפסל${data.reason ? ` (${data.reason})` : ''}${min}`;
     case 'yellow_card': return `כרטיס צהוב ל${teamHe}${min}`;
     case 'red_card': return `כרטיס אדום ל${teamHe}${min}`;
@@ -92,19 +102,61 @@ export async function applyLiveData(msg, meta = {}) {
       return { gap: true, match_id: m.id, from_seq: m.ld_seq, ld_id: m.ld_id };
     }
 
+    const touchedEvents = [];
     if (msg.kind === 'event' && msg.event_id) {
       const teamHe = msg.team === 'home' ? m.home_he : msg.team === 'away' ? m.away_he : '';
       const data = { ...(msg.data || {}) };
       if (msg.type === 'score_correction') { data.from = `${m.score.home}–${m.score.away}`; data.to = `${msg.score?.home}–${msg.score?.away}`; }
+      // זמן ההתרחשות במגרש לפי המקור המוסמך — לא שעת קבלת ההודעה. ספק שמוסר דקה בלבד → אין זמן מדויק.
+      const precision = msg.precision || (msg.occurred_at ? 's' : null);
+      const occurred = msg.occurred_at && precision !== 'min' ? String(msg.occurred_at) : null; // מחרוזת ISO — נשמר הדיוק המלא (מיקרו־שניות)
+      let ordinal = null;
+      if (GOAL_TYPES.has(msg.type) && msg.team) {
+        ordinal = (await c.query(`SELECT count(*)::int n FROM match_events WHERE match_id=$1 AND team=$2 AND type = ANY($3) AND NOT cancelled`, [m.id, msg.team, [...GOAL_TYPES]])).rows[0].n + 1;
+        data.ordinal = ordinal;
+      }
       const text = eventText(msg.type, teamHe, msg.minute, data);
       const ins = await c.query(
-        `INSERT INTO match_events(match_id, provider_event_id, seq, type, team, minute, text_he, data, provider_ts)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (match_id, provider_event_id) DO NOTHING RETURNING *`,
-        [m.id, msg.event_id, seq || null, msg.type, msg.team || null, msg.minute ?? null, text, data, msg.provider_ts ? new Date(msg.provider_ts) : null]);
+        `INSERT INTO match_events(match_id, provider_event_id, seq, type, team, minute, text_he, data, provider_ts, occurred_at, precision, uncertainty_ms, source, time_field, provider_entered_at, provider_sent_at, ordinal, ref_event_id, received_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18, to_timestamp($19/1000.0)) ON CONFLICT (match_id, provider_event_id) DO NOTHING RETURNING *`,
+        [m.id, msg.event_id, seq || null, msg.type, msg.team || null, msg.minute ?? null, text, data, msg.provider_ts ? new Date(msg.provider_ts) : null,
+         occurred, precision, msg.uncertainty_ms ?? (precision === 'ms' ? 0 : precision === 's' ? 500 : null), msg.source || null, msg.time_field || null,
+         msg.entered_at ? new Date(msg.entered_at) : null, msg.provider_ts ? new Date(msg.provider_ts) : null, ordinal, msg.ref_event_id || null, tRecv]);
       if (!ins.rowCount) return { duplicate: true, match_id: m.id };
       eventRow = ins.rows[0];
-      if (msg.type === 'goal_cancelled' && msg.ref_event_id) {
-        await c.query(`UPDATE match_events SET cancelled=true, text_he = text_he || ' — נפסל' WHERE match_id=$1 AND provider_event_id=$2`, [m.id, msg.ref_event_id]);
+      await c.query(`INSERT INTO event_versions(event_id, kind, occurred_at, precision, source, data) VALUES ($1,'original',$2,$3,$4,$5)`,
+        [eventRow.id, occurred, precision, msg.source || null, { minute: msg.minute ?? null, received_at: new Date(tRecv).toISOString() }]);
+      // מדד ספק: עיכוב מהתרחשות עד קליטה + האם הזמן מאומת
+      if (MATERIAL.has(msg.type)) {
+        await c.query(`INSERT INTO provider_samples(provider, league_id, match_id, kind, ms, verified) VALUES ($1,$2,$3,'event_latency',$4,$5)`,
+          [msg.source || 'unknown', m.league_id, m.id, occurred ? tRecv - new Date(occurred).getTime() : null, !!occurred]);
+      }
+      const refRow = msg.ref_event_id ? (await c.query(`SELECT * FROM match_events WHERE match_id=$1 AND provider_event_id=$2`, [m.id, msg.ref_event_id])).rows[0] : null;
+      if (refRow) {
+        if (msg.type === 'goal_cancelled' || (msg.type === 'var_decision' && data.outcome === 'overturned')) {
+          await c.query(`UPDATE match_events SET cancelled=true, var_state='overturned', text_he = text_he || ' — נפסל' WHERE id=$1`, [refRow.id]);
+          await c.query(`INSERT INTO event_versions(event_id, kind, data) VALUES ($1,'var_overturned',$2)`, [refRow.id, { by_event: eventRow.id, reason: data.reason || 'VAR' }]);
+          touchedEvents.push({ id: refRow.id, reason: `האירוע בוטל (${data.reason || 'VAR'})` });
+        } else if (msg.type === 'var_check') {
+          await c.query(`UPDATE match_events SET var_state='checking' WHERE id=$1`, [refRow.id]);
+          await c.query(`INSERT INTO event_versions(event_id, kind, data) VALUES ($1,'var_check',$2)`, [refRow.id, { by_event: eventRow.id }]);
+        } else if (msg.type === 'var_decision') {
+          await c.query(`UPDATE match_events SET var_state='confirmed' WHERE id=$1`, [refRow.id]);
+          await c.query(`INSERT INTO event_versions(event_id, kind, data) VALUES ($1,'var_confirmed',$2)`, [refRow.id, { by_event: eventRow.id }]);
+        } else if (msg.type === 'time_correction') {
+          const np = msg.precision || 's';
+          const no = msg.occurred_at && np !== 'min' ? String(msg.occurred_at) : null;
+          await c.query(`UPDATE match_events SET occurred_at=$2, precision=$3, uncertainty_ms=$4, source=coalesce($5, source) WHERE id=$1`, [refRow.id, no, np, msg.uncertainty_ms ?? (np === 'ms' ? 0 : 500), msg.source || null]);
+          await c.query(`INSERT INTO event_versions(event_id, kind, occurred_at, precision, source, data) VALUES ($1,'time_correction',$2,$3,$4,$5)`, [refRow.id, no, np, msg.source || null, { previous: refRow.occurred_at, by_event: eventRow.id }]);
+          await c.query(`INSERT INTO provider_samples(provider, league_id, match_id, kind) VALUES ($1,$2,$3,'correction')`, [msg.source || refRow.source || 'unknown', m.league_id, m.id]);
+          touchedEvents.push({ id: refRow.id, reason: 'הספק תיקן את זמן האירוע' });
+        } else if (msg.type === 'time_conflict') {
+          const conflict = { source: msg.source, occurred_at: msg.occurred_at, precision: msg.precision, at: new Date(tRecv).toISOString() };
+          await c.query(`UPDATE match_events SET conflict=$2 WHERE id=$1`, [refRow.id, conflict]);
+          await c.query(`INSERT INTO event_versions(event_id, kind, occurred_at, precision, source, data) VALUES ($1,'conflict',$2,$3,$4,$5)`, [refRow.id, msg.occurred_at ? new Date(msg.occurred_at) : null, msg.precision, msg.source, conflict]);
+          await c.query(`INSERT INTO provider_samples(provider, league_id, match_id, kind) VALUES ($1,$2,$3,'conflict')`, [msg.source || 'unknown', m.league_id, m.id]);
+          touchedEvents.push({ id: refRow.id, reason: 'סתירה בין ספקים בזמן האירוע' });
+        }
       }
     }
 
@@ -136,7 +188,7 @@ export async function applyLiveData(msg, meta = {}) {
     if (eventRow) out.event = { id: eventRow.id, type: eventRow.type, team: eventRow.team, minute: eventRow.minute, text_he: eventRow.text_he, ref: msg.ref_event_id || null };
     await publish(out, c);
     if (marketsOut) await publish({ t: 'markets', match_id: m.id, markets: marketsOut, t_recv: tRecv }, c);
-    return { applied: true, match_id: m.id, score_changed: scoreChanged };
+    return { applied: true, match_id: m.id, score_changed: scoreChanged, touchedEvents };
   });
 }
 
@@ -150,6 +202,7 @@ export async function applyOddsChange(msg, meta = {}) {
     // האם היחסים חושבו לפי התוצאה הנוכחית?
     const synced = !isLive || !msg.score || !SCORE_HOLD_SPORTS.has(m.sport) || scoreKey(m.sport, msg.score) === scoreKey(m.sport, m.score);
     const healthy = await feedsHealthy(c);
+    await c.query(`SELECT set_config('orbet.score_ctx', $1, true)`, [JSON.stringify(msg.score || null)]);
     const changedIds = [];
     let sort = 0;
     for (const mk of msg.markets || []) {
@@ -165,10 +218,11 @@ export async function applyOddsChange(msg, meta = {}) {
       // עדכון יחסים: כל שינוי מעלה את גרסת היחס (נבדקת בשליחת טופס)
       for (const o of mk.outcomes || []) {
         await c.query(
-          `INSERT INTO outcomes(market_id, key, name_he, odds, active) VALUES ($1,$2,$3,$4,$5)
+          `INSERT INTO outcomes(market_id, key, name_he, odds, active, published_at) VALUES ($1,$2,$3,$4,$5, clock_timestamp())
            ON CONFLICT (market_id, key) DO UPDATE SET
              prev_odds = CASE WHEN outcomes.odds <> EXCLUDED.odds THEN outcomes.odds ELSE outcomes.prev_odds END,
              odds_version = CASE WHEN outcomes.odds <> EXCLUDED.odds OR outcomes.active <> EXCLUDED.active THEN outcomes.odds_version + 1 ELSE outcomes.odds_version END,
+             published_at = CASE WHEN outcomes.odds <> EXCLUDED.odds OR outcomes.active <> EXCLUDED.active OR outcomes.published_at IS NULL THEN clock_timestamp() ELSE outcomes.published_at END,
              odds = EXCLUDED.odds, active = EXCLUDED.active, name_he = coalesce(EXCLUDED.name_he, outcomes.name_he)`,
           [r.id, o.key, o.name_he || o.key, o.odds, o.active !== false]);
       }
@@ -232,7 +286,7 @@ async function settlementCore(msg, kind) {
       if (kind === 'settle') {
         for (const [okey, result] of Object.entries(mk.results || {})) {
           await c.query('UPDATE outcomes SET result=$3 WHERE market_id=$1 AND key=$2', [market.id, okey, result]);
-          await c.query(`UPDATE ticket_selections ts SET result=$2 FROM outcomes o WHERE o.id=ts.outcome_id AND o.market_id=$1 AND o.key=$3`, [market.id, result, okey]);
+          await c.query(`UPDATE ticket_selections ts SET result=$2 FROM outcomes o WHERE o.id=ts.outcome_id AND o.market_id=$1 AND o.key=$3 AND NOT ts.void_override`, [market.id, result, okey]);
         }
         await c.query(`UPDATE markets SET status='settled', version=version+1, updated_at=now() WHERE id=$1`, [market.id]);
       } else if (kind === 'cancel') {
@@ -249,7 +303,7 @@ async function settlementCore(msg, kind) {
       } else {
         // rollback / rollback_cancel — ההכרעה המקורית נשמרת בטבלת settlements, כאן מחזירים למצב פתוח
         await c.query(`UPDATE outcomes SET result=NULL WHERE market_id=$1`, [market.id]);
-        await c.query(`UPDATE ticket_selections SET result=NULL WHERE market_id=$1`, [market.id]);
+        await c.query(`UPDATE ticket_selections SET result=NULL WHERE market_id=$1 AND NOT void_override`, [market.id]);
         await c.query(`UPDATE markets SET status='suspended', hold_provider=true, version=version+1, updated_at=now() WHERE id=$1`, [market.id]);
       }
       const tks = (await c.query(`SELECT DISTINCT ticket_id FROM ticket_selections WHERE market_id=$1`, [market.id])).rows;

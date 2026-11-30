@@ -1,11 +1,14 @@
-# אורבט — פריסה ל-AWS: ECS Fargate (API + שירות קליטה נפרד וקבוע), RDS PostgreSQL, ALB עם HTTPS לשני הדומיינים,
-# Route 53, ACM, Secrets Manager, CloudWatch (לוגים, מדדים והתראות), גיבויים עם שחזור לנקודת זמן.
-# הרצה: terraform init && terraform apply -var-file=prod.tfvars   (ראו example.tfvars)
+# אורבט — פריסת ייצור עולמית על AWS
+# • אזור ראשי על 3 אזורי זמינות + אזור גאוגרפי נוסף לגיבוי והתאוששות (warm standby)
+# • Aurora PostgreSQL Global Database: כותב אחד בכל רגע (האזור המשני לקריאה בלבד עד קידום) + שכבת סמכות באפליקציה (region_authority)
+# • CloudFront (הפצה עולמית, WebSocket) + AWS WAF + אופציה ל-Shield Advanced, הצפנה ב-KMS, סודות משוכפלים, גיבויים חוצי אזור
+# הרצה: terraform init && terraform plan -var-file=prod.tfvars   — ראו docs/DEPLOY_AWS.md
 
 terraform {
   required_version = ">= 1.6"
   required_providers {
-    aws = { source = "hashicorp/aws", version = "~> 5.60" }
+    aws    = { source = "hashicorp/aws", version = "~> 5.60" }
+    random = { source = "hashicorp/random", version = "~> 3.6" }
   }
 }
 
@@ -13,596 +16,445 @@ provider "aws" {
   region = var.region
   default_tags { tags = { Project = "orbet", Environment = var.environment } }
 }
+provider "aws" {
+  alias  = "dr"
+  region = var.dr_region
+  default_tags { tags = { Project = "orbet", Environment = var.environment, Role = "dr" } }
+}
+# CloudFront ו-WAF גלובליים מנוהלים מ-us-east-1
+provider "aws" {
+  alias  = "global"
+  region = "us-east-1"
+  default_tags { tags = { Project = "orbet", Environment = var.environment } }
+}
 
 locals {
   name        = "orbet-${var.environment}"
   admin_host  = "admin.${var.domain}"
-  azs         = slice(data.aws_availability_zones.available.names, 0, 2)
-  image       = "${aws_ecr_repository.app.repository_url}:${var.image_tag}"
+  origin_host = "origin.${var.domain}"
+  hosts       = [var.domain, "www.${var.domain}", local.admin_host]
 }
 
-data "aws_availability_zones" "available" { state = "available" }
-data "aws_caller_identity" "me" {}
-
-# ---------------- רשת ----------------
-resource "aws_vpc" "main" {
-  cidr_block           = "10.40.0.0/16"
-  enable_dns_hostnames = true
-  tags                 = { Name = local.name }
+# ---------------- הצפנה ----------------
+resource "aws_kms_key" "primary" {
+  description         = "${local.name} primary"
+  enable_key_rotation = true
+  multi_region        = true
 }
-resource "aws_internet_gateway" "igw" { vpc_id = aws_vpc.main.id }
-
-resource "aws_subnet" "public" {
-  count                   = 2
-  vpc_id                  = aws_vpc.main.id
-  cidr_block              = cidrsubnet(aws_vpc.main.cidr_block, 8, count.index)
-  availability_zone       = local.azs[count.index]
-  map_public_ip_on_launch = true
-  tags                    = { Name = "${local.name}-public-${count.index}" }
-}
-resource "aws_subnet" "private" {
-  count             = 2
-  vpc_id            = aws_vpc.main.id
-  cidr_block        = cidrsubnet(aws_vpc.main.cidr_block, 8, count.index + 10)
-  availability_zone = local.azs[count.index]
-  tags              = { Name = "${local.name}-private-${count.index}" }
-}
-resource "aws_route_table" "public" {
-  vpc_id = aws_vpc.main.id
-  route {
-    cidr_block = "0.0.0.0/0"
-    gateway_id = aws_internet_gateway.igw.id
-  }
-}
-resource "aws_route_table_association" "public" {
-  count          = 2
-  subnet_id      = aws_subnet.public[count.index].id
-  route_table_id = aws_route_table.public.id
-}
-# NAT עם כתובת קבועה — Sportradar עשויה לדרוש רישום IP יוצא קבוע (whitelist)
-resource "aws_eip" "nat" { domain = "vpc" }
-resource "aws_nat_gateway" "nat" {
-  allocation_id = aws_eip.nat.id
-  subnet_id     = aws_subnet.public[0].id
-}
-resource "aws_route_table" "private" {
-  vpc_id = aws_vpc.main.id
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.nat.id
-  }
-}
-resource "aws_route_table_association" "private" {
-  count          = 2
-  subnet_id      = aws_subnet.private[count.index].id
-  route_table_id = aws_route_table.private.id
+resource "aws_kms_replica_key" "dr" {
+  provider        = aws.dr
+  description     = "${local.name} dr replica"
+  primary_key_arn = aws_kms_key.primary.arn
 }
 
-# ---------------- קבוצות אבטחה ----------------
-resource "aws_security_group" "alb" {
-  name   = "${local.name}-alb"
-  vpc_id = aws_vpc.main.id
-  ingress {
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-  ingress {
-    from_port   = 80
-    to_port     = 80
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+# ---------------- סודות: נשמרים בשרת בלבד, משוכפלים לאזור הגיבוי ----------------
+resource "aws_secretsmanager_secret" "app" {
+  name       = "${local.name}/app"
+  kms_key_id = aws_kms_key.primary.arn
+  replica {
+    region     = var.dr_region
+    kms_key_id = aws_kms_replica_key.dr.arn
   }
 }
-resource "aws_security_group" "app" {
-  name   = "${local.name}-app"
-  vpc_id = aws_vpc.main.id
-  ingress {
-    from_port       = 8080
-    to_port         = 8080
-    protocol        = "tcp"
-    security_groups = [aws_security_group.alb.id]
-  }
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+# הערכים מוזנים ידנית (לא ב-Terraform): OWNER_PASSWORD, SR_UOF_TOKEN, SR_UOF_BOOKMAKER_ID, SR_LD_USER, SR_LD_PASS
+resource "aws_secretsmanager_secret" "db" {
+  name       = "${local.name}/db"
+  kms_key_id = aws_kms_key.primary.arn
+  replica {
+    region     = var.dr_region
+    kms_key_id = aws_kms_replica_key.dr.arn
   }
 }
-resource "aws_security_group" "db" {
-  name   = "${local.name}-db"
-  vpc_id = aws_vpc.main.id
-  ingress {
-    from_port       = 5432
-    to_port         = 5432
-    protocol        = "tcp"
-    security_groups = [aws_security_group.app.id]
-  }
+resource "random_password" "db" {
+  length  = 32
+  special = false
+}
+resource "aws_secretsmanager_secret_version" "db" {
+  secret_id     = aws_secretsmanager_secret.db.id
+  secret_string = jsonencode({ username = "orbet", password = random_password.db.result })
 }
 
-# ---------------- מסד נתונים: RDS PostgreSQL ----------------
-resource "aws_db_subnet_group" "db" {
-  name       = local.name
-  subnet_ids = aws_subnet.private[*].id
-}
-resource "aws_db_parameter_group" "pg" {
-  name   = "${local.name}-pg16"
-  family = "postgres16"
-  parameter {
-    name  = "log_min_duration_statement"
-    value = "500"
-  }
-}
-resource "aws_db_instance" "db" {
-  identifier                   = local.name
-  engine                       = "postgres"
-  engine_version               = "16"
-  instance_class               = var.db_instance_class
-  allocated_storage            = var.db_storage_gb
-  max_allocated_storage        = var.db_storage_gb * 4
-  storage_type                 = "gp3"
-  storage_encrypted            = true
-  db_name                      = "orbet"
-  username                     = "orbet"
-  manage_master_user_password  = true # הסיסמה נשמרת ומתחלפת ב-Secrets Manager
-  multi_az                     = var.db_multi_az
-  db_subnet_group_name         = aws_db_subnet_group.db.name
-  vpc_security_group_ids       = [aws_security_group.db.id]
-  parameter_group_name         = aws_db_parameter_group.pg.name
-  backup_retention_period      = var.db_backup_days # גיבוי יומי + שחזור לכל נקודת זמן בתקופה
-  backup_window                = "01:00-02:00"
-  maintenance_window           = "Mon:02:30-Mon:03:30"
-  copy_tags_to_snapshot        = true
-  deletion_protection          = true
-  skip_final_snapshot          = false
-  final_snapshot_identifier    = "${local.name}-final"
-  performance_insights_enabled = true
-  auto_minor_version_upgrade   = true
-}
-
-# ---------------- סודות (מפתחות הספק נשמרים בשרת בלבד) ----------------
-resource "aws_secretsmanager_secret" "app" { name = "${local.name}/app" }
-# הערכים מוזנים ידנית בקונסולה / CLI — לא נשמרים ב-Terraform:
-# { "OWNER_PASSWORD": "...", "SR_UOF_TOKEN": "...", "SR_UOF_BOOKMAKER_ID": "...", "SR_LD_USER": "...", "SR_LD_PASS": "..." }
-
-# ---------------- קונטיינרים ----------------
-resource "aws_ecr_repository" "app" {
-  name                 = local.name
-  image_tag_mutability = "IMMUTABLE"
-  image_scanning_configuration { scan_on_push = true }
-}
-resource "aws_ecs_cluster" "main" {
-  name = local.name
-  setting {
-    name  = "containerInsights"
-    value = "enabled"
-  }
-}
-resource "aws_cloudwatch_log_group" "api" {
-  name              = "/orbet/${var.environment}/api"
-  retention_in_days = 30
-}
-resource "aws_cloudwatch_log_group" "ingest" {
-  name              = "/orbet/${var.environment}/ingest"
-  retention_in_days = 30
-}
-
-data "aws_iam_policy_document" "ecs_assume" {
-  statement {
-    actions = ["sts:AssumeRole"]
-    principals {
-      type        = "Service"
-      identifiers = ["ecs-tasks.amazonaws.com"]
+# ---------------- מאגר תמונות עם שכפול לאזור הגיבוי ----------------
+resource "aws_ecr_replication_configuration" "repl" {
+  replication_configuration {
+    rule {
+      destination {
+        region      = var.dr_region
+        registry_id = data.aws_caller_identity.me.account_id
+      }
     }
   }
 }
-resource "aws_iam_role" "exec" {
-  name               = "${local.name}-exec"
-  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
-}
-resource "aws_iam_role_policy_attachment" "exec" {
-  role       = aws_iam_role.exec.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
-}
-resource "aws_iam_role_policy" "exec_secrets" {
-  role = aws_iam_role.exec.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{ Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = [aws_secretsmanager_secret.app.arn, aws_db_instance.db.master_user_secret[0].secret_arn] }]
-  })
-}
-resource "aws_iam_role" "task" {
-  name               = "${local.name}-task"
-  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
-}
+data "aws_caller_identity" "me" {}
 
-locals {
-  db_secret = aws_db_instance.db.master_user_secret[0].secret_arn
-  common_env = [
-    { name = "APP_MODE", value = var.app_mode },
-    { name = "PLAYER_HOST", value = var.domain },
-    { name = "ADMIN_HOST", value = local.admin_host },
-    { name = "COOKIE_SECURE", value = "1" },
-    { name = "PGHOST", value = aws_db_instance.db.address },
-    { name = "PGDATABASE", value = "orbet" },
-    { name = "PGSSLMODE", value = "require" },
-    { name = "LIVE_DATA_PROVIDER", value = var.live_data_provider },
-    { name = "ODDS_PROVIDER", value = var.odds_provider },
-    { name = "SR_UOF_HOST", value = var.sr_uof_host },
-    { name = "SR_UOF_API_HOST", value = var.sr_uof_api_host },
-    { name = "SR_LD_HOST", value = var.sr_ld_host },
-  ]
-  common_secrets = [
-    { name = "PGUSER", valueFrom = "${local.db_secret}:username::" },
-    { name = "PGPASSWORD", valueFrom = "${local.db_secret}:password::" },
-    { name = "OWNER_PASSWORD", valueFrom = "${aws_secretsmanager_secret.app.arn}:OWNER_PASSWORD::" },
-  ]
-  sr_secrets = [
-    { name = "SR_UOF_TOKEN", valueFrom = "${aws_secretsmanager_secret.app.arn}:SR_UOF_TOKEN::" },
-    { name = "SR_UOF_BOOKMAKER_ID", valueFrom = "${aws_secretsmanager_secret.app.arn}:SR_UOF_BOOKMAKER_ID::" },
-    { name = "SR_LD_USER", valueFrom = "${aws_secretsmanager_secret.app.arn}:SR_LD_USER::" },
-    { name = "SR_LD_PASS", valueFrom = "${aws_secretsmanager_secret.app.arn}:SR_LD_PASS::" },
-  ]
-}
-
-resource "aws_ecs_task_definition" "api" {
-  family                   = "${local.name}-api"
-  requires_compatibilities = ["FARGATE"]
-  network_mode             = "awsvpc"
-  cpu                      = var.api_cpu
-  memory                   = var.api_memory
-  execution_role_arn       = aws_iam_role.exec.arn
-  task_role_arn            = aws_iam_role.task.arn
-  runtime_platform {
-    cpu_architecture        = "ARM64"
-    operating_system_family = "LINUX"
-  }
-  container_definitions = jsonencode([{
-    name         = "api"
-    image        = local.image
-    command      = ["node", "src/api/server.js"]
-    essential    = true
-    portMappings = [{ containerPort = 8080, protocol = "tcp" }]
-    environment  = concat(local.common_env, [{ name = "PORT", value = "8080" }])
-    secrets      = local.common_secrets
-    healthCheck  = { command = ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"], interval = 15, timeout = 5, retries = 3 }
-    logConfiguration = { logDriver = "awslogs", options = { awslogs-group = aws_cloudwatch_log_group.api.name, awslogs-region = var.region, awslogs-stream-prefix = "api" } }
-  }])
-}
-
-resource "aws_ecs_task_definition" "ingest" {
-  family                   = "${local.name}-ingest"
-  requires_compatibilities = ["FARGATE"]
-  network_mode             = "awsvpc"
-  cpu                      = var.ingest_cpu
-  memory                   = var.ingest_memory
-  execution_role_arn       = aws_iam_role.exec.arn
-  task_role_arn            = aws_iam_role.task.arn
-  runtime_platform {
-    cpu_architecture        = "ARM64"
-    operating_system_family = "LINUX"
-  }
-  container_definitions = jsonencode([{
-    name        = "ingest"
-    image       = local.image
-    command     = ["node", "src/ingest/service.js"]
-    essential   = true
-    environment = concat(local.common_env, [{ name = "INGEST_HEALTH_PORT", value = "8090" }])
-    secrets     = concat(local.common_secrets, var.odds_provider == "sportradar" ? local.sr_secrets : [])
-    healthCheck = { command = ["CMD-SHELL", "wget -qO- http://localhost:8090/ || exit 1"], interval = 20, timeout = 5, retries = 3, startPeriod = 60 }
-    logConfiguration = { logDriver = "awslogs", options = { awslogs-group = aws_cloudwatch_log_group.ingest.name, awslogs-region = var.region, awslogs-stream-prefix = "ingest" } }
-  }])
-}
-
-# ---------------- איזון עומסים, HTTPS ודומיינים ----------------
-resource "aws_lb" "main" {
-  name               = local.name
-  load_balancer_type = "application"
-  security_groups    = [aws_security_group.alb.id]
-  subnets            = aws_subnet.public[*].id
-  idle_timeout       = 120 # חיבורי WebSocket ארוכים
-  drop_invalid_header_fields = true
-}
-resource "aws_lb_target_group" "api" {
-  name                 = "${local.name}-api"
-  port                 = 8080
-  protocol             = "HTTP"
-  target_type          = "ip"
-  vpc_id               = aws_vpc.main.id
-  deregistration_delay = 30
-  health_check {
-    path    = "/healthz"
-    matcher = "200"
-  }
-}
-
-data "aws_route53_zone" "zone" {
-  count = var.create_dns_zone ? 0 : 1
-  name  = var.domain
-}
+# ---------------- DNS ותעודות ----------------
 resource "aws_route53_zone" "zone" {
   count = var.create_dns_zone ? 1 : 0
   name  = var.domain
 }
+data "aws_route53_zone" "zone" {
+  count = var.create_dns_zone ? 0 : 1
+  name  = var.domain
+}
 locals { zone_id = var.create_dns_zone ? aws_route53_zone.zone[0].zone_id : data.aws_route53_zone.zone[0].zone_id }
 
-resource "aws_acm_certificate" "cert" {
-  domain_name               = var.domain
-  subject_alternative_names = [local.admin_host, "www.${var.domain}"]
-  validation_method         = "DNS"
-  lifecycle { create_before_destroy = true }
+module "cert_primary" {
+  source  = "./modules/cert"
+  domain  = var.domain
+  names   = concat(local.hosts, [local.origin_host])
+  zone_id = local.zone_id
 }
-resource "aws_route53_record" "cert" {
-  for_each = { for o in aws_acm_certificate.cert.domain_validation_options : o.domain_name => o }
-  zone_id  = local.zone_id
-  name     = each.value.resource_record_name
-  type     = each.value.resource_record_type
-  records  = [each.value.resource_record_value]
-  ttl      = 300
+module "cert_dr" {
+  source    = "./modules/cert"
+  providers = { aws = aws.dr }
+  domain    = var.domain
+  names     = concat(local.hosts, [local.origin_host])
+  zone_id   = local.zone_id
 }
-resource "aws_acm_certificate_validation" "cert" {
-  certificate_arn         = aws_acm_certificate.cert.arn
-  validation_record_fqdns = [for r in aws_route53_record.cert : r.fqdn]
+module "cert_cf" {
+  source    = "./modules/cert"
+  providers = { aws = aws.global }
+  domain    = var.domain
+  names     = local.hosts
+  zone_id   = local.zone_id
 }
 
-resource "aws_lb_listener" "http" {
-  load_balancer_arn = aws_lb.main.arn
-  port              = 80
-  protocol          = "HTTP"
-  default_action {
-    type = "redirect"
-    redirect {
-      port        = "443"
-      protocol    = "HTTPS"
-      status_code = "HTTP_301"
+# ---------------- אזורים ----------------
+module "primary" {
+  source                 = "./modules/region"
+  role                   = "primary"
+  region_name            = var.region
+  environment            = var.environment
+  cidr                   = "10.40.0.0/16"
+  domain                 = var.domain
+  image                  = "${var.ecr_repository_url}:${var.image_tag}"
+  app_mode               = var.app_mode
+  alb_certificate_arn    = module.cert_primary.arn
+  kms_key_arn            = aws_kms_key.primary.arn
+  app_secret_arn         = aws_secretsmanager_secret.app.arn
+  db_secret_arn          = aws_secretsmanager_secret.db.arn
+  db_endpoint            = aws_rds_cluster.primary.endpoint
+  alert_email            = var.alert_email
+  live_data_provider     = var.live_data_provider
+  odds_provider          = var.odds_provider
+  sr_uof_host            = var.sr_uof_host
+  sr_uof_api_host        = var.sr_uof_api_host
+  sr_ld_host             = var.sr_ld_host
+  api_cpu                = var.api_cpu
+  api_memory             = var.api_memory
+  api_min_tasks          = var.api_min_tasks
+  api_max_tasks          = var.api_max_tasks
+  ingest_cpu             = var.ingest_cpu
+  ingest_memory          = var.ingest_memory
+  ingest_tasks           = 2
+  feed_lag_alarm_seconds = var.feed_lag_alarm_seconds
+}
+
+# אזור גיבוי: מוכן ופועל במינימום (API אחד, ללא קליטה). בזמן מעבר — מגדילים, מקדמים את המסד ומעבירים סמכות.
+module "dr" {
+  source                 = "./modules/region"
+  providers              = { aws = aws.dr }
+  role                   = "dr"
+  region_name            = var.dr_region
+  environment            = var.environment
+  cidr                   = "10.50.0.0/16"
+  domain                 = var.domain
+  image                  = "${var.ecr_repository_url_dr}:${var.image_tag}"
+  app_mode               = var.app_mode
+  alb_certificate_arn    = module.cert_dr.arn
+  kms_key_arn            = aws_kms_replica_key.dr.arn
+  app_secret_arn         = replace(aws_secretsmanager_secret.app.arn, var.region, var.dr_region)
+  db_secret_arn          = replace(aws_secretsmanager_secret.db.arn, var.region, var.dr_region)
+  db_endpoint            = aws_rds_cluster.dr.endpoint
+  alert_email            = var.alert_email
+  live_data_provider     = var.live_data_provider
+  odds_provider          = var.odds_provider
+  sr_uof_host            = var.sr_uof_host
+  sr_uof_api_host        = var.sr_uof_api_host
+  sr_ld_host             = var.sr_ld_host
+  api_cpu                = var.api_cpu
+  api_memory             = var.api_memory
+  api_min_tasks          = 1
+  api_max_tasks          = var.api_max_tasks
+  ingest_cpu             = var.ingest_cpu
+  ingest_memory          = var.ingest_memory
+  ingest_tasks           = 0
+  feed_lag_alarm_seconds = var.feed_lag_alarm_seconds
+}
+
+# ---------------- מסד נתונים: Aurora PostgreSQL Global Database ----------------
+resource "aws_rds_global_cluster" "main" {
+  global_cluster_identifier = local.name
+  engine                    = "aurora-postgresql"
+  engine_version            = var.aurora_version
+  database_name             = "orbet"
+  storage_encrypted         = true
+  deletion_protection       = true
+}
+resource "aws_rds_cluster" "primary" {
+  cluster_identifier              = "${local.name}-primary"
+  global_cluster_identifier       = aws_rds_global_cluster.main.id
+  engine                          = aws_rds_global_cluster.main.engine
+  engine_version                  = aws_rds_global_cluster.main.engine_version
+  master_username                 = "orbet"
+  master_password                 = random_password.db.result
+  db_subnet_group_name            = module.primary.db_subnet_group
+  vpc_security_group_ids          = [module.primary.db_sg]
+  kms_key_id                      = aws_kms_key.primary.arn
+  storage_encrypted               = true
+  backup_retention_period         = 35 # שחזור לכל שנייה ב-35 הימים האחרונים
+  preferred_backup_window         = "01:00-02:00"
+  copy_tags_to_snapshot           = true
+  deletion_protection             = true
+  skip_final_snapshot             = false
+  final_snapshot_identifier       = "${local.name}-final"
+  enabled_cloudwatch_logs_exports = ["postgresql"]
+}
+# כותב + קורא בשני אזורי זמינות שונים (מעבר אוטומטי תוך כדקה בנפילת אזור זמינות)
+resource "aws_rds_cluster_instance" "primary" {
+  count                        = 2
+  identifier                   = "${local.name}-primary-${count.index}"
+  cluster_identifier           = aws_rds_cluster.primary.id
+  instance_class               = var.db_instance_class
+  engine                       = aws_rds_cluster.primary.engine
+  engine_version               = aws_rds_cluster.primary.engine_version
+  performance_insights_enabled = true
+  auto_minor_version_upgrade   = true
+}
+resource "aws_rds_cluster" "dr" {
+  provider                  = aws.dr
+  cluster_identifier        = "${local.name}-dr"
+  global_cluster_identifier = aws_rds_global_cluster.main.id
+  engine                    = aws_rds_global_cluster.main.engine
+  engine_version            = aws_rds_global_cluster.main.engine_version
+  db_subnet_group_name      = module.dr.db_subnet_group
+  vpc_security_group_ids    = [module.dr.db_sg]
+  kms_key_id                = aws_kms_replica_key.dr.arn
+  storage_encrypted         = true
+  deletion_protection       = true
+  skip_final_snapshot       = false
+  final_snapshot_identifier = "${local.name}-dr-final"
+  depends_on                = [aws_rds_cluster_instance.primary]
+  lifecycle { ignore_changes = [replication_source_identifier, global_cluster_identifier] }
+}
+resource "aws_rds_cluster_instance" "dr" {
+  provider           = aws.dr
+  identifier         = "${local.name}-dr-0"
+  cluster_identifier = aws_rds_cluster.dr.id
+  instance_class     = var.db_instance_class
+  engine             = aws_rds_cluster.dr.engine
+  engine_version     = aws_rds_cluster.dr.engine_version
+}
+
+# ---------------- גיבויים חוצי אזור (AWS Backup) ----------------
+resource "aws_backup_vault" "primary" {
+  name        = "${local.name}-vault"
+  kms_key_arn = aws_kms_key.primary.arn
+}
+resource "aws_backup_vault" "dr" {
+  provider    = aws.dr
+  name        = "${local.name}-vault-dr"
+  kms_key_arn = aws_kms_replica_key.dr.arn
+}
+resource "aws_backup_plan" "main" {
+  name = "${local.name}-plan"
+  rule {
+    rule_name         = "daily"
+    target_vault_name = aws_backup_vault.primary.name
+    schedule          = "cron(0 2 * * ? *)"
+    lifecycle { delete_after = 90 }
+    copy_action {
+      destination_vault_arn = aws_backup_vault.dr.arn
+      lifecycle { delete_after = 90 }
+    }
+  }
+  rule {
+    rule_name         = "monthly"
+    target_vault_name = aws_backup_vault.primary.name
+    schedule          = "cron(0 3 1 * ? *)"
+    lifecycle { delete_after = 2555 } # 7 שנים — לפי דרישות שמירת רשומות של הרגולטור
+    copy_action {
+      destination_vault_arn = aws_backup_vault.dr.arn
+      lifecycle { delete_after = 2555 }
     }
   }
 }
-resource "aws_lb_listener" "https" {
-  load_balancer_arn = aws_lb.main.arn
+resource "aws_iam_role" "backup" {
+  name = "${local.name}-backup"
+  assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Principal = { Service = "backup.amazonaws.com" }, Action = "sts:AssumeRole" }] })
+}
+resource "aws_iam_role_policy_attachment" "backup" {
+  role       = aws_iam_role.backup.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup"
+}
+resource "aws_backup_selection" "db" {
+  name         = "${local.name}-db"
+  plan_id      = aws_backup_plan.main.id
+  iam_role_arn = aws_iam_role.backup.arn
+  resources    = [aws_rds_cluster.primary.arn]
+}
+
+# ---------------- מקור עם מעבר אוטומטי (Route 53 failover) ----------------
+resource "aws_route53_health_check" "primary" {
+  fqdn              = module.primary.alb_dns
   port              = 443
-  protocol          = "HTTPS"
-  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
-  certificate_arn   = aws_acm_certificate_validation.cert.certificate_arn
+  type              = "HTTPS"
+  resource_path     = "/healthz"
+  failure_threshold = 3
+  request_interval  = 10
+}
+resource "aws_route53_record" "origin_primary" {
+  zone_id         = local.zone_id
+  name            = local.origin_host
+  type            = "A"
+  set_identifier  = "primary"
+  health_check_id = aws_route53_health_check.primary.id
+  failover_routing_policy { type = "PRIMARY" }
+  alias {
+    name                   = module.primary.alb_dns
+    zone_id                = module.primary.alb_zone_id
+    evaluate_target_health = true
+  }
+}
+resource "aws_route53_record" "origin_dr" {
+  zone_id        = local.zone_id
+  name           = local.origin_host
+  type           = "A"
+  set_identifier = "dr"
+  failover_routing_policy { type = "SECONDARY" }
+  alias {
+    name                   = module.dr.alb_dns
+    zone_id                = module.dr.alb_zone_id
+    evaluate_target_health = true
+  }
+}
+
+# ---------------- WAF והגנה מעומסים ומתקפות ----------------
+resource "aws_wafv2_web_acl" "main" {
+  provider = aws.global
+  name     = local.name
+  scope    = "CLOUDFRONT"
   default_action {
-    type = "fixed-response"
-    fixed_response {
-      content_type = "text/plain"
-      message_body = "not found"
-      status_code  = "404"
+    allow {}
+  }
+  rule {
+    name     = "rate-limit"
+    priority = 1
+    action {
+      block {}
+    }
+    statement {
+      rate_based_statement {
+        limit              = var.waf_rate_limit
+        aggregate_key_type = "IP"
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "rate"
+      sampled_requests_enabled   = true
     }
   }
-}
-# שני הדומיינים — אותו שירות; האפליקציה מפרידה לפי Host (שחקנים / ניהול)
-resource "aws_lb_listener_rule" "hosts" {
-  listener_arn = aws_lb_listener.https.arn
-  priority     = 10
-  action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.api.arn
+  dynamic "rule" {
+    for_each = { common = "AWSManagedRulesCommonRuleSet", badinputs = "AWSManagedRulesKnownBadInputsRuleSet", iprep = "AWSManagedRulesAmazonIpReputationList", anon = "AWSManagedRulesAnonymousIpList" }
+    content {
+      name     = rule.key
+      priority = 10 + index(["common", "badinputs", "iprep", "anon"], rule.key)
+      override_action {
+        none {}
+      }
+      statement {
+        managed_rule_group_statement {
+          vendor_name = "AWS"
+          name        = rule.value
+        }
+      }
+      visibility_config {
+        cloudwatch_metrics_enabled = true
+        metric_name                = rule.key
+        sampled_requests_enabled   = true
+      }
+    }
   }
-  condition {
-    host_header { values = [var.domain, "www.${var.domain}", local.admin_host] }
+  visibility_config {
+    cloudwatch_metrics_enabled = true
+    metric_name                = local.name
+    sampled_requests_enabled   = true
   }
 }
 
-resource "aws_route53_record" "apex" {
-  zone_id = local.zone_id
-  name    = var.domain
-  type    = "A"
+# ---------------- CloudFront: הפצה עולמית (גם WebSocket) ----------------
+data "aws_cloudfront_cache_policy" "disabled" { name = "Managed-CachingDisabled" }
+data "aws_cloudfront_cache_policy" "optimized" { name = "Managed-CachingOptimized" }
+data "aws_cloudfront_origin_request_policy" "all_viewer" { name = "Managed-AllViewer" }
+resource "aws_cloudfront_distribution" "main" {
+  provider        = aws.global
+  enabled         = true
+  aliases         = local.hosts
+  web_acl_id      = aws_wafv2_web_acl.main.arn
+  price_class     = "PriceClass_All"
+  http_version    = "http2and3"
+  is_ipv6_enabled = true
+  origin {
+    domain_name = local.origin_host
+    origin_id   = "app"
+    custom_origin_config {
+      http_port                = 80
+      https_port               = 443
+      origin_protocol_policy   = "https-only"
+      origin_ssl_protocols     = ["TLSv1.2"]
+      origin_read_timeout      = 60
+      origin_keepalive_timeout = 60
+    }
+  }
+  # ברירת מחדל: ללא מטמון, כל הכותרות (כולל Host — להפרדת אתר/פאנל) מועברות; WebSocket נתמך
+  default_cache_behavior {
+    target_origin_id         = "app"
+    viewer_protocol_policy   = "redirect-to-https"
+    allowed_methods          = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+    cached_methods           = ["GET", "HEAD"]
+    cache_policy_id          = data.aws_cloudfront_cache_policy.disabled.id
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer.id
+    compress                 = true
+  }
+  ordered_cache_behavior {
+    path_pattern             = "/flags/*"
+    target_origin_id         = "app"
+    viewer_protocol_policy   = "redirect-to-https"
+    allowed_methods          = ["GET", "HEAD"]
+    cached_methods           = ["GET", "HEAD"]
+    cache_policy_id          = data.aws_cloudfront_cache_policy.optimized.id
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer.id
+    compress                 = true
+  }
+  restrictions {
+    geo_restriction {
+      # אזורי השירות המורשים בלבד (בנוסף לבדיקת המיקום באפליקציה)
+      restriction_type = length(var.allowed_countries) > 0 ? "whitelist" : "none"
+      locations        = var.allowed_countries
+    }
+  }
+  viewer_certificate {
+    acm_certificate_arn      = module.cert_cf.arn
+    ssl_support_method       = "sni-only"
+    minimum_protocol_version = "TLSv1.2_2021"
+  }
+}
+resource "aws_shield_protection" "cf" {
+  count        = var.enable_shield_advanced ? 1 : 0
+  provider     = aws.global
+  name         = "${local.name}-cf"
+  resource_arn = aws_cloudfront_distribution.main.arn
+}
+
+resource "aws_route53_record" "public" {
+  for_each = toset(local.hosts)
+  zone_id  = local.zone_id
+  name     = each.value
+  type     = "A"
   alias {
-    name                   = aws_lb.main.dns_name
-    zone_id                = aws_lb.main.zone_id
-    evaluate_target_health = true
+    name                   = aws_cloudfront_distribution.main.domain_name
+    zone_id                = aws_cloudfront_distribution.main.hosted_zone_id
+    evaluate_target_health = false
   }
-}
-resource "aws_route53_record" "www" {
-  zone_id = local.zone_id
-  name    = "www.${var.domain}"
-  type    = "A"
-  alias {
-    name                   = aws_lb.main.dns_name
-    zone_id                = aws_lb.main.zone_id
-    evaluate_target_health = true
-  }
-}
-resource "aws_route53_record" "admin" {
-  zone_id = local.zone_id
-  name    = local.admin_host
-  type    = "A"
-  alias {
-    name                   = aws_lb.main.dns_name
-    zone_id                = aws_lb.main.zone_id
-    evaluate_target_health = true
-  }
-}
-
-# ---------------- שירותי ECS ----------------
-resource "aws_ecs_service" "api" {
-  name                              = "api"
-  cluster                           = aws_ecs_cluster.main.id
-  task_definition                   = aws_ecs_task_definition.api.arn
-  desired_count                     = var.api_min_tasks
-  launch_type                       = "FARGATE"
-  health_check_grace_period_seconds = 30
-  network_configuration {
-    subnets         = aws_subnet.private[*].id
-    security_groups = [aws_security_group.app.id]
-  }
-  load_balancer {
-    target_group_arn = aws_lb_target_group.api.arn
-    container_name   = "api"
-    container_port   = 8080
-  }
-  deployment_circuit_breaker {
-    enable   = true
-    rollback = true
-  }
-  lifecycle { ignore_changes = [desired_count] }
-  depends_on = [aws_lb_listener.https]
-}
-
-# שירות הקליטה: קבוע, לא תלוי במשתמשים. מופע פעיל אחד (נעילת מנהיג במסד); בעדכון גרסה — עוצר ואז מפעיל
-resource "aws_ecs_service" "ingest" {
-  name                               = "ingest"
-  cluster                            = aws_ecs_cluster.main.id
-  task_definition                    = aws_ecs_task_definition.ingest.arn
-  desired_count                      = 1
-  launch_type                        = "FARGATE"
-  deployment_minimum_healthy_percent = 0
-  deployment_maximum_percent         = 100
-  network_configuration {
-    subnets         = aws_subnet.private[*].id
-    security_groups = [aws_security_group.app.id]
-  }
-  deployment_circuit_breaker {
-    enable   = true
-    rollback = true
-  }
-}
-
-# הרחבה אוטומטית של ה-API בעומס (משחק גדול)
-resource "aws_appautoscaling_target" "api" {
-  service_namespace  = "ecs"
-  resource_id        = "service/${aws_ecs_cluster.main.name}/${aws_ecs_service.api.name}"
-  scalable_dimension = "ecs:service:DesiredCount"
-  min_capacity       = var.api_min_tasks
-  max_capacity       = var.api_max_tasks
-}
-resource "aws_appautoscaling_policy" "api_cpu" {
-  name               = "${local.name}-api-cpu"
-  policy_type        = "TargetTrackingScaling"
-  service_namespace  = aws_appautoscaling_target.api.service_namespace
-  resource_id        = aws_appautoscaling_target.api.resource_id
-  scalable_dimension = aws_appautoscaling_target.api.scalable_dimension
-  target_tracking_scaling_policy_configuration {
-    target_value       = 50
-    scale_in_cooldown  = 300
-    scale_out_cooldown = 60
-    predefined_metric_specification { predefined_metric_type = "ECSServiceAverageCPUUtilization" }
-  }
-}
-
-# ---------------- ניטור והתראות ----------------
-resource "aws_sns_topic" "alerts" { name = "${local.name}-alerts" }
-resource "aws_sns_topic_subscription" "email" {
-  topic_arn = aws_sns_topic.alerts.arn
-  protocol  = "email"
-  endpoint  = var.alert_email
-}
-
-# עיכוב בעדכונים / ניתוק לכל חיבור בנפרד
-resource "aws_cloudwatch_metric_alarm" "feed_lag" {
-  for_each            = toset(["live_data", "odds"])
-  alarm_name          = "${local.name}-feed-lag-${each.key}"
-  alarm_description   = "חיבור ${each.key}: לא התקבלו הודעות מעל ${var.feed_lag_alarm_seconds} שניות"
-  namespace           = "Orbet/Ingest"
-  metric_name         = "FeedLagSeconds"
-  dimensions          = { Feed = each.key }
-  statistic           = "Maximum"
-  period              = 60
-  evaluation_periods  = 1
-  threshold           = var.feed_lag_alarm_seconds
-  comparison_operator = "GreaterThanThreshold"
-  treat_missing_data  = "breaching" # אם שירות הקליטה לא מדווח — זו בעיה
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
-}
-resource "aws_cloudwatch_metric_alarm" "feed_state" {
-  for_each            = toset(["live_data", "odds"])
-  alarm_name          = "${local.name}-feed-down-${each.key}"
-  alarm_description   = "חיבור ${each.key} במצב מתעכב/מנותק"
-  namespace           = "Orbet/Ingest"
-  metric_name         = "FeedState"
-  dimensions          = { Feed = each.key }
-  statistic           = "Maximum"
-  period              = 60
-  evaluation_periods  = 2
-  threshold           = 2
-  comparison_operator = "GreaterThanOrEqualToThreshold"
-  treat_missing_data  = "breaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
-}
-resource "aws_cloudwatch_metric_alarm" "ingest_running" {
-  alarm_name          = "${local.name}-ingest-not-running"
-  namespace           = "ECS/ContainerInsights"
-  metric_name         = "RunningTaskCount"
-  dimensions          = { ClusterName = aws_ecs_cluster.main.name, ServiceName = aws_ecs_service.ingest.name }
-  statistic           = "Minimum"
-  period              = 60
-  evaluation_periods  = 2
-  threshold           = 1
-  comparison_operator = "LessThanThreshold"
-  treat_missing_data  = "breaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-}
-resource "aws_cloudwatch_metric_alarm" "api_cpu" {
-  alarm_name          = "${local.name}-api-cpu-high"
-  namespace           = "AWS/ECS"
-  metric_name         = "CPUUtilization"
-  dimensions          = { ClusterName = aws_ecs_cluster.main.name, ServiceName = aws_ecs_service.api.name }
-  statistic           = "Average"
-  period              = 60
-  evaluation_periods  = 5
-  threshold           = 80
-  comparison_operator = "GreaterThanThreshold"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-}
-resource "aws_cloudwatch_metric_alarm" "alb_5xx" {
-  alarm_name          = "${local.name}-5xx"
-  namespace           = "AWS/ApplicationELB"
-  metric_name         = "HTTPCode_Target_5XX_Count"
-  dimensions          = { LoadBalancer = aws_lb.main.arn_suffix }
-  statistic           = "Sum"
-  period              = 60
-  evaluation_periods  = 3
-  threshold           = 20
-  comparison_operator = "GreaterThanThreshold"
-  treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-}
-resource "aws_cloudwatch_metric_alarm" "db_cpu" {
-  alarm_name          = "${local.name}-db-cpu"
-  namespace           = "AWS/RDS"
-  metric_name         = "CPUUtilization"
-  dimensions          = { DBInstanceIdentifier = aws_db_instance.db.identifier }
-  statistic           = "Average"
-  period              = 300
-  evaluation_periods  = 2
-  threshold           = 80
-  comparison_operator = "GreaterThanThreshold"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-}
-resource "aws_cloudwatch_metric_alarm" "db_storage" {
-  alarm_name          = "${local.name}-db-storage"
-  namespace           = "AWS/RDS"
-  metric_name         = "FreeStorageSpace"
-  dimensions          = { DBInstanceIdentifier = aws_db_instance.db.identifier }
-  statistic           = "Minimum"
-  period              = 300
-  evaluation_periods  = 1
-  threshold           = 5368709120
-  comparison_operator = "LessThanThreshold"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-}
-
-resource "aws_cloudwatch_dashboard" "main" {
-  dashboard_name = local.name
-  dashboard_body = jsonencode({
-    widgets = [
-      { type = "metric", width = 12, height = 6, properties = { title = "עיכוב חיבורים (שניות)", region = var.region, metrics = [["Orbet/Ingest", "FeedLagSeconds", "Feed", "live_data"], ["Orbet/Ingest", "FeedLagSeconds", "Feed", "odds"]], stat = "Maximum", period = 60 } },
-      { type = "metric", width = 12, height = 6, properties = { title = "CPU — API / קליטה", region = var.region, metrics = [["AWS/ECS", "CPUUtilization", "ClusterName", aws_ecs_cluster.main.name, "ServiceName", "api"], ["AWS/ECS", "CPUUtilization", "ClusterName", aws_ecs_cluster.main.name, "ServiceName", "ingest"]], stat = "Average", period = 60 } },
-      { type = "metric", width = 12, height = 6, properties = { title = "בקשות ושגיאות", region = var.region, metrics = [["AWS/ApplicationELB", "RequestCount", "LoadBalancer", aws_lb.main.arn_suffix], ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "LoadBalancer", aws_lb.main.arn_suffix]], stat = "Sum", period = 60 } },
-      { type = "metric", width = 12, height = 6, properties = { title = "מסד נתונים", region = var.region, metrics = [["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", aws_db_instance.db.identifier], ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", aws_db_instance.db.identifier]], stat = "Average", period = 60 } },
-    ]
-  })
 }

@@ -93,6 +93,13 @@ export function attachWs(server, { surfaceOf, cookieName }) {
         }
         break;
       }
+      case 'notify':
+        for (const ws of clients) if (Number(ws.user.id) === Number(msg.user_id)) sendTo(ws, text);
+        break;
+      case 'review':
+        // התראה בזמן אמת לצוות — רק למי שהשחקן בתחום הניהול שלו
+        for (const ws of clients) if (ws.surface === 'admin' && (ws.scope === null || ws.scope?.has(Number(msg.player_id)))) sendTo(ws, text);
+        break;
       case 'mapping_review':
         for (const ws of clients) if (ws.surface === 'admin' && ws.user.role === 'owner') sendTo(ws, text);
         break;

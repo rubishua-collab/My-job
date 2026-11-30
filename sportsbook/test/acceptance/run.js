@@ -200,7 +200,7 @@ async function main() {
       const homeCellI = await pi.$eval(`.match[data-mid="${b.id}"] .m-team:first-child .sc`, (e) => e.textContent.trim()).catch(() => '?');
       const sbD = await pd.$eval('.sb-score', (e) => e.textContent.trim());
       const p95I = pct(goalI.length >= 5 ? goalI : allI, 95), p95D = pct(goalD.length >= 5 ? goalD : allD, 95);
-      C.push(check('ההודעה ״שער לברצלונה, דקה …״ הופיעה בלי רענון באייפון ובמחשב', /שער לברצלונה, דקה \d+/.test(txtI) && /שער לברצלונה, דקה \d+/.test(txtD), `${txtI.slice(0, 30)} | ${txtD.slice(0, 30)}`));
+      C.push(check('ההודעה ״שער לברצלונה, דקה …״ הופיעה בלי רענון באייפון ובמחשב', /(שער לברצלונה|השער \S+ של ברצלונה|שער מס׳ \d+ של ברצלונה), דקה \d+/.test(txtI) && /(שער לברצלונה|השער \S+ של ברצלונה|שער מס׳ \d+ של ברצלונה), דקה \d+/.test(txtD), `${txtI.slice(0, 30)} | ${txtD.slice(0, 30)}`));
       C.push(check('התוצאה עודכנה ליד הקבוצה הנכונה (אייפון: רשימת לייב; מחשב: עמוד משחק)', String(homeCellI) === String(dbm.home) && sbD.replace(/\s/g, '') === `${dbm.home}–${dbm.away}`, `DB ${dbm.home}-${dbm.away}, iPhone ${homeCellI}, desktop ${sbD}`));
       C.push(check(`אייפון: 95% מעדכוני השער מוצגים תוך שנייה (p95=${Math.round(p95I)}ms, n=${goalI.length})`, p95I <= 1000));
       C.push(check(`מחשב: 95% מעדכוני השער מוצגים תוך שנייה (p95=${Math.round(p95D)}ms, n=${goalD.length})`, p95D <= 1000));

@@ -29,7 +29,7 @@ const SPORT_ICON = {
   boxing: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 4h7a4 4 0 0 1 4 4v4a3 3 0 0 1-3 3H9a4 4 0 0 1-4-4V6a2 2 0 0 1 2-2z"/><path d="M8 15v5h8v-5"/></svg>',
   ball: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/></svg>',
 };
-const HOLD_HE = { bet_stop: 'נעצר על ידי הספק', score: 'ממתין ליחסים מעודכנים אחרי שינוי תוצאה', feed: 'העדכון מתעכב', provider: 'מושהה על ידי הספק', manual: 'סגור', mapping: 'ממתין להתאמת מקורות נתונים' };
+const HOLD_HE = { bet_stop: 'השוק בהשהיה בעקבות אירוע במשחק', score: 'השוק בהשהיה בעקבות אירוע במשחק', feed: 'העדכון מתעכב', provider: 'מושהה על ידי הספק', manual: 'סגור', mapping: 'ממתין להתאמת מקורות נתונים' };
 
 const S = {
   me: null, cfg: null, sports: [], fav: { match: new Set(), league: new Set() },
@@ -87,6 +87,7 @@ function renderShell() {
     ${S.cfg.mode === 'demo' ? '<div class="demo-ribbon">סביבת הדגמה · יתרות בדיקה · אין כסף אמיתי</div>' : ''}
     <header class="topbar"><div class="topbar-in">
       <a href="#/" class="logo" aria-label="דף הבית">${LOGO}</a>
+      <a href="#/inbox" class="bell" id="bell" aria-label="הודעות"></a>
       <a href="#/account" class="balance-chip" id="bal" aria-label="החשבון שלי"></a>
     </div><div id="feedBanner"></div></header>
     <div class="layout">
@@ -109,6 +110,7 @@ function renderShell() {
     <div id="sheet"></div><div id="overlay"></div>`;
   $('#slipBtn').onclick = (e) => { e.preventDefault(); openSlip(); };
   renderBalance(); renderSlip(); renderRestriction();
+  api('/api/notifications').then((d) => { S.unread = d.unread; renderBell(); }).catch(() => {});
 }
 
 function renderBalance() {
@@ -167,6 +169,8 @@ function route() {
   else if (p[0] === 'match') view = viewMatch(Number(p[1]));
   else if (p[0] === 'favorites') view = viewGames({ fav: '1' }, 'מועדפים');
   else if (p[0] === 'tickets') view = viewTickets(q);
+  else if (p[0] === 'requests') view = viewRequests(p[1]);
+  else if (p[0] === 'inbox') view = viewInbox();
   else if (p[0] === 'account') view = viewAccount();
   else if (p[0] === 'rg') view = viewRG();
   else if (p[0] === 'legal') view = viewLegal(p[1]);
@@ -516,6 +520,10 @@ function onLive(msg) {
   } else if (msg.t === 'ticket') {
     if ($('#main').dataset.view === 'tickets') $('#main')._redraw?.();
     if (msg.status === 'won') toast('טופס זכה! ההחזר זוכה ביתרה', 'ok');
+  } else if (msg.t === 'notify') {
+    S.unread = (S.unread || 0) + 1; renderBell();
+    toast(`<b>${esc(msg.title_he)}</b><div class="small">${esc(msg.body_he)}</div>`, 'ok', 7000);
+    if ($('#main').dataset.view === 'requests') route();
   } else if (msg.t === 'user_restricted') {
     api('/api/me').then((me) => { S.me = me; renderRestriction(); renderBalance(); renderSlip(); }).catch(() => location.reload());
   }
@@ -601,7 +609,8 @@ function slipHtml() {
     ${c.changed.length && !c.blocked.length
       ? `<button class="btn gold block" id="acceptOdds">אשר יחסים חדשים (${c.changed.length})</button>`
       : `<button class="btn primary block" id="placeBtn" ${S.sending || !c.stake || c.blocked.length || c.sameMatch ? 'disabled' : ''}>${S.sending ? '<span class="spinner"></span> שולח…' : `שליחת טופס · ${moneyText(c.stake)}`}</button>`}
-    <div class="tiny muted">היחסים, מצב השוק והיתרה נבדקים שוב בשרת בזמן השליחה.</div>
+    ${it.some((x) => x.live) ? `<div class="notice info small">כלל 25 השניות: בהימור לייב, אם הבקשה נקלטה בשרת פחות מ־25 שניות לפני אירוע מהותי שהשפיע על הבחירה — ניתן לשקול פסילת הבחירה. <a href="#/legal/rules">התקנון המלא</a></div>` : ''}
+    <div class="tiny muted">היחסים, מצב השוק והיתרה נבדקים שוב בשרת בזמן השליחה. ״הבקשה התקבלה״ אינו אישור — רק ״ההימור אושר״ עם אסמכתה.</div>
   </div>`;
 }
 
@@ -636,15 +645,15 @@ async function placeBet(attempt = 0) {
   if (S.sending && attempt === 0) return;
   const c = slipCalc();
   if (!S.slip.idem) { S.slip.idem = uid(); saveSlip(); }
-  S.sending = true; S.slipMsg = null; renderSlip();
+  S.sending = true; S.slipMsg = { kind: 'info', html: 'הבקשה נשלחה לשרת — ממתינה לאישור (היחס ומצב השוק נבדקים שוב)…' }; renderSlip();
   try {
     const r = await api('/api/tickets', { method: 'POST', body: { idem_key: S.slip.idem, stake: c.stake, kind: c.kind, selections: S.slip.items.map((x) => ({ outcome_id: x.outcome_id, odds: x.odds, v: x.v })) } });
     S.sending = false;
     const t = r.ticket;
     S.slip = { items: [], stake: S.slip.stake, idem: null }; saveSlip();
-    S.slipMsg = { kind: 'ok', html: `הטופס התקבל · אסמכתה <b class="num">${esc(t.ref)}</b><br>סכום ${money(t.stake)} · החזר אפשרי ${money(t.potential_return)}` };
+    S.slipMsg = { kind: 'ok', html: `<div>① הבקשה התקבלה בשרת · <span class="num">${fmtTimeS(t.received_at)}</span></div><div><b>② ההימור אושר</b> · <span class="num">${fmtTimeS(t.accepted_at)}</span> · אסמכתה <b class="num">${esc(t.ref)}</b></div>סכום ${money(t.stake)} · החזר אפשרי ${money(t.potential_return)}` };
     if (r.balance != null) { S.me.user.balance = r.balance; renderBalance(); }
-    toast(`הטופס התקבל · ${esc(t.ref)}`, 'ok');
+    toast(`ההימור אושר · ${esc(t.ref)}`, 'ok');
     $$('.odd.sel').forEach((b) => b.classList.remove('sel'));
     renderSlip();
   } catch (e) {
@@ -653,11 +662,11 @@ async function placeBet(attempt = 0) {
     if (e.code === 'ODDS_CHANGED') {
       for (const ch of e.extra.changes || []) { const it = S.slip.items.find((x) => x.outcome_id === ch.outcome_id); if (it) { it.cur = ch.new_odds; it.curV = ch.v; } }
       S.slip.idem = null;
-      S.slipMsg = { kind: 'warn', html: `היחס השתנה לפני האישור. ${(e.extra.changes || []).map((ch) => `${esc(ch.match)}: ${fmtOdds(ch.old_odds)} ← ${fmtOdds(ch.new_odds)}`).join('<br>')}<br>יש לאשר את היחס החדש במפורש.` };
+      S.slipMsg = { kind: 'warn', html: `${e.extra?.request ? `① הבקשה התקבלה · <span class="num">${fmtTimeS(e.extra.request.received_at)}</span> — <b>לא אושרה</b><br>` : ''}היחס השתנה לפני האישור. ${(e.extra.changes || []).map((ch) => `${esc(ch.match)}: ${fmtOdds(ch.old_odds)} ← ${fmtOdds(ch.new_odds)}`).join('<br>')}<br>יש לאשר את היחס החדש במפורש.` };
     } else if (e.code === 'SELECTION_BLOCKED') {
       for (const b of e.extra.blocked || []) { const it = S.slip.items.find((x) => x.outcome_id === b.outcome_id); if (it) { it.status = 'suspended'; it.holds = []; } }
       S.slip.idem = null;
-      S.slipMsg = { kind: 'bad', html: `הטופס נדחה: ${esc(e.message)}` };
+      S.slipMsg = { kind: 'bad', html: `${e.extra?.request ? `① הבקשה התקבלה בשרת · <span class="num">${fmtTimeS(e.extra.request.received_at)}</span><br>` : ''}<b>② ההימור לא אושר:</b> ${esc(e.message)}` };
     } else if (e.network) {
       S.slipMsg = { kind: 'bad', html: 'אין חיבור לשרת. אפשר לנסות שוב — הטופס לא יחויב פעמיים.' };
     } else {
@@ -676,10 +685,11 @@ async function viewTickets(q) {
   main.dataset.view = 'tickets';
   const draw = async () => {
     const list = await api(`/api/tickets?status=${tab}`);
-    main.innerHTML = `<h1>הטפסים שלי</h1>
-      <div class="seg" style="margin-bottom:12px"><button data-t="open" class="${tab === 'open' ? 'on' : ''}">פתוחים</button><button data-t="settled" class="${tab === 'settled' ? 'on' : ''}">הוכרעו</button></div>
+    main.innerHTML = `<div class="row" style="margin-bottom:8px"><h1 class="grow">הטפסים שלי</h1><a class="btn sm" href="#/requests">הפניות שלי</a></div>
+      <div class="seg" style="margin-bottom:12px" role="tablist"><button data-t="open" class="${tab === 'open' ? 'on' : ''}">פתוחים</button><button data-t="live" class="${tab === 'live' ? 'on' : ''}">לייב</button><button data-t="settled" class="${tab === 'settled' ? 'on' : ''}">הוכרעו</button></div>
       ${list.map(ticketCard).join('') || '<div class="card empty">אין טפסים להצגה</div>'}`;
     $$('[data-t]').forEach((b) => b.onclick = () => { tab = b.dataset.t; draw(); });
+    $$('[data-rq]').forEach((b) => b.onclick = () => openReviewSheet(JSON.parse(b.dataset.rq)));
   };
   main._redraw = draw;
   await draw();
@@ -688,17 +698,84 @@ async function viewTickets(q) {
 
 function ticketCard(t) {
   const cls = { open: 'info', won: 'ok', lost: 'bad', void: 'warn', cancelled: 'warn' }[t.status];
+  const recalc = t.eff_total_odds != null && Number(t.eff_total_odds) !== Number(t.total_odds);
   return `<section class="card ticket">
-    <div class="ticket-h"><span class="chip ${cls}">${esc(t.status_he)}</span><b class="num">${esc(t.ref)}</b><span class="grow"></span><span class="small muted">${fmtDateTime(t.created_at)}</span></div>
+    <div class="ticket-h"><span class="chip ${cls}">${esc(t.status_he)}</span>${t.is_live ? '<span class="chip live">לייב</span>' : ''}<b class="num">${esc(t.ref)}</b><span class="grow"></span>
+      <span class="small muted">${t.received_at ? `נקלט ${fmtTimeS(t.received_at)} · אושר ${fmtTimeS(t.accepted_at)}` : fmtDateTime(t.created_at)} · ${fmtDate(t.created_at)}</span></div>
     <div class="ticket-b">
-      ${t.selections.map((s) => `<div class="ts"><span class="grow"><b>${esc(s.match)}</b><br><span class="muted">${esc(s.market)}</span> · ${esc(s.outcome)}<br><span class="tiny dim">${esc(s.league)}${s.match_status === 'live' ? ' · לייב' : ''}${['ended'].includes(s.match_status) ? ` · סיום ${s.score?.home}–${s.score?.away}` : ''}</span></span>
-        <span style="text-align:left"><b class="num">${fmtOdds(s.odds)}</b><br><span class="tiny ${s.result === 'won' ? 'ok' : s.result === 'lost' ? 'bad' : 'muted'}">${esc(s.result_he)}</span></span></div>`).join('')}
-      <div class="sum"><span class="muted">${t.kind === 'combo' ? 'טופס משולב' : 'הימור יחיד'} · יחס מאושר</span><b class="num">${Number(t.total_odds).toFixed(2)}</b>
+      ${t.selections.map((s) => `<div class="ts"><span class="grow"><b>${esc(s.match)}</b><br><span class="muted">${esc(s.market)}</span> · ${esc(s.outcome)}<br><span class="tiny dim">${esc(s.league)}${s.match_status === 'live' ? ' · לייב' : ''}${['ended'].includes(s.match_status) ? ` · סיום ${s.score?.home}–${s.score?.away}` : ''}</span>
+          ${s.void_override ? '<br><span class="chip warn">הבחירה נפסלה בבדיקת זמנים — יחס 1.00</span>' : ''}</span>
+        <span style="text-align:left"><b class="num">${fmtOdds(s.odds)}</b>${s.odds_seen != null && Number(s.odds_seen) !== Number(s.odds) ? `<br><span class="tiny dim">נבחר ${fmtOdds(s.odds_seen)}</span>` : ''}<br><span class="tiny ${s.result === 'won' ? 'ok' : s.result === 'lost' ? 'bad' : 'muted'}">${esc(s.result_he)}</span>
+          <br><button class="btn sm" style="margin-top:6px" data-rq='${esc(JSON.stringify({ sel: s.id, ticket: t.ref, match: s.match, label: `${s.market}: ${s.outcome}`, odds: s.odds, stake: t.stake, at: t.received_at, status: t.status_he }))}'>בקש בדיקת זמנים</button></span></div>`).join('')}
+      <div class="sum"><span class="muted">${t.kind === 'combo' ? 'טופס משולב' : 'הימור יחיד'} · יחס שאושר</span><b class="num">${Number(t.total_odds).toFixed(2)}</b>
+        ${recalc ? `<span class="warn">יחס מחושב מחדש (אחרי פסילה)</span><b class="num warn">${Number(t.eff_total_odds).toFixed(2)}</b>` : ''}
         <span class="muted">סכום</span><span>${money(t.stake)}</span>
-        ${t.status === 'open' ? `<span>החזר אפשרי</span><span class="big">${money(t.potential_return)}</span><span class="muted">רווח אפשרי</span><span class="profit">${money(t.potential_profit)}</span>` : `<span>שולם</span><span class="big">${money(t.payout)}</span>`}
+        ${t.status === 'open' ? `<span>החזר אפשרי</span><span class="big">${money(t.eff_potential_return ?? t.potential_return)}</span><span class="muted">רווח אפשרי</span><span class="profit">${money((t.eff_potential_return ?? t.potential_return) - t.stake)}</span>` : `<span>שולם</span><span class="big">${money(t.payout)}</span>`}
       </div>
+      <div class="tiny dim">תקנון ${esc(t.terms_version || 'v1')}</div>
     </div></section>`;
 }
+
+// ---- בקשת בדיקת זמנים מתוך הטופס ----
+async function openReviewSheet(d) {
+  const evs = await api(`/api/selections/${d.sel}/events`).catch(() => []);
+  const sheet = $('#sheet');
+  sheet.innerHTML = `<div class="sheet-backdrop" id="sb"></div><div class="slip-sheet" role="dialog" aria-label="בקשת בדיקת זמנים"><div class="grab"></div>
+    <h2>בקשת בדיקת זמנים</h2>
+    <div class="sum"><span class="muted">טופס</span><b class="num">${esc(d.ticket)}</b><span class="muted">משחק</span><span>${esc(d.match)}</span><span class="muted">בחירה</span><span>${esc(d.label)}</span>
+      <span class="muted">יחס שאושר</span><span class="num">${fmtOdds(d.odds)}</span><span class="muted">סכום</span><span>${money(d.stake)}</span><span class="muted">נקלט בשרת</span><span class="num">${d.at ? fmtTimeS(d.at) : '—'}</span><span class="muted">סטטוס</span><span>${esc(d.status)}</span></div>
+    <label for="rqev" style="margin-top:10px">האירוע המדובר</label>
+    <select id="rqev">${evs.length ? evs.map((e) => `<option value="${e.id}">${esc(e.label)}</option>`).join('') : ''}<option value="">${evs.length ? 'אירוע אחר / לא בטוח' : 'לא נרשם אירוע רלוונטי — בקשה כללית'}</option></select>
+    <label for="rqnote" style="margin-top:10px">הערה (לא חובה)</label><textarea id="rqnote" rows="2" maxlength="500" placeholder="למשל: שלחתי לפני השער"></textarea>
+    <div class="notice info" style="margin-top:10px">הבדיקה נעשית לפי זמן קליטת הבקשה בשרת וזמן האירוע המאומת במגרש. שעון הטלפון, שידור הטלוויזיה וזמן קבלת התראה אינם ראיה לזמן האירוע.</div>
+    <div id="rqmsg"></div>
+    <button class="btn primary block" id="rqsend" style="margin-top:10px">שליחת בקשה</button></div>`;
+  $('#sb').onclick = () => { sheet.innerHTML = ''; };
+  $('#rqsend').onclick = async () => {
+    $('#rqsend').disabled = true;
+    try {
+      const r = await api('/api/reviews', { method: 'POST', body: { selection_id: d.sel, event_id: $('#rqev').value ? Number($('#rqev').value) : null, note: $('#rqnote').value } });
+      sheet.innerHTML = '';
+      toast(`${r.existing ? 'פנייה קיימת' : 'הפנייה נשלחה'} · מספר <b class="num">${esc(r.review.ref)}</b>`, 'ok');
+      location.hash = `#/requests/${r.review.id}`;
+    } catch (e) { $('#rqmsg').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; $('#rqsend').disabled = false; }
+  };
+}
+
+const RSTEPS = [['received', 'התקבלה'], ['in_review', 'בבדיקה'], ['awaiting_data', 'ממתינה לאימות נתונים'], ['decided', 'התקבלה החלטה'], ['appealed', 'הוגש ערעור']];
+async function viewRequests(id) {
+  const main = $('#main'); main.dataset.view = 'requests';
+  if (!id) {
+    const list = await api('/api/reviews');
+    main.innerHTML = `<h1>הפניות שלי</h1>${list.map((r) => `<a class="card row" style="margin-bottom:8px;color:inherit" href="#/requests/${r.id}"><span class="grow"><b class="num">${esc(r.ref)}</b> · טופס <span class="num">${esc(r.ticket_ref)}</span><br><span class="small muted">${esc(r.match)} · ${esc(r.label_he)}</span></span><span class="chip ${r.status === 'decided' ? 'ok' : 'info'}">${esc(r.status_he)}</span></a>`).join('') || '<div class="card empty">אין פניות. אפשר לבקש בדיקת זמנים מתוך ״הטפסים שלי״.</div>'}`;
+    setTopics([]); return;
+  }
+  const r = await api(`/api/reviews/${id}`);
+  const cur = r.status === 'escalated' ? 'in_review' : r.status === 'closed' ? 'decided' : r.status;
+  const idx = RSTEPS.findIndex((x) => x[0] === cur);
+  main.innerHTML = `<div class="row" style="margin-bottom:8px"><a class="btn sm" href="#/requests">‹ הפניות שלי</a><span class="grow"></span></div>
+    <section class="card stack"><div class="row"><h2 class="grow" style="margin:0">פנייה <span class="num">${esc(r.ref)}</span></h2><span class="chip info">${esc(r.status_he)}</span></div>
+      <div class="small muted">טופס <span class="num">${esc(r.ticket_ref)}</span> · ${esc(r.match)} · נפתחה ${fmtDateTime(r.created_at)}${r.source !== 'player' ? ` · הוגשה על ידי ${esc(r.opened_by_name)} בשמך` : ''}</div>
+      <ol class="steps">${RSTEPS.map(([k, t], i) => `<li class="${i < idx ? 'done' : i === idx ? 'cur' : ''}">${t}</li>`).join('')}</ol>
+      ${r.reopened ? `<div class="notice warn">הפנייה נפתחה מחדש: ${esc(r.reopen_reason || '')}</div>` : ''}
+      ${r.decision ? `<div class="notice ${r.decision === 'void' ? 'warn' : 'ok'}"><b>${esc(r.decision_he)}</b><br>${esc(r.decision_reason)}<br>${r.money_delta ? `השפעה כספית: ${money(r.money_delta, { sign: true })}` : 'ללא שינוי ביתרה'}</div>` : ''}
+      ${r.appeal ? `<div class="notice info">ערעור <span class="num">${esc(r.appeal.ref)}</span>: ${r.appeal.decision ? `${esc(r.appeal.decision_reason)}` : 'בטיפול האדמין הראשי'}</div>` : ''}
+      <h3>מהלך הפנייה</h3>${r.log.map((l) => `<div class="tx"><span class="grow">${esc(l.message_he || l.action)}</span><span class="tiny dim">${fmtDateTime(l.at)}</span></div>`).join('')}
+      ${r.can_appeal ? `<h3>ערעור</h3><textarea id="apnote" rows="2" placeholder="נימוק הערעור"></textarea><button class="btn gold" id="apbtn">הגשת ערעור לאדמין הראשי</button>` : ''}
+    </section>`;
+  $('#apbtn')?.addEventListener('click', async () => { try { await api(`/api/reviews/${r.id}/appeal`, { method: 'POST', body: { note: $('#apnote').value } }); toast('הערעור הוגש', 'ok'); viewRequests(id); } catch (e) { toast(esc(e.message), 'bad'); } });
+  setTopics([]);
+}
+
+async function viewInbox() {
+  const main = $('#main'); main.dataset.view = 'inbox';
+  const d = await api('/api/notifications');
+  main.innerHTML = `<h1>הודעות</h1>${d.items.map((n) => `<a class="card" style="display:block;margin-bottom:8px;color:inherit;${n.read_at ? 'opacity:.7' : ''}" href="${esc(n.link || '#/inbox')}"><b>${esc(n.title_he)}</b><div class="small">${esc(n.body_he)}</div><div class="tiny dim">${fmtDateTime(n.at)}</div></a>`).join('') || '<div class="card empty">אין הודעות</div>'}`;
+  await api('/api/notifications/read', { method: 'POST', body: {} }).catch(() => {});
+  S.unread = 0; renderBell();
+  setTopics([]);
+}
+function renderBell() { const b = $('#bell'); if (b) b.innerHTML = `🔔${S.unread ? `<span class="badge-n">${S.unread}</span>` : ''}`; }
 
 // ================= חשבון, תנועות =================
 async function viewAccount() {
@@ -712,7 +789,7 @@ async function viewAccount() {
       <div class="kv small"><span>שם משתמש</span><span>${esc(me.user.username)}</span><span>אימות זהות</span><span>${esc({ demo: 'הדגמה', verified: 'מאומת', pending: 'ממתין לאימות', rejected: 'נדחה' }[me.profile?.kyc_status] || '—')}</span></div>
     </section>
     <section class="card menu-list" style="padding:0;margin-top:12px">
-      <a href="#/tickets">הטפסים שלי</a><a href="#/rg">משחק אחראי — מגבלות, הפסקה והרחקה</a>
+      <a href="#/tickets">הטפסים שלי</a><a href="#/requests">הפניות שלי — בדיקת זמנים</a><a href="#/inbox">הודעות</a><a href="#/rg">משחק אחראי — מגבלות, הפסקה והרחקה</a>
       <a href="#/legal/rules">כללי הכרעת הימורים</a><a href="#/legal/terms">תנאי שימוש</a><a href="#/legal/privacy">מדיניות פרטיות</a><a href="#/legal/support">תמיכה ויצירת קשר</a>
       <a href="#" id="logoutL">התנתקות</a>
     </section>

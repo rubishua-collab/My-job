@@ -182,3 +182,11 @@ main { min-width: 0; }
   .market .odds-grid.many { grid-template-columns: repeat(4, 1fr); }
 }
 @media (max-width: 380px) { .odd .val { font-size: 15px; } .m-team { font-size: 15px; } .sport-tabs { grid-template-columns: repeat(2, 1fr); } }
+
+.bell { position: relative; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--card2); border: 1px solid var(--line2); font-size: 18px; margin-inline-start: auto; }
+.bell + .balance-chip { margin-inline-start: 0; }
+.badge-n { position: absolute; top: -4px; inset-inline-end: -4px; background: var(--live); color: #fff; font-size: 11px; font-weight: 900; border-radius: 999px; min-width: 18px; height: 18px; display: grid; place-items: center; padding: 0 4px; }
+.steps { list-style: none; padding: 0; margin: 6px 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.steps li { padding: 6px 10px; border-radius: 999px; background: var(--bg2); border: 1px solid var(--line2); font-size: 13px; color: var(--muted); }
+.steps li.done { color: var(--up); border-color: rgba(62,224,143,.5); }
+.steps li.cur { color: #fff; background: var(--card3); border-color: var(--accent); font-weight: 800; }

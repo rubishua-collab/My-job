@@ -29,5 +29,17 @@ for (const x of data.results) {
   for (const c of x.checks) lines.push(`- ${c.ok ? '✓' : '✗'} ${c.label}${c.detail ? ` — ${c.detail.replace(/\n/g, ' ')}` : ''}`);
   lines.push('');
 }
+// בדיקת זמנים — מקרים 1–10 (שדרוג)
+if (fs.existsSync('test-results/timing.json')) {
+  const tm = JSON.parse(fs.readFileSync('test-results/timing.json', 'utf8'));
+  const head = ['', '---', '', '# בדיקות קבלה — בדיקת זמנים, פניות, ערעורים, ניתוק ונפילת אזור (סעיף 10)', '',
+    `הורץ: ${new Date(tm.at).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })} · \`npm run acceptance:timing\` · **ספק הדגמה — לא משחק חי** · אייפון (אמולציית iPhone 14) ומחשב בדפדפן Chromium · שני שרתי API ושני שירותי קליטה כתהליכים נפרדים.`, '',
+    '| # | מקרה | סטטוס | בדיקות | עיקר התוצאה שנמדדה |', '|---|---|---|---|---|'];
+  lines.push(...head);
+  for (const r of tm.results) lines.push(`| ${r.id} | ${r.name} | ${r.passed ? '✅ עבר' : '❌ נכשל'} | ${r.checks.filter((c) => c.ok).length}/${r.checks.length} | ${(r.checks.find((c) => c.detail)?.detail || '').replace(/\|/g, '/').replace(/\n/g, ' ').slice(0, 160)} |`);
+  lines.push('', '## פירוט', '');
+  for (const r of tm.results) { lines.push(`### ${r.id}. ${r.name} — ${r.passed ? 'עבר' : 'נכשל'}`); for (const c of r.checks) lines.push(`- ${c.ok ? '✓' : '✗'} ${c.label}${c.detail ? ` — ${c.detail.replace(/\n/g, ' ')}` : ''}`); lines.push(''); }
+  lines.push('צילומי מסך מהריצה: `docs/screenshots/timing-*.png` (טלפון השחקן ומסך האדמין).');
+}
 fs.writeFileSync('docs/ACCEPTANCE.md', lines.join('\n'));
 console.log('docs/ACCEPTANCE.md נכתב');

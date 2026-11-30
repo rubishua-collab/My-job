@@ -3,7 +3,8 @@ const env = process.env;
 const num = (v, d) => (v === undefined || v === '' ? d : Number(v));
 
 export const config = {
-  mode: env.APP_MODE === 'real' ? 'real' : 'demo',          // הפרדה בין הדגמה לכסף אמיתי
+  mode: env.APP_MODE === 'real' ? 'real' : 'demo',
+  region: env.REGION || env.AWS_REGION || 'local',          // אזור השרת — רק האזור הפעיל מאשר טפסים          // הפרדה בין הדגמה לכסף אמיתי
   // בענן: PGHOST/PGUSER/PGPASSWORD מ-Secrets Manager; מקומית: DATABASE_URL
   databaseUrl: env.DATABASE_URL || (env.PGHOST ? undefined : 'postgres://orbet:orbet@localhost:5432/orbet'),
   port: num(env.PORT, 8080),

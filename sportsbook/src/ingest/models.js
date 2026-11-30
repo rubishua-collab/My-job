@@ -51,6 +51,10 @@ export function buildMarkets(m, noise = () => 0) {
     if (m.sport === 'soccer') {
       for (const line of [1.5, 2.5, 3.5]) add(`ou:${line}`, `מעל/מתחת ${line} שערים`, line === 2.5 ? 'main' : 'goals', [['over', `מעל ${line}`, P((x) => x.h + x.a > line)], ['under', `מתחת ${line}`, P((x) => x.h + x.a < line)]]);
       add('dc', 'סיכוי כפול', 'more', [['1X', `${H} או תיקו`, ph + pd], ['12', `${H} או ${A}`, ph + pa], ['X2', `תיקו או ${A}`, pd + pa]]);
+      if (live) {
+        const n = s.home + s.away + 1, L = lh + la, pAny = 1 - Math.exp(-L);
+        add(`next_goal:${n}`, `השער הבא (שער מס׳ ${n})`, 'main', [['1', `${H} תבקיע`, L ? (lh / L) * pAny : 0], ['none', 'אין שער נוסף', 1 - pAny], ['2', `${A} תבקיע`, L ? (la / L) * pAny : 0]]);
+      }
       add('btts', 'שתי הקבוצות יבקיעו', 'goals', [['yes', 'כן', P((x) => x.h > 0 && x.a > 0)], ['no', 'לא', P((x) => !(x.h > 0 && x.a > 0))]]);
       if (!live) {
         const Gh = goalsMatrix(lh * 0.45, la * 0.45, 0, 0); const Q = (fn) => Gh.reduce((a2, x) => a2 + (fn(x) ? x.p : 0), 0);
@@ -103,6 +107,7 @@ export function settleResults(m) {
     else if (mk === 'ml' || mk === 'ml_ot') res[mk] = { 1: w(s.home > s.away), 2: w(s.home < s.away) };
     else if (mk.startsWith('spread:')) { const l = Number(mk.slice(7)); const d = s.home + l - s.away; res[mk] = d === 0 ? { 1: 'void', 2: 'void' } : { 1: w(d > 0), 2: w(d < 0) }; }
     else if (mk.startsWith('total:')) { const l = Number(mk.slice(6)); res[mk] = { over: w(s.home + s.away > l), under: w(s.home + s.away < l) }; }
+    else if (mk.startsWith('next_goal:')) { const n = Number(mk.slice(10)); if (s.home + s.away < n) res[mk] = { 1: 'lost', none: 'won', 2: 'lost' }; }
     else if (mk === 'set1') { const st = (s.sets || [])[0] || [0, 0]; res[mk] = { 1: w(st[0] > st[1]), 2: w(st[0] < st[1]) }; }
   }
   return res;

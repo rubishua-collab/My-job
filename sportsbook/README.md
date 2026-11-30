@@ -15,7 +15,8 @@
 | מסד נתונים | `src/db/schema.sql` | PostgreSQL. סכומים באגורות. מצב שוק מחושב בטריגר מתוך סיבות ההשהיה |
 | ממשק שחקנים | `public/player/` | מותאם לאייפון ביד אחת (ניווט תחתון, טופס כגיליון תחתון), שלוש עמודות במחשב |
 | ממשק ניהול | `public/admin/` | היררכיה, דוחות עם פירוט, חיבורים, התאמות, כיסוי, ציות, ביקורת, ספק הדגמה |
-| תשתית | `infra/aws/` | Terraform: ECS Fargate, RDS PostgreSQL, ALB+HTTPS, Route 53, התראות, גיבויים |
+| בדיקת זמנים | `src/domain/timing.js`, `src/domain/reviews.js` | כלל 25 השניות, ציר ראיות, פניות, ערעורים, הכרעה כספית אחת |
+| תשתית | `infra/aws/` | Terraform: אזור ראשי ב־3 אזורי זמינות + אזור גיבוי, Aurora Global, CloudFront, WAF, Shield, KMS, גיבויים חוצי אזור |
 
 ## הפעלה מקומית
 
@@ -36,11 +37,14 @@ npm run dev               # שירות קליטה + API כשני תהליכים
 
 ```bash
 npm test               # בדיקות יחידה
+npm run acceptance:timing   # בדיקת זמנים — מקרים 1–10 (24.999/25.000, VAR, ערעור, שני אדמינים, ניתוק, נפילת אזור)
 npm run acceptance     # בדיקות הקבלה 1–6 מול שירותים אמיתיים, דפדפן אייפון ודפדפן מחשב (מאפס את orbet_test)
 node scripts/acceptance-report.js   # טבלת המסירה → docs/ACCEPTANCE.md
 ```
 
 ## מסמכים
+- [docs/TIMING.md](docs/TIMING.md) — **בדיקת זמנים (כלל 25 השניות)**: איפה לוחצים כדי להגיש ולבדוק בקשה, הכלל, ראיות וכסף
+- [docs/PROVIDERS.md](docs/PROVIDERS.md) — ספקי נתונים: מי מוסמך למה בכל תחרות, השוואה ובחירה
 
 - [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) — תוצאות בדיקות הקבלה שנמדדו, ומה עדיין תלוי בחיבור המסחרי
 - [docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md) — פריסה, חיבור דומיין, HTTPS, גיבוי ושחזור, ניטור והתראות

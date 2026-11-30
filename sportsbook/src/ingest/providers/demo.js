@@ -146,7 +146,7 @@ export class DemoWorld {
   ldEvent(m, ev) {
     if (!m.ld_id) return null;
     m.seq++;
-    const msg = { kind: 'event', ld_id: m.ld_id, seq: m.seq, event_id: `${m.ld_id}:e${m.seq}`, status: m.status, score: structuredClone(m.score), clock: { ...m.clock }, ...ev };
+    const msg = { kind: 'event', ld_id: m.ld_id, seq: m.seq, event_id: `${m.ld_id}:e${m.seq}`, status: m.status, score: structuredClone(m.score), clock: { ...m.clock }, source: 'demo', ...ev };
     this.lastLd.set(m.ld_id, msg);
     this.emit('live_data', msg);
     return msg;
@@ -254,28 +254,78 @@ export class DemoWorld {
     this.emit('odds', { kind: 'bet_stop', uof_id: m.uof_id, msg_id: `bs${++this.oddsSeq}`, markets });
   }
 
-  // שער: סדר ההודעות ניתן לשליטה כדי לבדוק את שני המקרים
-  goal(m, team, { order = 'goal_first', reopenMs = 2500, staleOdds = true } = {}) {
+  // שער: סדר ההודעות ניתן לשליטה כדי לבדוק את שני המקרים.
+  // occurred_at = זמן ההתרחשות במגרש (ברירת מחדל: עכשיו). report_delay_ms = דיווח מאוחר מהספק. precision: ms | s | min.
+  goal(m, team, { order = 'goal_first', reopenMs = 2500, staleOdds = true, occurred_at = null, report_delay_ms = 0, precision = 'ms', type = 'goal', source = 'demo', uncertainty_ms } = {}) {
     if (m.status !== 'live') return { error: 'המשחק לא בלייב' };
+    const occurred = occurred_at || new Date().toISOString();
     const before = { home: m.score.home, away: m.score.away };
     const doGoal = () => {
       m.score[team]++;
-      const ev = this.ldEvent(m, { type: m.sport === 'american_football' ? 'touchdown' : 'goal', team, minute: m.clock.minute });
+      const ev = this.ldEvent(m, { type: m.sport === 'american_football' ? 'touchdown' : type, team, minute: m.clock.minute,
+        occurred_at: precision === 'min' ? null : occurred, precision, uncertainty_ms, source, time_field: 'event.occurred_at',
+        entered_at: new Date(new Date(occurred).getTime() + 800).toISOString() });
       m.goals.push({ event_id: ev?.event_id, team });
+      // שוק ״השער הבא״ של השער הזה מוכרע מיד
+      const n = m.score.home + m.score.away;
+      if (m.sport === 'soccer' && m.uof_id) setTimeout(() => this.emit('odds', { kind: 'bet_settlement', uof_id: m.uof_id, msg_id: `ng${++this.oddsSeq}`, markets: [{ key: `next_goal:${n}`, results: { 1: team === 'home' ? 'won' : 'lost', none: 'lost', 2: team === 'away' ? 'won' : 'lost' } }] }), 400);
       return ev;
     };
-    let ev;
-    if (order === 'stop_first') {
-      this.betStop(m);
-      setTimeout(() => { ev = doGoal(); }, 300);
-    } else {
-      ev = doGoal();
-      // יחסים ישנים שנשלחו לפני שהספק עדכן — חייבים להישאר מושהים
-      if (staleOdds) setTimeout(() => this.sendOdds(m, { staleScore: before, forceActive: true }), 80);
-      setTimeout(() => this.betStop(m), 250);
-    }
+    const run = () => {
+      if (order === 'stop_first') {
+        this.betStop(m);
+        setTimeout(() => { doGoal(); }, 300);
+      } else {
+        doGoal();
+        // יחסים ישנים שנשלחו לפני שהספק עדכן — חייבים להישאר מושהים
+        if (staleOdds) setTimeout(() => this.sendOdds(m, { staleScore: before, forceActive: true }), 80);
+        setTimeout(() => this.betStop(m), 250);
+      }
+      if (reopenMs != null) setTimeout(() => { m.stopped = false; this.sendOdds(m); }, reopenMs);
+    };
+    if (report_delay_ms > 0) setTimeout(run, report_delay_ms); else run();
+    return { ok: true, order, minute: m.clock.minute, occurred_at: occurred };
+  }
+
+  // אירוע מהותי שאינו שער (פנדל, כרטיס אדום) — עצירה, אירוע, ופתיחה עם יחסים חדשים
+  incident(m, type, team, { reopenMs = 2000, occurred_at = null, precision = 'ms' } = {}) {
+    const occurred = occurred_at || new Date().toISOString();
+    this.betStop(m);
+    const ev = this.ldEvent(m, { type, team, minute: m.clock.minute, occurred_at: precision === 'min' ? null : occurred, precision, source: 'demo', time_field: 'event.occurred_at' });
+    if (type === 'red_card') { if (team === 'home') m.rh -= 6; else m.ra -= 6; }
     if (reopenMs != null) setTimeout(() => { m.stopped = false; this.sendOdds(m); }, reopenMs);
-    return { ok: true, order, minute: m.clock.minute };
+    return { ok: true, event_id: ev?.event_id };
+  }
+
+  // VAR: פתיחת בדיקה ואז החלטה — כל שלב נשמר בנפרד
+  varFlow(m, { outcome = 'overturned', decide_after_ms = 1500 } = {}) {
+    const g = m.goals[m.goals.length - 1];
+    if (!g) return { error: 'אין שער לבדוק' };
+    this.betStop(m);
+    this.ldEvent(m, { type: 'var_check', team: g.team, minute: m.clock.minute, ref_event_id: g.event_id, occurred_at: new Date().toISOString(), precision: 'ms', source: 'demo' });
+    setTimeout(() => {
+      if (outcome === 'overturned') {
+        m.goals.pop(); m.score[g.team] = Math.max(0, m.score[g.team] - 1);
+        if (m.sport === 'soccer' && m.uof_id) this.emit('odds', { kind: 'rollback_bet_settlement', uof_id: m.uof_id, msg_id: `rbng${++this.oddsSeq}`, markets: [`next_goal:${m.score.home + m.score.away + 1}`] });
+      }
+      this.ldEvent(m, { type: 'var_decision', team: g.team, minute: m.clock.minute, ref_event_id: g.event_id, data: { outcome }, occurred_at: new Date().toISOString(), precision: 'ms', source: 'demo' });
+      setTimeout(() => { m.stopped = false; this.sendOdds(m); }, 1000);
+    }, decide_after_ms);
+    return { ok: true, ref: g.event_id };
+  }
+
+  // הספק מתקן את זמן האירוע / ספק שני מוסר זמן סותר
+  timeCorrection(m, { occurred_at, precision = 'ms', event_id } = {}) {
+    const ref = event_id || m.goals[m.goals.length - 1]?.event_id;
+    if (!ref) return { error: 'אין אירוע לתיקון' };
+    this.ldEvent(m, { type: 'time_correction', ref_event_id: ref, occurred_at, precision, source: 'demo' });
+    return { ok: true, ref };
+  }
+  timeConflict(m, { occurred_at, source = 'stats_perform', precision = 's', event_id } = {}) {
+    const ref = event_id || m.goals[m.goals.length - 1]?.event_id;
+    if (!ref) return { error: 'אין אירוע' };
+    this.ldEvent(m, { type: 'time_conflict', ref_event_id: ref, occurred_at, precision, source, data: { source } });
+    return { ok: true, ref };
   }
 
   disallowLast(m, reason = 'VAR') {
@@ -283,7 +333,10 @@ export class DemoWorld {
     if (!g) return { error: 'אין שער לפסול' };
     this.betStop(m);
     m.score[g.team] = Math.max(0, m.score[g.team] - 1);
+    const n = m.score.home + m.score.away + 1;
     this.ldEvent(m, { type: 'goal_cancelled', team: g.team, minute: m.clock.minute, ref_event_id: g.event_id, data: { reason } });
+    // הספק מבטל את הכרעת ״השער הבא״ של השער שנפסל
+    if (m.sport === 'soccer' && m.uof_id) this.emit('odds', { kind: 'rollback_bet_settlement', uof_id: m.uof_id, msg_id: `rbng${++this.oddsSeq}`, markets: [`next_goal:${n}`] });
     setTimeout(() => { m.stopped = false; this.sendOdds(m); }, 2500);
     return { ok: true };
   }
@@ -336,10 +389,17 @@ export class DemoWorld {
   command(cmd, args = {}) {
     const m = args.match_ld ? this.matchByLd(args.match_ld) : this.barca;
     switch (cmd) {
-      case 'goal': return this.goal(m, args.team || 'home', { order: args.order || 'goal_first', reopenMs: args.reopen_ms === null ? null : Number(args.reopen_ms ?? 2500), staleOdds: args.stale_odds !== false });
+      case 'goal': return this.goal(m, args.team || 'home', { order: args.order || 'goal_first', reopenMs: args.reopen_ms === null ? null : Number(args.reopen_ms ?? 2500), staleOdds: args.stale_odds !== false,
+        occurred_at: args.occurred_at || null, report_delay_ms: Number(args.report_delay_ms || 0), precision: args.precision || 'ms', type: args.type || 'goal', uncertainty_ms: args.uncertainty_ms });
+      case 'penalty': return this.incident(m, 'penalty_awarded', args.team || 'home', { reopenMs: args.reopen_ms ?? 2000 });
+      case 'red_card': return this.incident(m, 'red_card', args.team || 'away', { reopenMs: args.reopen_ms ?? 2000 });
+      case 'var': return this.varFlow(m, { outcome: args.outcome || 'overturned', decide_after_ms: Number(args.decide_after_ms ?? 1500) });
+      case 'time_correction': return this.timeCorrection(m, args);
+      case 'time_conflict': return this.timeConflict(m, args);
       case 'disallow': return this.disallowLast(m, args.reason || 'VAR');
       case 'bet_stop': this.betStop(m); if (args.reopen_ms) setTimeout(() => this.command('reopen', args), Number(args.reopen_ms)); return { ok: true };
       case 'reopen': m.stopped = false; this.sendOdds(m); return { ok: true };
+      case 'reprice': m.rh += Number(args.delta ?? 4); this.sendOdds(m); return { ok: true };
       case 'duplicate': { const last = this.lastLd.get(m.ld_id); if (!last) return { error: 'אין הודעה' }; if (this.connected.live_data) setImmediate(() => this.deliver('live_data', structuredClone(last))); return { ok: true, seq: last.seq }; }
       case 'disconnect': for (const f of args.feed === 'both' || !args.feed ? ['live_data', 'odds'] : [args.feed]) this.connected[f] = false; return { ok: true };
       case 'reconnect': for (const f of args.feed === 'both' || !args.feed ? ['live_data', 'odds'] : [args.feed]) this.connected[f] = true; this.alive(); return { ok: true };

@@ -21,6 +21,8 @@ export const PERM_DEFS = {
     max_adjust_day: { he: 'סכום טעינה יומי מרבי (₪)', type: 'money', def: 5000 },
     suspend_users: { he: 'השעיית משתמשים', type: 'bool', def: true },
     export_reports: { he: 'ייצוא דוחות', type: 'bool', def: true },
+    timing_check: { he: 'בדיקת זמנים והמלצה', type: 'bool', def: true },
+    decide_reviews: { he: 'הכרעה בבקשות בדיקה (הרשאת הכרעה)', type: 'bool', def: false },
   },
   agent: {
     create_players: { he: 'פתיחת שחקנים', type: 'bool', def: false },
@@ -30,6 +32,7 @@ export const PERM_DEFS = {
     max_adjust_day: { he: 'סכום טעינה יומי מרבי (₪)', type: 'money', def: 1000 },
     suspend_users: { he: 'השעיית שחקנים', type: 'bool', def: false },
     export_reports: { he: 'ייצוא דוחות', type: 'bool', def: false },
+    open_reviews: { he: 'פתיחת בקשת בדיקה בשם שחקן', type: 'bool', def: true },
   },
 };
 
@@ -55,7 +58,8 @@ export function clampPerms(granter, role, perms) {
     else v = Math.max(0, Math.floor(Number(v) || 0));
     if (granter.role !== 'owner') {
       const gv = granter.perms?.[k];
-      if (d.type === 'bool') { if (k === 'create_players' && granter.role === 'admin') v = v && !!granter.perms?.create_players; else if (!gv) v = false; }
+      // מגבילים רק הרשאה שקיימת גם בדרגה של המעניק (הרשאה ייחודית לסוכן — למשל פתיחת בקשה בשם שחקן — לא נחסמת)
+      if (d.type === 'bool') { if (PERM_DEFS[granter.role]?.[k] && !gv) v = false; }
       else if (gv !== undefined) v = Math.min(v, Number(gv));
     }
     out[k] = v;

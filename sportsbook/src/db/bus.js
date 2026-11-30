@@ -12,7 +12,7 @@ export async function publish(msg, client = pool) {
     await client.query('SELECT pg_notify($1, $2)', [CHANNEL, text]);
   } else {
     const r = await client.query('INSERT INTO bus_payloads(payload) VALUES ($1) RETURNING id', [text]);
-    await client.query('SELECT pg_notify($1, $2)', [CHANNEL, JSON.stringify({ ref: r.rows[0].id })]);
+    await client.query('SELECT pg_notify($1, $2)', [CHANNEL, JSON.stringify({ __ref: r.rows[0].id })]);
   }
 }
 
@@ -26,7 +26,7 @@ export async function subscribe(onMessage) {
     client.on('notification', async (n) => {
       try {
         let m = JSON.parse(n.payload);
-        if (m.ref) m = (await pool.query('SELECT payload FROM bus_payloads WHERE id=$1', [m.ref])).rows[0]?.payload;
+        if (m.__ref) m = (await pool.query(`SELECT payload FROM bus_payloads WHERE id=$1`, [m.__ref])).rows[0]?.payload;
         if (m) onMessage(m);
       } catch (e) { console.error('[bus]', e.message); }
     });

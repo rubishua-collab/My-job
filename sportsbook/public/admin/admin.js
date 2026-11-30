@@ -54,15 +54,16 @@ function renderTotp(t, err = '') {
 // ---------- מעטפת ----------
 function nav() {
   const o = S.me.user.role === 'owner';
-  const items = [['#/', 'לוח בקרה'], ['#/tree', 'משתמשים והיררכיה'], ['#/reports', 'דוחות'], ['#/live', 'לייב וחיבורים'],
-    ...(o ? [['#/mapping', 'התאמת משחקים'], ['#/sports', 'ענפים, ליגות וכיסוי'], ['#/compliance', 'רישוי וציות'], ['#/settings', 'הגדרות']] : []),
+  const rv = S.me.user.role !== 'agent';
+  const items = [['#/', 'לוח בקרה'], ['#/tree', 'משתמשים והיררכיה'], ['#/reviews', `בדיקת זמנים <span class="chip bad" id="rvBadge" style="display:none"></span>`], ...(rv ? [['#/reviews-report', 'דוח בקשות בדיקה']] : []), ['#/reports', 'דוחות'], ['#/live', 'לייב וחיבורים'],
+    ...(o ? [['#/health', 'מצב נתוני לייב'], ['#/region', 'אזורים ותרגילים'], ['#/mapping', 'התאמת משחקים'], ['#/sports', 'ענפים, ליגות וכיסוי'], ['#/compliance', 'רישוי וציות'], ['#/settings', 'הגדרות']] : []),
     ['#/audit', 'יומן ביקורת']];
   return items.map(([h, t]) => `<a href="${h}" data-nav="${h}">${t}</a>`).join('') + (o && S.me.mode === 'demo' ? `<div class="sep"></div><a href="#/demo" data-nav="#/demo">ספק הדגמה ⚡</a>` : '');
 }
 function start() {
   const u = S.me.user;
   app.innerHTML = `${S.me.mode === 'demo' ? '<div class="demo-ribbon">סביבת הדגמה · יתרות בדיקה · אין כסף אמיתי</div>' : ''}
-    <header class="a-top"><div class="a-top-in"><button class="btn sm menu-btn" id="mb" aria-label="תפריט">☰</button><a href="#/" class="logo">${LOGO}</a><span class="chip info">ניהול</span>
+    <header class="a-top"><div class="a-top-in"><button class="btn sm menu-btn" id="mb" aria-label="תפריט">☰</button><a href="#/" class="logo">${LOGO}</a><span class="chip info">ניהול</span><a href="#/inbox" class="btn sm ghost" id="bell" aria-label="התראות">🔔</a>
       <div class="who"><b>${esc(u.display_name || u.username)}</b><br><span class="muted">${esc(u.role_he)}</span></div><button class="btn sm ghost" id="lo">יציאה</button></div></header>
     <div class="a-layout"><nav class="a-nav card" id="nav">${nav()}</nav><main id="main"></main></div><div id="drawer"></div>`;
   $('#lo').onclick = async () => { await api('/admin-api/logout', { method: 'POST' }).catch(() => {}); location.hash = ''; location.reload(); };
@@ -70,7 +71,15 @@ function start() {
   S.sock = new LiveSocket({ device: 'admin', onMessage: onLive, onState: (s) => { if (s === 'unauthorized') location.reload(); } });
   S.sock.setTopics(['live']);
   window.addEventListener('hashchange', route);
+  refreshCounts();
   route();
+}
+async function refreshCounts() {
+  try {
+    const c = await api('/admin-api/reviews/counts'); const b = $('#rvBadge');
+    if (b) { b.textContent = c.new + c.appeals; b.style.display = c.new + c.appeals ? '' : 'none'; }
+    const n = await api('/admin-api/notifications'); const bell = $('#bell'); if (bell) bell.innerHTML = `🔔${n.unread ? ` <span class="chip bad">${n.unread}</span>` : ''}`;
+  } catch { /* ignore */ }
 }
 
 function onLive(m) {
@@ -79,6 +88,8 @@ function onLive(m) {
   if ((m.t === 'match' || m.t === 'markets') && ['live', 'demo', 'dash'].includes(main.dataset.view)) main._live?.(m);
   if ((m.t === 'balance' || m.t === 'ticket') && ['tree', 'user'].includes(main.dataset.view)) main._live?.(m);
   if (m.t === 'mapping_review') toast('משחק חדש ממתין לבדיקת התאמה', 'warn');
+  if (m.t === 'review') { refreshCounts(); if (m.kind === 'new' || m.kind === 'appeal') toast(`${m.kind === 'appeal' ? 'ערעור חדש' : 'בקשת בדיקת זמנים חדשה'} · <a href="#/review/${m.review_id}">${esc(m.ref)}</a>`, 'warn', 8000); if (['reviews', 'review'].includes(main.dataset.view)) main._refresh?.(m); }
+  if (m.t === 'notify') refreshCounts();
 }
 
 function route() {
@@ -87,10 +98,10 @@ function route() {
   const [path, qs] = (location.hash || '#/').slice(1).split('?');
   const q = Object.fromEntries(new URLSearchParams(qs || ''));
   const p = path.split('/').filter(Boolean);
-  $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === '#/' + (p[0] || '') || (p[0] === 'user' && a.dataset.nav === '#/tree')));
+  $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === '#/' + (p[0] || '') || (p[0] === 'user' && a.dataset.nav === '#/tree') || (p[0] === 'review' && a.dataset.nav === '#/reviews')));
   const main = $('#main'); main._live = null; main._refresh = null; main.dataset.view = '';
   main.innerHTML = '<div class="empty"><span class="spinner"></span></div>';
-  const v = { '': viewDash, tree: viewTree, user: viewUser, reports: viewReports, live: viewLive, mapping: viewMapping, sports: viewSports, compliance: viewCompliance, audit: viewAudit, settings: viewSettings, demo: viewDemo, ticket: viewTicket }[p[0] || ''] || viewDash;
+  const v = { reviews: viewReviews, review: viewReview, 'reviews-report': viewReviewsReport, health: viewHealth, 'health-match': viewHealthMatch, region: viewRegion, inbox: viewInbox, '': viewDash, tree: viewTree, user: viewUser, reports: viewReports, live: viewLive, mapping: viewMapping, sports: viewSports, compliance: viewCompliance, audit: viewAudit, settings: viewSettings, demo: viewDemo, ticket: viewTicket }[p[0] || ''] || viewDash;
   Promise.resolve(v(q, p[1])).catch((e) => { main.innerHTML = `<div class="card"><b class="bad">${esc(e.message)}</b></div>`; });
 }
 
@@ -276,9 +287,22 @@ function auditTable(rows) {
 async function viewTicket(q, id) {
   const main = $('#main');
   const t = await api(`/admin-api/tickets/${id}`);
+  setTimeout(async () => {
+    for (const sel of $$('[data-evsel]')) {
+      const evs = await api(`/admin-api/selections/${sel.dataset.evsel}/events`).catch(() => []);
+      sel.innerHTML = evs.map((e) => `<option value="${e.id}">${esc(e.label)}</option>`).join('') + '<option value="">ללא אירוע מסוים</option>';
+    }
+    $$('[data-openrv]').forEach((b) => b.onclick = async () => {
+      const ev = $(`[data-evsel="${b.dataset.openrv}"]`).value;
+      try { const r = await api('/admin-api/reviews', { method: 'POST', body: { selection_id: Number(b.dataset.openrv), event_id: ev ? Number(ev) : null, note: S.me.user.role === 'agent' ? 'נפתח על ידי הסוכן בשם השחקן' : 'נפתח ביוזמת הנהלה' } }); location.hash = `#/review/${r.review.id}`; }
+      catch (e) { toast(esc(e.message), 'bad'); }
+    });
+  }, 0);
   main.innerHTML = `<div class="page-h"><h1>טופס <span class="num">${esc(t.ref)}</span></h1><span class="chip">${esc(t.status_he)}</span><span class="grow"></span><a class="btn sm" href="#/user/${t.user_id}">לשחקן ${esc(t.username)}</a></div>
     <div class="grid2"><section class="card"><div class="kv"><span>נוצר</span><span>${fmtDateTime(t.created_at)} <span class="tiny dim">${fmtTimeS(t.created_at)}</span></span><span>סוג</span><span>${t.kind === 'combo' ? 'משולב' : 'יחיד'}${t.is_live ? ' · לייב' : ''}</span><span>יחס מאושר</span><span class="num">${Number(t.total_odds).toFixed(3)}</span><span>סכום</span><span>${money(t.stake)}</span><span>החזר אפשרי</span><span>${money(t.potential_return)}</span><span>שולם</span><span>${money(t.payout)}</span><span>הוכרע</span><span>${t.settled_at ? fmtDateTime(t.settled_at) : '—'}</span></div></section>
-    <section class="card"><h3>בחירות (ביחסים שאושרו)</h3>${t.selections.map((s) => `<div style="border-bottom:1px solid var(--line);padding:6px 0"><b>${esc(s.match)}</b> <span class="tiny dim">${esc(s.league)}</span><br>${esc(s.market)} · ${esc(s.outcome)} · <b class="num">${fmtOdds(s.odds)}</b> · <span class="${s.result === 'won' ? 'ok' : s.result === 'lost' ? 'bad' : 'muted'}">${esc(s.result_he)}</span></div>`).join('')}</section></div>
+    <section class="card"><h3>בחירות (ביחסים שאושרו)</h3>${t.selections.map((s) => `<div style="border-bottom:1px solid var(--line);padding:6px 0"><b>${esc(s.match)}</b> <span class="tiny dim">${esc(s.league)}</span><br>${esc(s.market)} · ${esc(s.outcome)} · נבחר <span class="num">${fmtOdds(s.odds_seen ?? s.odds)}</span> · אושר <b class="num">${fmtOdds(s.odds)}</b> · <span class="${s.result === 'won' ? 'ok' : s.result === 'lost' ? 'bad' : 'muted'}">${esc(s.result_he)}</span>${s.void_override ? ' <span class="chip warn">נפסלה בבדיקה</span>' : ''}
+      <div class="row wrap" style="margin-top:4px"><select data-evsel="${s.id}" style="width:auto;min-height:36px"></select><button class="btn sm" data-openrv="${s.id}">${S.me.user.role === 'agent' ? 'פתח בקשה בשם השחקן' : 'פתח בדיקת זמנים'}</button></div></div>`).join('')}</section></div>
+    <div class="kv small" style="margin-top:8px"><span>נקלט בשרת (UTC)</span><span class="num">${esc(t.received_at || '')}</span><span>אושר (UTC)</span><span class="num">${esc(t.accepted_at || '')}</span><span>תקנון</span><span>${esc(t.terms_version || '')}</span>${t.eff_total_odds ? `<span>יחס מחושב מחדש</span><span class="num">${Number(t.eff_total_odds).toFixed(3)} · החזר ${money(t.eff_potential_return)}</span>` : ''}</div>
     <section class="card" style="margin-top:12px"><h3>תנועות הטופס</h3><div class="tbl-wrap"><table><thead><tr><th>שעה</th><th>סוג</th><th class="n">סכום</th><th class="n">יתרה אחרי</th><th>הערה</th></tr></thead><tbody>${t.transactions.map((x) => `<tr><td>${fmtDateTime(x.at)} <span class="tiny dim">${fmtTimeS(x.at)}</span></td><td>${esc(x.type_he)}</td><td class="n ${signCls(x.amount)}">${money(x.amount, { sign: true })}</td><td class="n">${money(x.balance_after)}</td><td class="small">${esc(x.note || '')}</td></tr>`).join('')}</tbody></table></div></section>`;
 }
 
@@ -470,6 +494,186 @@ async function viewDemo() {
     $('#bwrap').innerHTML = draw(cur);
     if (m.event) toast(esc(m.event.text_he), 'goal');
   };
+}
+
+// ===================== בדיקת זמנים =====================
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const STATUS_CLS = { received: 'bad', in_review: 'info', awaiting_data: 'warn', escalated: 'warn', decided: 'ok', appealed: 'bad', closed: '' };
+const VERDICT_CLS = { WITHIN: 'warn', AFTER_STALE: 'warn', OUTSIDE: 'ok', AFTER_VALID: 'ok', NO_DATA: 'bad', NOT_RELEVANT: 'ok', EVENT_CANCELLED: 'info', NO_EVENT: 'info' };
+function tLocal(iso, prec = 'ms') {
+  if (!iso) return '<span class="muted">אין זמן מדויק</span>';
+  const d = new Date(iso);
+  const loc = d.toLocaleString('he-IL', { timeZone: TZ, hour12: false, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) + (prec === 'ms' ? '.' + String(d.getMilliseconds()).padStart(3, '0') : '');
+  return `<span class="num">${loc}</span> <span class="tiny dim">(${esc(TZ)})</span><br><span class="tiny dim num">${esc(d.toISOString())} UTC</span>`;
+}
+
+async function viewReviews(q) {
+  const main = $('#main'); main.dataset.view = 'reviews';
+  const F = [['ticket', 'מספר טופס'], ['ref', 'מספר פנייה'], ['player', 'שחקן'], ['agent', 'סוכן'], ['admin', 'אדמין'], ['match', 'משחק'], ['league', 'ליגה']];
+  const draw = async () => {
+    const list = await api('/admin-api/reviews?' + new URLSearchParams(Object.entries(q).filter(([, v]) => v)));
+    main.innerHTML = `<div class="page-h"><h1>בדיקת זמנים</h1><span class="grow"></span><span class="small muted">כלל 25 השניות · אפשר לפתוח בדיקה גם מתוך טופס</span></div>
+      <form id="rf" class="card row wrap" style="margin-bottom:12px">${F.map(([k, l]) => `<input name="${k}" placeholder="${l}" value="${esc(q[k] || '')}" style="flex:1;min-width:130px">`).join('')}
+        <input type="date" name="from" value="${esc(q.from || '')}" style="width:auto"><input type="date" name="to" value="${esc(q.to || '')}" style="width:auto">
+        <select name="status" style="width:auto"><option value="">כל הסטטוסים</option>${Object.entries({ received: 'התקבלה', in_review: 'בבדיקה', awaiting_data: 'ממתינה לאימות', escalated: 'הועברה לראשי', decided: 'הוכרעה', appealed: 'ערעור', closed: 'נסגרה' }).map(([k, v]) => `<option value="${k}" ${q.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        <button class="btn sm primary">חיפוש</button></form>
+      <div class="tbl-wrap"><table><thead><tr><th>פנייה</th><th>סטטוס</th><th>טופס</th><th>שחקן / סוכן / אדמין</th><th>משחק · בחירה</th><th>אירוע</th><th>נפתחה</th><th>החלטה</th></tr></thead><tbody>
+      ${list.map((r) => `<tr><td><a href="#/review/${r.id}"><b class="num">${esc(r.ref)}</b></a>${r.parent_id ? ' <span class="chip bad">ערעור</span>' : ''}${r.reopened ? ' <span class="chip warn">נפתחה מחדש</span>' : ''}</td><td><span class="chip ${STATUS_CLS[r.status]}">${esc(r.status_he)}</span></td><td class="num">${esc(r.ticket_ref)}</td>
+        <td>${esc(r.player)}<br><span class="tiny dim">${esc(r.agent || '')} · ${esc(r.admin || '')}</span></td><td>${esc(r.match)}<br><span class="tiny dim">${esc(r.label_he)} · ${esc(r.league)}</span></td><td class="small">${esc(r.event_text || '—')}</td><td class="small">${fmtDateTime(r.created_at)}<br><span class="tiny dim">${esc({ player: 'שחקן', agent: 'סוכן בשם שחקן', admin: 'הנהלה' }[r.source])}</span></td><td class="small">${esc(r.decision_he || '')}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">אין פניות</td></tr>'}</tbody></table></div>`;
+    $('#rf').onsubmit = (e) => { e.preventDefault(); setQ('#/reviews', Object.fromEntries(new FormData(e.target))); };
+  };
+  main._refresh = draw;
+  await draw();
+}
+
+async function viewReview(q, id) {
+  const main = $('#main'); main.dataset.view = 'review';
+  const draw = async () => {
+    const r = await api(`/admin-api/reviews/${id}`);
+    if (r.view !== 'staff') {
+      main.innerHTML = `<div class="page-h"><h1>פנייה <span class="num">${esc(r.ref)}</span></h1><span class="chip ${STATUS_CLS[r.status]}">${esc(r.status_he)}</span></div>
+        <section class="card stack"><div class="small muted">טופס ${esc(r.ticket_ref)} · ${esc(r.match)} · שחקן ${esc(r.player_name)} · הוגשה על ידי ${esc(r.opened_by_name)}</div>
+        ${r.decision ? `<div><b>${esc(r.decision_he)}</b> — ${esc(r.decision_reason)} · ${money(r.money_delta, { sign: true })}</div>` : '<div class="muted">בטיפול ההנהלה</div>'}
+        ${r.log.map((l) => `<div class="small">${fmtDateTime(l.at)} · ${esc(l.message_he || l.action)}</div>`).join('')}
+        ${r.can_appeal ? `<textarea id="apn" rows="2" placeholder="נימוק הערעור בשם השחקן"></textarea><button class="btn gold" id="apb">הגשת ערעור בשם השחקן</button>` : ''}</section>`;
+      $('#apb')?.addEventListener('click', async () => { try { await api(`/admin-api/reviews/${r.id}/appeal`, { method: 'POST', body: { note: $('#apn').value } }); toast('הערעור הוגש', 'ok'); draw(); } catch (e) { toast(esc(e.message), 'bad'); } });
+      return;
+    }
+    const a = r.analysis || {};
+    const decided = ['decided', 'closed'].includes(r.status);
+    main.innerHTML = `${a.demo ? '<div class="demo-ribbon" style="border-radius:10px;margin-bottom:8px">נתוני הדגמה — לא משחק חי</div>' : ''}
+      <div class="page-h"><h1>בדיקה <span class="num">${esc(r.ref)}</span></h1><span class="chip ${STATUS_CLS[r.status]}">${esc(r.status_he)}</span>${r.parent ? `<span class="chip bad">ערעור על <a href="#/review/${r.parent.id}">${esc(r.parent.ref)}</a></span>` : ''}${r.reopened ? `<span class="chip warn">נפתחה מחדש: ${esc(r.reopen_reason || '')}</span>` : ''}<span class="grow"></span>
+        <a class="btn sm" href="/admin-api/reviews/${r.id}/print" target="_blank" rel="noopener">⬇ PDF</a><a class="btn sm" href="#/ticket/${r.ticket_id}">לטופס</a></div>
+      <section class="card verdict ${VERDICT_CLS[a.verdict] || ''}" style="margin-bottom:12px"><div class="big-answer">${esc(a.headline || '')}</div>
+        <div class="row wrap" style="margin-top:8px"><span class="chip ${VERDICT_CLS[a.verdict]}">${esc(a.verdict_he || '')}</span>${a.delta_ms != null ? `<span class="chip">הפרש מדויק: <span class="num">${(a.delta_ms / 1000).toFixed(a.event?.precision === 'ms' ? 3 : 0)}</span> שנ׳</span>` : ''}<span class="chip">חלון ${(a.window_ms || 25000) / 1000} שנ׳ · תקנון ${esc(a.terms_version || '')}</span>${a.threshold_crossing ? '<span class="chip bad">טווח אי־ודאות חוצה את הסף</span>' : ''}${a.ticket?.queue_ms != null ? `<span class="chip">זמן בתור עד האישור: <span class="num">${(a.ticket.queue_ms / 1000).toFixed(3)}</span> שנ׳</span>` : ''}</div>
+        <ul class="small">${(a.reasons || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>
+      <div class="grid3">
+        <section class="card small"><h3>הטופס</h3><div class="kv"><span>טופס</span><span class="num">${esc(a.ticket?.ref)}</span><span>שחקן</span><span>${esc(r.player_name)}</span><span>הוגש על ידי</span><span>${esc(r.opened_by_name)} (${esc({ player: 'שחקן', agent: 'סוכן בשם השחקן', admin: 'הנהלה' }[r.source])})</span>
+          <span>בחירה</span><span>${esc(a.selection?.label)}</span><span>יחס שנבחר</span><span class="num">${fmtOdds(a.selection?.odds_seen ?? a.selection?.odds_accepted)}</span><span>יחס שאושר</span><span class="num">${fmtOdds(a.selection?.odds_accepted)} (גרסה ${a.selection?.odds_version})</span><span>גרסת שוק</span><span class="num">${a.selection?.market_version ?? '—'}</span><span>ניסיונות שליחה</span><span>${a.ticket?.attempts ?? 1}</span></div>${r.note ? `<p>הערת המגיש: ${esc(r.note)}</p>` : ''}</section>
+        <section class="card small"><h3>האירוע</h3>${a.event ? `<div class="kv"><span>אירוע</span><span>${esc(a.event.label)}${a.event.minute != null ? `, דקה ${a.event.minute}` : ''}</span><span>מקור מוסמך</span><span>${esc(a.event.source_he)}</span><span>שדה הזמן</span><span class="mono">${esc(a.event.time_field || '—')}</span><span>דיוק</span><span>${esc(a.event.precision_he)}${a.event.uncertainty_ms ? ` · ±${a.event.uncertainty_ms / 1000} שנ׳` : ''}</span><span>VAR</span><span>${esc({ checking: 'בבדיקה', confirmed: 'אושר', overturned: 'נפסל' }[a.event.var_state] || '—')}</span>${a.event.conflict ? `<span>סתירה</span><span class="bad">${esc(a.event.conflict.source)}: ${esc(a.event.conflict.occurred_at || 'ללא זמן')}</span>` : ''}</div>` : '<div class="muted">לא נבחר אירוע</div>'}
+          ${r.events?.length ? `<label style="margin-top:6px">אירוע אחר במשחק</label><select id="otherEv">${r.events.map((e) => `<option value="${e.id}" ${e.id === r.event_id ? 'selected' : ''}>${esc(e.label)}</option>`).join('')}</select><button class="btn sm" id="otherEvBtn" style="margin-top:4px">פתח בדיקה לאירוע הזה</button>` : ''}</section>
+        <section class="card small"><h3>הסמכות לתחרות</h3>${a.authority ? `<div class="kv"><span>יחסים</span><span>${esc(a.authority.odds)}</span><span>אימות אירוע</span><span>${esc(a.authority.event)}</span><span>שדה זמן</span><span class="mono">${esc(a.authority.time_field)}</span><span>נתונים רשמיים</span><span>${a.authority.official ? 'כן' : 'לא'}</span><span>זכויות אומתו</span><span>${a.authority.rights_verified ? 'כן' : 'לא'}</span></div>` : '—'}
+          <p class="tiny muted">שעון הטלפון של השחקן, שעון השידור וזמן הגעת התראה אינם ראיה לזמן האירוע במגרש.</p></section>
+      </div>
+      <section class="card" style="margin-top:12px"><h3>ציר זמן <span class="tiny dim">(אזור הזמן שלך: ${esc(TZ)} · נשמר ב-UTC)</span></h3>
+        <div class="tbl-wrap"><table><thead><tr><th style="width:240px">זמן</th><th>מה קרה</th></tr></thead><tbody>${(a.timeline || []).map((x) => `<tr class="tl-${x.kind}"><td>${tLocal(x.at, ['event'].includes(x.kind) ? a.event?.precision : 'ms')}</td><td>${x.authoritative ? '<b>' : ''}${esc(x.text)}${x.authoritative ? '</b>' : ''}</td></tr>`).join('')}</tbody></table></div></section>
+      ${r.recommendation ? `<div class="card" style="margin-top:12px"><b>המלצת ${esc(r.recommended_by_name)}:</b> ${r.recommendation === 'void' ? 'לפסול' : 'להשאיר בתוקף'} — ${esc(r.recommendation_reason)}</div>` : ''}
+      ${decided ? `<div class="card" style="margin-top:12px"><b>${esc(r.decision_he)}</b> — ${esc(r.decision_reason)}<br><span class="small muted">הוכרע על ידי ${esc(r.decided_by_name)} (${esc(r.decision_level)}) · ${fmtDateTime(r.decided_at)} · השפעה כספית ${money(r.money_delta, { sign: true })}</span></div>` : `
+      <section class="card stack" style="margin-top:12px"><h3>פעולות</h3>
+        <textarea id="reason" rows="2" placeholder="נימוק (חובה להחלטה ולהמלצה) — יימסר לשחקן"></textarea>
+        <div class="row wrap">
+          ${r.permissions.decide ? `<button class="btn primary" data-dec="keep">השאר את ההימור בתוקף</button><button class="btn danger" data-dec="void" ${a.can_void ? '' : 'disabled title="פסילה מכוח כלל הזמן חסומה"'}>פסול את הבחירה</button><button class="btn" data-dec="no_data">אין די נתונים — השאר בתוקף</button>` : ''}
+          <button class="btn" data-act="request_data">בקש אימות נוסף</button>
+          ${S.me.user.role !== 'owner' ? `<button class="btn" data-rec="keep">המלץ: להשאיר</button><button class="btn" data-rec="void" ${a.can_void ? '' : 'disabled'}>המלץ: לפסול</button><button class="btn gold" data-act="escalate">העבר לאדמין הראשי</button>` : ''}
+        </div>${!a.can_void ? '<div class="small warn">פסילה מכוח כלל 25 השניות חסומה בבדיקה הזו לכל דרגות הניהול.</div>' : ''}</section>`}
+      <section class="card" style="margin-top:12px"><h3>יומן הפנייה</h3>${r.log.map((l) => `<div class="small" style="border-bottom:1px solid var(--line);padding:4px 0">${fmtDateTime(l.at)} · <b>${esc(l.actor_name)}</b> (${esc(l.actor_role)}) · ${esc(l.action)} ${l.message_he ? `· <span class="muted">לשחקן: ${esc(l.message_he)}</span>` : ''} <span class="tiny dim mono">${esc(JSON.stringify(l.data)).slice(0, 200)}</span></div>`).join('')}</section>`;
+    const reason = () => $('#reason').value.trim();
+    $$('[data-act]').forEach((b) => b.onclick = async () => { try { await api(`/admin-api/reviews/${r.id}/action`, { method: 'POST', body: { action: b.dataset.act, reason: reason(), version: r.version } }); toast('עודכן', 'ok'); draw(); } catch (e) { toast(esc(e.message), 'bad'); draw(); } });
+    $$('[data-rec]').forEach((b) => b.onclick = async () => { try { await api(`/admin-api/reviews/${r.id}/action`, { method: 'POST', body: { action: 'recommend', recommendation: b.dataset.rec, reason: reason(), version: r.version } }); toast('ההמלצה הועברה לאדמין הראשי', 'ok'); draw(); } catch (e) { toast(esc(e.message), 'bad'); draw(); } });
+    $$('[data-dec]').forEach((b) => b.onclick = () => confirmDecision(r, b.dataset.dec, reason(), draw));
+    $('#otherEvBtn')?.addEventListener('click', async () => { try { const n = await api('/admin-api/reviews', { method: 'POST', body: { selection_id: r.selection_id, event_id: Number($('#otherEv').value), note: 'נפתח מתוך בדיקה קיימת' } }); location.hash = `#/review/${n.review.id}`; } catch (e) { toast(esc(e.message), 'bad'); } });
+  };
+  main._refresh = (m) => { if (!m || Number(m.review_id) === Number(id)) draw(); };
+  await draw();
+}
+
+async function confirmDecision(r, decision, reason, done) {
+  if (reason.length < 5) { toast('נדרש נימוק להחלטה', 'bad'); $('#reason').focus(); return; }
+  const p = await api(`/admin-api/reviews/${r.id}/preview?decision=${decision}`);
+  const DH = { keep: 'השאר את ההימור בתוקף', void: 'פסול את הבחירה', no_data: 'אין די נתונים — השאר בתוקף' };
+  $('#drawer').innerHTML = `<div class="sheet-backdrop" id="bd"></div><div class="drawer stack"><h2>אישור: ${DH[decision]}</h2>
+    <div class="notice ${p.delta ? 'warn' : 'ok'}" style="padding:10px;border-radius:10px">${p.delta ? `שינוי ביתרת השחקן: <b>${money(p.delta, { sign: true })}</b> (${money(p.balance_before)} ← ${money(p.balance_after)})` : 'אין שינוי ביתרה'}</div>
+    <div class="tbl-wrap"><table><thead><tr><th></th><th>לפני</th><th>אחרי</th></tr></thead><tbody>
+      <tr><td>סטטוס הטופס</td><td>${esc(p.before.status_he)}</td><td>${esc(p.after.status_he)}</td></tr>
+      <tr><td>יחס כולל</td><td class="num">${Number(p.before.total_odds).toFixed(3)}</td><td class="num">${Number(p.after.total_odds).toFixed(3)}</td></tr>
+      <tr><td>החזר אפשרי</td><td>${money(p.before.potential_return)}</td><td>${money(p.after.potential_return)}</td></tr>
+      <tr><td>שולם</td><td>${money(p.before.payout)}</td><td>${money(p.after.payout)}</td></tr></tbody></table></div>
+    <h3>בחירות בטופס ${p.kind === 'combo' ? '(משולב)' : ''}</h3>${p.selections.map((x) => `<div class="small">${x.affected ? '➤ ' : ''}${esc(x.label)} · <span class="num">${fmtOdds(x.odds)}</span> · ${esc(x.result || 'ממתין')}${x.affected ? ' <b>(הבחירה הנבדקת)</b>' : ' (ללא שינוי)'}</div>`).join('')}
+    <div class="small"><b>נימוק:</b> ${esc(reason)}</div>
+    <div class="row"><button class="btn primary" id="okDec">אישור סופי</button><button class="btn" id="noDec">ביטול</button></div></div>`;
+  const close = () => { $('#drawer').innerHTML = ''; };
+  $('#bd').onclick = close; $('#noDec').onclick = close;
+  $('#okDec').onclick = async () => {
+    $('#okDec').disabled = true;
+    try { const res = await api(`/admin-api/reviews/${r.id}/decide`, { method: 'POST', body: { decision, reason, version: r.version } }); toast(`ההחלטה נשמרה${res.money?.delta ? ` · ${moneyText(res.money.delta)}` : ''}`, 'ok'); }
+    catch (e) { toast(esc(e.message), 'bad'); }
+    close(); done();
+  };
+}
+
+async function viewReviewsReport(q) {
+  const main = $('#main'); main.dataset.view = 'reviews-report';
+  const group = q.group || 'league';
+  const qp = new URLSearchParams(Object.entries({ ...q, group }).filter(([, v]) => v));
+  const r = await api('/admin-api/reviews/report?' + qp);
+  const GH = { league: 'ליגה', agent: 'סוכן', admin: 'אדמין', provider: 'ספק', day: 'תאריך' };
+  main.innerHTML = `<div class="page-h"><h1>דוח בקשות בדיקה</h1><span class="grow"></span><a class="btn sm" href="/admin-api/reviews/report.xlsx?${qp}" download>⬇ Excel</a></div>
+    <form id="rrf" class="card row wrap" style="margin-bottom:12px"><input type="date" name="from" value="${esc(q.from || '')}" style="width:auto"><input type="date" name="to" value="${esc(q.to || '')}" style="width:auto">
+      <input name="agent" placeholder="סוכן" value="${esc(q.agent || '')}" style="width:130px"><input name="admin" placeholder="אדמין" value="${esc(q.admin || '')}" style="width:130px"><input name="league" placeholder="ליגה" value="${esc(q.league || '')}" style="width:130px">
+      <select name="group" style="width:auto">${Object.entries(GH).map(([k, v]) => `<option value="${k}" ${k === group ? 'selected' : ''}>לפי ${v}</option>`).join('')}</select><button class="btn sm primary">הצג</button></form>
+    <div class="tbl-wrap"><table><thead><tr><th>${GH[group]}</th><th class="n">בקשות</th><th class="n">נשארו בתוקף</th><th class="n">נפסלו</th><th class="n">ללא ראיה מספקת</th><th class="n">פתוחות</th><th class="n">ערעורים</th><th class="n">זיכויים</th><th class="n">השפעה כספית</th></tr></thead><tbody>
+      ${r.rows.map((x) => `<tr><td>${esc(x.key)}</td><td class="n"><a class="drill" href="#/reviews?${new URLSearchParams({ ...(group === 'league' ? { league: x.key } : group === 'agent' ? { agent: x.key } : group === 'admin' ? { admin: x.key } : {}) })}">${x.total}</a></td><td class="n">${x.kept}</td><td class="n">${x.voided}</td><td class="n">${x.no_data}</td><td class="n">${x.open}</td><td class="n">${x.appeals}</td><td class="n">${x.credits}</td><td class="n">${money(x.money)}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">אין בקשות בתקופה</td></tr>'}
+      <tr class="total"><td>סה״כ</td><td class="n">${r.total.total || 0}</td><td class="n">${r.total.kept || 0}</td><td class="n">${r.total.voided || 0}</td><td class="n">${r.total.no_data || 0}</td><td class="n">${r.total.open || 0}</td><td class="n">${r.total.appeals || 0}</td><td class="n">${r.total.credits || 0}</td><td class="n">${money(r.total.money)}</td></tr></tbody></table></div>`;
+  $('#rrf').onsubmit = (e) => { e.preventDefault(); setQ('#/reviews-report', Object.fromEntries(new FormData(e.target))); };
+}
+
+async function viewHealth() {
+  const main = $('#main'); main.dataset.view = 'health';
+  const draw = async () => {
+    const h = await api('/admin-api/health');
+    const ms = (v) => (v == null ? '—' : `${Math.round(v)}ms`);
+    main.innerHTML = `${h.demo ? '<div class="demo-ribbon" style="border-radius:10px;margin-bottom:8px">החיבורים כרגע: ספק הדגמה — הנתונים אינם ממשחק חי</div>' : ''}
+      <div class="page-h"><h1>מצב נתוני לייב</h1></div>
+      <div class="grid2">${h.feeds.map((f) => `<section class="card feed-card ${f.state}"><h3>${FEED_HE[f.feed]}</h3><div class="state ${STATE_CLS[f.state]}">${STATE_HE[f.state]}</div><div class="small muted">ספק: ${esc(f.provider)} · הודעה אחרונה ${f.last_msg_at ? fmtTimeS(f.last_msg_at) : '—'}</div>${f.note ? `<div class="small">${esc(f.note)}</div>` : ''}</section>`).join('')}</div>
+      <section class="card" style="margin-top:12px"><h3>לפי ספק וליגה (24 שעות)</h3><div class="tbl-wrap"><table><thead><tr><th>ספק</th><th>ליגה</th><th class="n">אירועים</th><th class="n">זמן מאומת</th><th class="n">עיכוב חציון</th><th class="n">95%</th><th class="n">99%</th><th class="n">חסרים</th><th class="n">סתירות</th><th class="n">תיקונים</th><th>עדכון אחרון</th></tr></thead><tbody>
+        ${h.leagues.map((l) => `<tr><td>${esc(l.provider_he)}</td><td>${esc(l.league || '—')}</td><td class="n">${l.events}</td><td class="n">${l.verified_rate == null ? '—' : Math.round(l.verified_rate * 100) + '%'}</td><td class="n">${ms(l.p50)}</td><td class="n">${ms(l.p95)}</td><td class="n">${ms(l.p99)}</td><td class="n">${l.gaps}</td><td class="n">${l.conflicts}</td><td class="n">${l.corrections}</td><td class="small">${l.last_ld ? fmtTimeS(l.last_ld) : l.last_at ? fmtTimeS(l.last_at) : '—'}</td></tr>`).join('') || '<tr><td colspan="11" class="empty">אין עדיין מדידות</td></tr>'}</tbody></table></div>
+        <p class="tiny muted">עיכוב = מזמן ההתרחשות לפי הספק ועד הקליטה באתר. ״זמן מאומת״ = שיעור האירועים עם זמן התרחשות מדויק (לא דקה בלבד).</p></section>
+      <section class="card" style="margin-top:12px"><h3>משחקים בלייב</h3><div class="tbl-wrap"><table><thead><tr><th>משחק</th><th>סנכרון</th><th class="n">שווקים מושהים</th><th>עדכון אחרון</th></tr></thead><tbody>${h.liveMatches.map((m) => `<tr><td><a href="#/health-match/${m.id}">${esc(m.home_he)} – ${esc(m.away_he)}</a><br><span class="tiny dim">${esc(m.league)}</span></td><td>${esc(m.sync_state)}</td><td class="n">${m.suspended}/${m.markets}</td><td class="small">${m.ld_updated_at ? fmtTimeS(m.ld_updated_at) : '—'}</td></tr>`).join('')}</tbody></table></div></section>
+      <div class="grid2" style="margin-top:12px"><section class="card"><h3>ניתוקים והתאוששות</h3>${h.incidents.map((i) => `<div class="small">${FEED_HE[i.feed]} · ${esc(STATE_HE[i.kind] || i.kind)} · ${fmtDateTime(i.started_at)} · משך ${ms(i.duration_ms)} · השלמה ${i.recovered_msgs} / כפילויות ${i.duplicates} · ${i.affected} משחקים</div>`).join('') || '<div class="muted small">אין</div>'}</section>
+        <section class="card"><h3>שעוני שרתים</h3>${h.clocks.map((c) => `<div class="small">${esc(c.host)} · סטייה מול שעון המסד: <b class="${Math.abs(c.skew_ms) > 100 ? 'bad' : 'ok'}">${Number(c.skew_ms).toFixed(1)}ms</b></div>`).join('') || '<div class="muted small">אין דגימות</div>'}<p class="tiny muted">זמן קליטת הטפסים נלקח משעון מסד הנתונים הראשי (מקור אחד). סטייה מעל 100ms מתריעה.</p></section></div>
+      <section class="card" style="margin-top:12px"><h3>מקורות מוסמכים לכל תחרות</h3><div class="tbl-wrap"><table><thead><tr><th>ליגה</th><th>יחסים</th><th>אימות אירוע</th><th>שדה זמן</th><th>דיוק</th><th>רשמי</th><th>זכויות אומתו</th><th>מועמדים / הערות</th><th></th></tr></thead><tbody>
+        ${h.sources.slice(0, 60).map((s) => `<tr><td>${esc(s.sport)} · ${esc(s.country_he)} · ${esc(s.league)}</td><td><select data-src="${s.league_id}" data-f="odds_provider">${['sportradar_uof', 'demo'].map((x) => `<option ${x === s.odds_provider ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
+          <td><select data-src="${s.league_id}" data-f="event_provider">${['sportradar_ld', 'stats_perform', 'genius_sports', 'demo'].map((x) => `<option ${x === s.event_provider ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
+          <td><input data-src="${s.league_id}" data-f="time_field" value="${esc(s.time_field)}" style="width:130px;min-height:34px"></td><td>${esc(s.expected_precision)}</td>
+          <td><input type="checkbox" data-src="${s.league_id}" data-f="official_data" ${s.official_data ? 'checked' : ''}></td><td><input type="checkbox" data-src="${s.league_id}" data-f="rights_verified" ${s.rights_verified ? 'checked' : ''}></td>
+          <td class="tiny">${esc((s.candidates || []).join(', '))}${s.notes ? `<br>${esc(s.notes)}` : ''}</td><td><button class="btn sm" data-save-src="${s.league_id}">שמירה</button></td></tr>`).join('')}</tbody></table></div></section>`;
+    $$('[data-save-src]').forEach((b) => b.onclick = async () => {
+      const id = b.dataset.saveSrc; const body = {};
+      $$(`[data-src="${id}"]`).forEach((el) => { body[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; });
+      try { await api(`/admin-api/sources/${id}`, { method: 'PATCH', body }); toast('נשמר', 'ok'); } catch (e) { toast(esc(e.message), 'bad'); }
+    });
+  };
+  main._refresh = draw;
+  await draw();
+}
+
+async function viewHealthMatch(q, id) {
+  const main = $('#main');
+  const d = await api(`/admin-api/health/match/${id}`);
+  const H = { bet_stop: 'עצירת ספק', score: 'שינוי תוצאה — ממתין ליחסים', feed: 'עיכוב חיבור', provider: 'ספק השהה', manual: 'סגור' };
+  main.innerHTML = `<div class="page-h"><h1>${esc(d.match.home_he)} – ${esc(d.match.away_he)}</h1><span class="chip">${esc(d.match.sync_state)}</span><a class="btn sm" href="#/health">‹ חזרה</a></div>
+    <section class="card"><h3>שווקים ומצב</h3>${d.markets.map((m) => `<div class="small">${esc(m.name_he)} · <b class="${m.status === 'active' ? 'ok' : 'warn'}">${esc(m.status)}</b> ${['bet_stop', 'score', 'feed', 'provider', 'manual'].filter((h) => m['hold_' + h]).map((h) => `<span class="chip warn">${H[h]}</span>`).join('')}</div>`).join('')}</section>
+    <section class="card" style="margin-top:12px"><h3>היסטוריית השהיות</h3>${d.log.slice(0, 80).map((l) => `<div class="small">${fmtTimeS(l.at)} · ${esc(l.key)} · ${esc(l.status)} ${(l.holds || []).map((h) => H[h]).join(', ')}</div>`).join('')}</section>
+    <section class="card" style="margin-top:12px"><h3>אירועים</h3>${d.events.map((e) => `<div class="small">${esc(e.text_he)} · התרחש ${e.occurred_at ? fmtTimeS(e.occurred_at) : 'לא ידוע'} (${esc(e.precision || '—')}, ${esc(e.source || '—')}) · נקלט ${fmtTimeS(e.received_at)}${e.cancelled ? ' · <b class="bad">נפסל</b>' : ''}${e.conflict ? ' · <b class="bad">סתירה</b>' : ''}</div>`).join('')}</section>`;
+}
+
+async function viewRegion() {
+  const main = $('#main');
+  const d = await api('/admin-api/region');
+  main.innerHTML = `<div class="page-h"><h1>אזורים ותרגילים</h1></div>
+    <section class="card stack"><div>השרת הזה פועל באזור: <b>${esc(d.this_region)}</b></div><div>האזור המוסמך לאשר טפסים ולעדכן יתרות: <b class="${d.authority.active_region === d.this_region ? 'ok' : 'warn'}">${esc(d.authority.active_region)}</b> · epoch ${d.authority.epoch} · ${fmtDateTime(d.authority.changed_at)} · ${esc(d.authority.changed_by || '')}</div>
+      <div class="notice info" style="padding:8px;border-radius:10px">בכל רגע רק אזור אחד מוסמך. העברה לאזור הגיבוי נעשית אחרי שמסד הנתונים שם קודם לראשי (Aurora Global Database), ומונעת אישור כפול גם אם שני האזורים פעילים.</div>
+      <form id="rgf" class="row wrap"><input name="active_region" placeholder="אזור יעד, למשל eu-west-1" style="flex:1"><input name="note" placeholder="סיבה" style="flex:1"><button class="btn danger">העבר סמכות</button></form></section>
+    <section class="card" style="margin-top:12px"><h3>תרגילים</h3>${d.drills.map((x) => `<div class="small">${esc(x.kind)} · ${fmtDateTime(x.started_at)} · התאוששות ${x.recovery_ms != null ? x.recovery_ms + 'ms' : '—'} · <span class="mono">${esc(JSON.stringify(x.result || {})).slice(0, 300)}</span></div>`).join('') || '<div class="muted small">טרם תועדו תרגילים בסביבה הזו</div>'}</section>`;
+  $('#rgf').onsubmit = async (e) => { e.preventDefault(); if (!confirm('להעביר את סמכות אישור הטפסים?')) return; try { await api('/admin-api/region', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); viewRegion(); } catch (er) { toast(esc(er.message), 'bad'); } };
+}
+
+async function viewInbox() {
+  const main = $('#main');
+  const d = await api('/admin-api/notifications');
+  main.innerHTML = `<h1>התראות</h1>${d.items.map((n) => `<a class="card" style="display:block;margin-bottom:8px;color:inherit;${n.read_at ? 'opacity:.7' : ''}" href="${esc(n.link || '#/')}"><b>${esc(n.title_he)}</b><div class="small">${esc(n.body_he)}</div><div class="tiny dim">${fmtDateTime(n.at)}</div></a>`).join('') || '<div class="card empty">אין התראות</div>'}`;
+  await api('/admin-api/notifications/read', { method: 'POST', body: {} }).catch(() => {});
+  refreshCounts();
 }
 
 boot();

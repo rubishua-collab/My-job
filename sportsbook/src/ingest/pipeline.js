@@ -20,11 +20,16 @@ export class Pipeline {
   async init() {
     for (const r of (await pool.query('SELECT feed, state FROM feed_status')).rows) this.state[r.feed] = r.state;
     // בהפעלה: החיבורים נחשבים מנותקים עד שהתקבלה הודעה והושלם שחזור
-    for (const f of ['live_data', 'odds']) if (this.state[f] === 'up') { await feed.setFeedState(f, 'recovering', 'הפעלת שירות הקליטה'); this.state[f] = 'recovering'; }
+    // אחרי הפעלה (או השתלטות של מופע גיבוי): כל חיבור עובר השלמה ואימות לפני שהשווקים חוזרים לפעול
+    for (const f of ['live_data', 'odds']) {
+      if (this.state[f] !== 'down') await feed.setFeedState(f, 'recovering', 'הפעלת שירות הקליטה — ממתין להשלמה ואימות');
+      this.state[f] = 'down';
+    }
     this.watchdog = setInterval(() => this.checkStale().catch((e) => this.log('watchdog', e.message)), 250);
   }
 
   stop() { clearInterval(this.watchdog); }
+  providerName(f) { const p = f === 'odds' ? config.providers.odds : config.providers.liveData; return p === 'demo' ? 'demo' : f === 'odds' ? 'sportradar_uof' : 'sportradar_ld'; }
 
   // סדר עיבוד: לפי משחק (הודעות של אותו משחק — בסדר הגעה; משחקים שונים — במקביל)
   enqueue(key, fn) {
@@ -60,7 +65,9 @@ export class Pipeline {
         const r = await feed.applyLiveData(msg, meta);
         if (r.duplicate) this.stats.duplicates++;
         if (msg.kind === 'event') this.sampleLatency(msg, meta.t_recv, `ld:${msg.type}`);
-        if (r.gap) { this.stats.gaps++; await this.recoverMatch(r.ld_id, r.from_seq, r.match_id); }
+        if (r.gap) { this.stats.gaps++; await pool.query(`INSERT INTO provider_samples(provider, league_id, match_id, kind) SELECT $1, league_id, id, 'gap' FROM matches WHERE id=$2`, [this.providerName('live_data'), r.match_id]).catch(() => {}); await this.recoverMatch(r.ld_id, r.from_seq, r.match_id); }
+        // ביטול שער / תיקון זמן / סתירה — פותחים מחדש את הבדיקות שהושפעו (הגרסה המקורית נשמרת)
+        if (r.touchedEvents?.length) { const { reopenForEvents } = await import('../domain/reviews.js'); await reopenForEvents(r.touchedEvents); }
         return r;
       }
       return null;
@@ -119,6 +126,8 @@ export class Pipeline {
         await Promise.all([...this.queues.values()]);
       }
       this.stats.recovered += recovered; this.stats.duplicates += dups;
+      // זמן התאוששות: מתחילת התקלה עד סיום השחזור
+      await pool.query(`INSERT INTO provider_samples(provider, kind, ms) SELECT $1, 'recovery', extract(epoch from now() - started_at)*1000 FROM feed_incidents WHERE feed=$2 AND ended_at IS NULL ORDER BY id LIMIT 1`, [this.providerName(f), f]).catch(() => {});
       await pool.query(`UPDATE feed_incidents SET recovered_msgs=recovered_msgs+$2, duplicates=duplicates+$3 WHERE feed=$1 AND ended_at IS NULL`, [f, recovered, dups]);
       this.state[f] = 'up';
       await feed.setFeedState(f, 'up', recovered || dups ? `הושלמו ${recovered} הודעות, סוננו ${dups} כפילויות` : null);

@@ -1,12 +1,14 @@
 # העתיקו ל-prod.tfvars ומלאו. אין לשמור כאן סודות — הם נכנסים ל-Secrets Manager.
-domain             = "example.com" # האתר: example.com · הפאנל: admin.example.com
-create_dns_zone    = true
-image_tag          = "v0.1.0"
-alert_email        = "ops@example.com"
-app_mode           = "demo"
-live_data_provider = "demo" # sportradar אחרי קבלת מפתחות
-odds_provider      = "demo" # sportradar אחרי קבלת מפתחות
-db_instance_class  = "db.t4g.medium"
-db_multi_az        = true
-api_min_tasks      = 2
-api_max_tasks      = 10
+domain                = "example.com" # האתר: example.com · הפאנל: admin.example.com
+create_dns_zone       = true
+region                = "eu-central-1"
+dr_region             = "eu-west-1"
+ecr_repository_url    = "123456789012.dkr.ecr.eu-central-1.amazonaws.com/orbet"
+ecr_repository_url_dr = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/orbet"
+image_tag             = "v0.2.0"
+alert_email           = "ops@example.com"
+app_mode              = "demo"
+live_data_provider    = "demo" # sportradar אחרי חוזה ומפתחות
+odds_provider         = "demo"
+allowed_countries     = []      # למשל ["MT","GB"] — לפי הרישיון
+enable_shield_advanced = true

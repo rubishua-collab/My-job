@@ -14,7 +14,8 @@
     "ingest": "node src/ingest/service.js",
     "dev": "node scripts/dev.js",
     "test": "node --test test/unit/*.test.js",
-    "acceptance": "node test/acceptance/run.js"
+    "acceptance": "node test/acceptance/run.js",
+    "acceptance:timing": "node test/acceptance/timing.js"
   },
   "dependencies": {
     "amqplib": "^0.10.9",

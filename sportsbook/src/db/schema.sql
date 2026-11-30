@@ -371,3 +371,252 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS markets_status_trg ON markets;
 CREATE TRIGGER markets_status_trg BEFORE INSERT OR UPDATE ON markets FOR EACH ROW EXECUTE FUNCTION markets_status();
+
+-- =====================================================================
+-- שדרוג: בדיקת זמנים (כלל 25 השניות), פניות וערעורים, ראיות ותיעוד
+-- =====================================================================
+
+-- גרסאות תקנון — כל טופס שומר את הגרסה שחלה עליו
+CREATE TABLE IF NOT EXISTS terms_versions (
+  version     text PRIMARY KEY,
+  effective_from timestamptz NOT NULL DEFAULT now(),
+  window_ms   int NOT NULL DEFAULT 25000,          -- חלון כלל הזמן
+  summary_he  text NOT NULL,
+  body_he     text NOT NULL,
+  combo_rule  text NOT NULL DEFAULT 'void_leg_odds_1' -- בטופס משולב: בחירה שנפסלה נחשבת ביחס 1
+);
+
+-- בקשת הימור: הרגע הראשון שבו הבקשה הגיעה לשרת. ניסיון חוזר לא משנה אותו.
+CREATE TABLE IF NOT EXISTS ticket_requests (
+  id          bigserial PRIMARY KEY,
+  user_id     bigint NOT NULL REFERENCES users(id),
+  idem_key    text NOT NULL,
+  received_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  attempts    int NOT NULL DEFAULT 1,
+  last_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  status      text NOT NULL DEFAULT 'received' CHECK (status IN ('received','accepted','rejected')),
+  reject_code text,
+  reject_reason text,
+  payload     jsonb,
+  ticket_id   bigint REFERENCES tickets(id),
+  region      text,
+  UNIQUE (user_id, idem_key)
+);
+
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS received_at timestamptz;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS accepted_at timestamptz;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS terms_version text;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS request_id bigint;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS region text;
+
+ALTER TABLE ticket_selections ADD COLUMN IF NOT EXISTS odds_seen numeric(8,3);       -- היחס שהשחקן בחר במסך
+ALTER TABLE ticket_selections ADD COLUMN IF NOT EXISTS seen_version bigint;
+ALTER TABLE ticket_selections ADD COLUMN IF NOT EXISTS market_version bigint;        -- גרסת השוק ברגע האישור
+ALTER TABLE ticket_selections ADD COLUMN IF NOT EXISTS odds_published_at timestamptz;-- מתי היחס שאושר נקלט באתר
+ALTER TABLE ticket_selections ADD COLUMN IF NOT EXISTS market_key text;
+ALTER TABLE ticket_selections ADD COLUMN IF NOT EXISTS outcome_key text;
+ALTER TABLE ticket_selections ADD COLUMN IF NOT EXISTS void_override boolean NOT NULL DEFAULT false; -- נפסלה בהחלטת בדיקה
+ALTER TABLE ticket_selections ADD COLUMN IF NOT EXISTS void_review_id bigint;
+
+-- היסטוריית יחסים — לבדיקה אם הוצע יחס ישן
+CREATE TABLE IF NOT EXISTS odds_log (
+  id          bigserial PRIMARY KEY,
+  outcome_id  bigint NOT NULL REFERENCES outcomes(id),
+  market_id   bigint NOT NULL,
+  odds        numeric(8,3) NOT NULL,
+  version     bigint NOT NULL,
+  active      boolean NOT NULL,
+  score_ctx   jsonb,             -- התוצאה שהספק חישב לפיה
+  at          timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS odds_log_o ON odds_log(outcome_id, at);
+ALTER TABLE outcomes ADD COLUMN IF NOT EXISTS published_at timestamptz;
+
+-- היסטוריית מצב שוק — מתי הושהה, מתי נפתח ובאיזו סיבה
+CREATE TABLE IF NOT EXISTS market_log (
+  id          bigserial PRIMARY KEY,
+  market_id   bigint NOT NULL REFERENCES markets(id),
+  match_id    bigint NOT NULL,
+  at          timestamptz NOT NULL DEFAULT clock_timestamp(),
+  status      text NOT NULL,
+  holds       text[] NOT NULL DEFAULT '{}',
+  version     bigint NOT NULL
+);
+CREATE INDEX IF NOT EXISTS market_log_m ON market_log(market_id, at);
+CREATE INDEX IF NOT EXISTS market_log_match ON market_log(match_id, at);
+
+CREATE OR REPLACE FUNCTION markets_log_fn() RETURNS trigger AS $$
+DECLARE h text[] := '{}';
+BEGIN
+  IF TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status OR NEW.hold_bet_stop IS DISTINCT FROM OLD.hold_bet_stop
+     OR NEW.hold_score IS DISTINCT FROM OLD.hold_score OR NEW.hold_feed IS DISTINCT FROM OLD.hold_feed
+     OR NEW.hold_provider IS DISTINCT FROM OLD.hold_provider OR NEW.hold_manual IS DISTINCT FROM OLD.hold_manual THEN
+    IF NEW.hold_bet_stop THEN h := array_append(h, 'bet_stop'); END IF;
+    IF NEW.hold_score THEN h := array_append(h, 'score'); END IF;
+    IF NEW.hold_feed THEN h := array_append(h, 'feed'); END IF;
+    IF NEW.hold_provider THEN h := array_append(h, 'provider'); END IF;
+    IF NEW.hold_manual THEN h := array_append(h, 'manual'); END IF;
+    INSERT INTO market_log(market_id, match_id, status, holds, version) VALUES (NEW.id, NEW.match_id, NEW.status, h, NEW.version);
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS markets_log_trg ON markets;
+CREATE TRIGGER markets_log_trg AFTER INSERT OR UPDATE ON markets FOR EACH ROW EXECUTE FUNCTION markets_log_fn();
+
+CREATE OR REPLACE FUNCTION odds_log_fn() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP = 'INSERT' OR NEW.odds_version IS DISTINCT FROM OLD.odds_version THEN
+    INSERT INTO odds_log(outcome_id, market_id, odds, version, active, score_ctx)
+    VALUES (NEW.id, NEW.market_id, NEW.odds, NEW.odds_version, NEW.active, current_setting('orbet.score_ctx', true)::jsonb);
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS odds_log_trg ON outcomes;
+CREATE TRIGGER odds_log_trg AFTER INSERT OR UPDATE ON outcomes FOR EACH ROW EXECUTE FUNCTION odds_log_fn();
+
+-- אירועי משחק: זמן התרחשות מאומת, רמת דיוק, ושרשרת זמנים אצל הספק
+ALTER TABLE match_events ADD COLUMN IF NOT EXISTS occurred_at timestamptz;        -- זמן ההתרחשות במגרש לפי המקור המוסמך
+ALTER TABLE match_events ADD COLUMN IF NOT EXISTS precision text;                 -- ms | s | min
+ALTER TABLE match_events ADD COLUMN IF NOT EXISTS uncertainty_ms int;             -- ± טווח אי־ודאות
+ALTER TABLE match_events ADD COLUMN IF NOT EXISTS source text;                    -- הספק שמסר את הזמן
+ALTER TABLE match_events ADD COLUMN IF NOT EXISTS time_field text;                -- איזה שדה אצל הספק מתאר את הזמן
+ALTER TABLE match_events ADD COLUMN IF NOT EXISTS provider_entered_at timestamptz;-- הוזן אצל הספק
+ALTER TABLE match_events ADD COLUMN IF NOT EXISTS provider_sent_at timestamptz;   -- נשלח מהספק
+ALTER TABLE match_events ADD COLUMN IF NOT EXISTS ordinal int;                    -- השער הראשון / השני של הקבוצה
+ALTER TABLE match_events ADD COLUMN IF NOT EXISTS var_state text;                 -- null | checking | confirmed | overturned
+ALTER TABLE match_events ADD COLUMN IF NOT EXISTS ref_event_id text;
+ALTER TABLE match_events ADD COLUMN IF NOT EXISTS conflict jsonb;                 -- סתירה בין ספקים
+
+-- כל גרסה של אירוע נשמרת (תיקון זמן, ביטול, אישור VAR)
+CREATE TABLE IF NOT EXISTS event_versions (
+  id          bigserial PRIMARY KEY,
+  event_id    bigint NOT NULL REFERENCES match_events(id),
+  at          timestamptz NOT NULL DEFAULT clock_timestamp(),
+  kind        text NOT NULL,   -- original | var_check | var_confirmed | var_overturned | time_correction | conflict | cancelled
+  occurred_at timestamptz,
+  precision   text,
+  source      text,
+  data        jsonb NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS event_versions_e ON event_versions(event_id);
+
+-- מקורות מוסמכים לכל תחרות
+CREATE TABLE IF NOT EXISTS competition_sources (
+  league_id   int PRIMARY KEY REFERENCES leagues(id),
+  odds_provider text NOT NULL DEFAULT 'sportradar_uof',
+  event_provider text NOT NULL DEFAULT 'sportradar_ld',
+  time_field  text NOT NULL DEFAULT 'event.time',
+  expected_precision text NOT NULL DEFAULT 's',
+  official_data boolean NOT NULL DEFAULT false,
+  rights_verified boolean NOT NULL DEFAULT false,
+  candidates  text[] NOT NULL DEFAULT '{}',
+  notes       text,
+  updated_by  bigint REFERENCES users(id),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- מדדי ספקים לפי ליגה (להשוואה ולמסך בריאות הלייב)
+CREATE TABLE IF NOT EXISTS provider_samples (
+  id          bigserial PRIMARY KEY,
+  at          timestamptz NOT NULL DEFAULT now(),
+  provider    text NOT NULL,
+  league_id   int,
+  match_id    bigint,
+  kind        text NOT NULL,   -- event_latency | bet_stop_latency | correction | gap | recovery | conflict
+  ms          numeric(12,1),
+  verified    boolean
+);
+CREATE INDEX IF NOT EXISTS provider_samples_k ON provider_samples(provider, league_id, kind, at);
+
+-- פניות בדיקת זמנים וערעורים
+CREATE TABLE IF NOT EXISTS reviews (
+  id          bigserial PRIMARY KEY,
+  ref         text NOT NULL UNIQUE,
+  ticket_id   bigint NOT NULL REFERENCES tickets(id),
+  selection_id bigint NOT NULL REFERENCES ticket_selections(id),
+  event_id    bigint REFERENCES match_events(id),
+  player_id   bigint NOT NULL REFERENCES users(id),
+  opened_by   bigint NOT NULL REFERENCES users(id),     -- מי הגיש
+  source      text NOT NULL CHECK (source IN ('player','agent','admin')),
+  note        text,
+  status      text NOT NULL DEFAULT 'received' CHECK (status IN ('received','in_review','awaiting_data','escalated','decided','appealed','closed')),
+  assigned_to bigint REFERENCES users(id),
+  recommendation text CHECK (recommendation IN ('keep','void')),
+  recommendation_reason text,
+  recommended_by bigint REFERENCES users(id),
+  decision    text CHECK (decision IN ('keep','void','no_data')),
+  decision_reason text,
+  decided_by  bigint REFERENCES users(id),
+  decided_at  timestamptz,
+  decision_level text,                                   -- admin | owner
+  analysis    jsonb,                                     -- תמונת הראיות ברגע ההחלטה
+  money_delta bigint NOT NULL DEFAULT 0,
+  parent_id   bigint REFERENCES reviews(id),             -- ערעור מצביע על הפנייה המקורית
+  reopened    int NOT NULL DEFAULT 0,
+  reopen_reason text,
+  version     int NOT NULL DEFAULT 1,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+-- לחיצה חוזרת על אותה בחירה ואותו אירוע פותחת את הפנייה הקיימת
+CREATE UNIQUE INDEX IF NOT EXISTS reviews_once ON reviews(selection_id, coalesce(event_id, 0)) WHERE parent_id IS NULL;
+CREATE INDEX IF NOT EXISTS reviews_status ON reviews(status, created_at);
+
+CREATE TABLE IF NOT EXISTS review_log (
+  id          bigserial PRIMARY KEY,
+  review_id   bigint NOT NULL REFERENCES reviews(id),
+  at          timestamptz NOT NULL DEFAULT now(),
+  actor_id    bigint REFERENCES users(id),
+  actor_name  text,
+  actor_role  text,
+  action      text NOT NULL,
+  data        jsonb NOT NULL DEFAULT '{}'::jsonb,
+  visible_to_player boolean NOT NULL DEFAULT false,
+  message_he  text
+);
+CREATE INDEX IF NOT EXISTS review_log_r ON review_log(review_id);
+
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS review_id bigint REFERENCES reviews(id);
+-- החלטה אחת = תנועה כספית אחת לכל היותר לכל טופס
+CREATE UNIQUE INDEX IF NOT EXISTS tx_review_once ON transactions(ticket_id, review_id) WHERE review_id IS NOT NULL;
+
+-- הודעות בתוך האתר והתראות לניהול
+CREATE TABLE IF NOT EXISTS notifications (
+  id          bigserial PRIMARY KEY,
+  user_id     bigint NOT NULL REFERENCES users(id),
+  at          timestamptz NOT NULL DEFAULT now(),
+  kind        text NOT NULL,
+  title_he    text NOT NULL,
+  body_he     text NOT NULL,
+  link        text,
+  review_id   bigint REFERENCES reviews(id),
+  read_at     timestamptz
+);
+CREATE INDEX IF NOT EXISTS notif_user ON notifications(user_id, at DESC);
+
+-- סמכות כתיבה: רק אזור אחד מאשר טפסים ומעדכן יתרות בכל רגע
+CREATE TABLE IF NOT EXISTS region_authority (
+  id          int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  active_region text NOT NULL,
+  epoch       bigint NOT NULL DEFAULT 1,
+  changed_at  timestamptz NOT NULL DEFAULT now(),
+  changed_by  text,
+  note        text
+);
+CREATE TABLE IF NOT EXISTS drills (
+  id          bigserial PRIMARY KEY,
+  kind        text NOT NULL,       -- region_failover | feed_disconnect
+  started_at  timestamptz NOT NULL DEFAULT now(),
+  ended_at    timestamptz,
+  recovery_ms int,
+  result      jsonb
+);
+CREATE TABLE IF NOT EXISTS clock_samples (
+  id          bigserial PRIMARY KEY,
+  at          timestamptz NOT NULL DEFAULT now(),
+  host        text NOT NULL,
+  skew_ms     numeric(10,2) NOT NULL
+);
+-- חישוב מחודש אחרי פסילת בחירה — היחס והסכום המקוריים שאושרו נשמרים בעמודות הקיימות
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS eff_total_odds numeric(12,3);
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS eff_potential_return bigint;

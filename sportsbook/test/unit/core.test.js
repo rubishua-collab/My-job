@@ -47,3 +47,15 @@ test('demo model: probabilities follow the score, settlement follows the final r
   assert.equal(r['ou:2.5'].over, 'won'); assert.equal(r.btts.yes, 'won');
   assert.equal(scoreKey('soccer', { home: 1, away: 0 }), '1:0');
 });
+
+import { fmtSeconds, isRelevant } from '../../src/domain/timing.js';
+test('timing: display by source precision, relevance by match and market', () => {
+  assert.equal(fmtSeconds(24999, 'ms'), '24.999');
+  assert.equal(fmtSeconds(18400, 'ms'), '18.4');
+  assert.equal(fmtSeconds(18400, 's'), '18');
+  assert.equal(fmtSeconds(18400, 'min'), null);
+  assert.ok(isRelevant({ match_id: 1, type: 'goal' }, { match_id: 1, market_key: 'next_goal:1' }).relevant);
+  assert.ok(!isRelevant({ match_id: 1, type: 'goal' }, { match_id: 2, market_key: '1x2' }).relevant);
+  assert.ok(!isRelevant({ match_id: 1, type: 'goal', minute: 70 }, { match_id: 1, market_key: 'ht_1x2' }).relevant);
+  assert.ok(!isRelevant({ match_id: 1, type: 'yellow_card' }, { match_id: 1, market_key: '1x2' }).relevant);
+});

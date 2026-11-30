@@ -1,71 +1,64 @@
 variable "region" {
-  description = "אזור AWS. ברירת מחדל: פרנקפורט (קרוב לישראל). אפשר il-central-1 (תל אביב) אם הרגולציה דורשת אחסון מקומי."
+  description = "אזור ראשי. ברירת מחדל: פרנקפורט. לבחור לפי מדינות הפעילות, מיקום הנתונים הנדרש והשהיה שנמדדה בפועל מול ספקי הלייב (ראו docs/DEPLOY_AWS.md)."
   type        = string
   default     = "eu-central-1"
+}
+variable "dr_region" {
+  description = "אזור גיבוי בגאוגרפיה נפרדת. ברירת מחדל: אירלנד."
+  type        = string
+  default     = "eu-west-1"
 }
 variable "environment" {
   type    = string
   default = "prod"
 }
 variable "app_mode" {
-  description = "demo = סביבת הדגמה עם יתרות בדיקה; real = כסף אמיתי (נחסם עד שכל פריטי הציות מאומתים)"
-  type        = string
-  default     = "demo"
-}
-variable "domain" {
-  description = "הדומיין הראשי של אתר השחקנים. פאנל הניהול יעלה ב-admin.<domain>"
-  type        = string
-}
-variable "create_dns_zone" {
-  description = "true = ליצור Hosted Zone חדש (ואז לעדכן את שרתי ה-NS אצל רשם הדומיין)"
-  type        = bool
-  default     = true
-}
-variable "image_tag" {
-  type = string
-}
-variable "alert_email" {
-  type = string
-}
-variable "db_instance_class" {
   type    = string
-  default = "db.t4g.medium"
+  default = "demo"
 }
-variable "db_storage_gb" {
-  type    = number
-  default = 50
-}
-variable "db_multi_az" {
+variable "domain" { type = string }
+variable "create_dns_zone" {
   type    = bool
   default = true
 }
-variable "db_backup_days" {
-  type    = number
-  default = 14
+variable "ecr_repository_url" { type = string }
+variable "ecr_repository_url_dr" {
+  description = "מאגר תמונות משוכפל באזור הגיבוי (ECR replication)"
+  type        = string
+}
+variable "image_tag" { type = string }
+variable "alert_email" { type = string }
+variable "aurora_version" {
+  type    = string
+  default = "16.4"
+}
+variable "db_instance_class" {
+  type    = string
+  default = "db.r7g.large"
 }
 variable "api_cpu" {
   type    = number
-  default = 512
+  default = 1024
 }
 variable "api_memory" {
   type    = number
-  default = 1024
+  default = 2048
 }
 variable "api_min_tasks" {
   type    = number
-  default = 2
+  default = 3
 }
 variable "api_max_tasks" {
   type    = number
-  default = 10
+  default = 20
 }
 variable "ingest_cpu" {
   type    = number
-  default = 512
+  default = 1024
 }
 variable "ingest_memory" {
   type    = number
-  default = 1024
+  default = 2048
 }
 variable "live_data_provider" {
   type    = string
@@ -90,4 +83,19 @@ variable "sr_ld_host" {
 variable "feed_lag_alarm_seconds" {
   type    = number
   default = 10
+}
+variable "waf_rate_limit" {
+  description = "מספר בקשות מרבי לכתובת IP ב-5 דקות"
+  type        = number
+  default     = 3000
+}
+variable "allowed_countries" {
+  description = "קודי מדינות מורשות (ISO). ריק = ללא הגבלה ברמת CloudFront"
+  type        = list(string)
+  default     = []
+}
+variable "enable_shield_advanced" {
+  description = "AWS Shield Advanced — הגנת DDoS מורחבת עם צוות תגובה 24/7 (מנוי שנתי, ראו COSTS.md)"
+  type        = bool
+  default     = true
 }

@@ -40,6 +40,20 @@ export async function seed({ quiet = false } = {}) {
     for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
       await c.query(`INSERT INTO settings(key, value) VALUES ($1,$2) ON CONFLICT (key) DO NOTHING`, [k, JSON.stringify(v)]);
     }
+    // תקנון גרסה 1 — כולל את כלל 25 השניות. כל טופס שומר את הגרסה שחלה עליו.
+    await c.query(`INSERT INTO terms_versions(version, effective_from, window_ms, summary_he, body_he) VALUES ('v1', '2026-01-01', 25000, $1, $2) ON CONFLICT (version) DO NOTHING`,
+      ['כלל 25 השניות: הימור לייב שנקלט בשרת פחות מ־25 שניות לפני אירוע מהותי שהשפיע על הבחירה (שער, פנדל, כרטיס אדום, סל, נקודה) — ניתן לשקול את פסילת הבחירה.',
+       'חלון הזמן נמדד בין הרגע שבו בקשת ההימור נקלטה לראשונה בשרת האתר לבין זמן ההתרחשות המאומת של האירוע במגרש לפי המקור המוסמך לתחרות. ' +
+       'נקלט פחות מ־25.000 שניות לפני האירוע (כולל באותו רגע) — ניתן לשקול פסילה אחרי בדיקת ראיות ונימוק. נקלט 25.000 שניות או יותר לפני — אין פסילה מכוח כלל זה. ' +
+       'נקלט אחרי האירוע — נבדק אם הוצע יחס ישן או אם השוק היה מושהה; הימור תקין בשוק שנפתח מחדש עם יחס עדכני נשאר בתוקף. ' +
+       'כשזמן האירוע חסר, סותר בין ספקים או לא מדויק מספיק — אין פסילה מכוח כלל הזמן עד לראיה מספקת. ' +
+       'הכלל חל רק על בחירה שהאירוע השפיע עליה, באופן זהה לזוכים ולמפסידים. שעון הטלפון, שידור הטלוויזיה וזמן קבלת התראה אינם ראיה לזמן האירוע. ' +
+       'בפסילה של הימור יחיד — החזר הסכום. בטופס משולב — הבחירה שנפסלה נחשבת ביחס 1.00 והטופס מחושב מחדש.']);
+    await c.query(`INSERT INTO region_authority(id, active_region, changed_by, note) VALUES (1,$1,'seed','אזור ראשי') ON CONFLICT (id) DO NOTHING`, [config.region]);
+    await c.query(`INSERT INTO competition_sources(league_id, candidates, notes)
+      SELECT l.id, CASE l.sr_tournament_id WHEN 'sr:tournament:8' THEN ARRAY['sportradar_ld','stats_perform'] WHEN 'sr:tournament:17' THEN ARRAY['sportradar_ld','genius_sports'] ELSE ARRAY['sportradar_ld'] END,
+        CASE l.sr_tournament_id WHEN 'sr:tournament:8' THEN 'לבדוק כיסוי רשמי של Stats Perform (LaLiga)' WHEN 'sr:tournament:17' THEN 'לבדוק כיסוי רשמי של Genius Sports (Premier League)' END
+      FROM leagues l ON CONFLICT (league_id) DO NOTHING`);
     for (const f of ['live_data', 'odds']) {
       await c.query(`INSERT INTO feed_status(feed, provider, state) VALUES ($1,$2,'down') ON CONFLICT (feed) DO UPDATE SET provider=$2`,
         [f, f === 'odds' ? config.providers.odds : config.providers.liveData]);

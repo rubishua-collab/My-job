@@ -46,3 +46,13 @@ tr.total td { font-weight: 900; background: var(--card2); }
 .mini-mk { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 2px 6px; margin: 2px; }
 .mini-mk.suspended { border-color: rgba(255, 176, 32, .6); color: #ffe6b5; }
 .mini-mk.active { border-color: rgba(62, 224, 143, .4); }
+
+.verdict { border-width: 2px; }
+.verdict.warn { border-color: rgba(255,176,32,.7); background: linear-gradient(180deg, rgba(255,176,32,.12), var(--card)); }
+.verdict.ok { border-color: rgba(62,224,143,.6); background: linear-gradient(180deg, rgba(62,224,143,.10), var(--card)); }
+.verdict.bad { border-color: rgba(255,77,94,.7); background: linear-gradient(180deg, rgba(255,77,94,.10), var(--card)); }
+.big-answer { font-size: 20px; font-weight: 800; line-height: 1.5; }
+tr.tl-event td { background: rgba(255,196,77,.08); }
+tr.tl-request td, tr.tl-accepted td { background: rgba(37,224,176,.06); }
+tr.tl-correction td { background: rgba(255,77,94,.08); }
+@media (max-width: 700px) { .big-answer { font-size: 17px; } .a-layout { padding: 8px; } }

@@ -19,6 +19,11 @@ import * as COMP from '../domain/compliance.js';
 import { audit } from '../domain/audit.js';
 import { getSetting, setSetting } from '../domain/settings.js';
 import { migrate } from '../db/migrate.js';
+import * as RV from '../domain/reviews.js';
+import * as NT from '../domain/notifications.js';
+import * as HL from '../domain/health.js';
+import { relevantEvents } from '../domain/timing.js';
+import { toXlsx } from '../lib/xlsx.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../public');
 const COOKIE = { player: 'ob_s', admin: 'ob_adm' };
@@ -67,7 +72,7 @@ P.post('/api/favorites', async (ctx) => {
 P.post('/api/tickets', async (ctx) => { const u = S.requireUser(ctx); return T.placeTicket(u, ctx.body); });
 P.get('/api/tickets', async (ctx) => {
   const u = S.requireUser(ctx); const st = qs(ctx.url).status;
-  const ids = (await pool.query(`SELECT id FROM tickets WHERE user_id=$1 ${st === 'open' ? "AND status='open'" : st === 'settled' ? "AND status<>'open'" : ''} ORDER BY created_at DESC LIMIT 100`, [u.id])).rows;
+  const ids = (await pool.query(`SELECT id FROM tickets WHERE user_id=$1 ${st === 'open' ? "AND status='open'" : st === 'live' ? "AND is_live" : st === 'settled' ? "AND status<>'open'" : ''} ORDER BY created_at DESC LIMIT 100`, [u.id])).rows;
   return Promise.all(ids.map((r) => T.ticketView(r.id)));
 });
 P.get('/api/tickets/:id', async (ctx) => {
@@ -83,7 +88,7 @@ P.get('/api/transactions', async (ctx) => {
 P.get('/api/rg', async (ctx) => { const u = S.requireUser(ctx); return RG.rgOverview(u.id); });
 P.post('/api/rg/limit', async (ctx) => { const u = S.requireUser(ctx); return RG.setLimit(u, u.id, ctx.body, ctx.ip); });
 P.post('/api/rg/restrict', async (ctx) => { const u = S.requireUser(ctx); return RG.selfRestrict(u, ctx.body, ctx.ip); });
-P.get('/api/rules', async () => ({ betting: await T.bettingRules(), rg: await getSetting('rg'), support: await getSetting('support') }));
+P.get('/api/rules', async () => ({ betting: await T.bettingRules(), rg: await getSetting('rg'), support: await getSetting('support'), terms: (await pool.query(`SELECT version, summary_he, body_he, window_ms FROM terms_versions ORDER BY effective_from DESC LIMIT 1`)).rows[0] }));
 P.get('/api/time', async () => ({ server: Date.now() }));
 
 // ===================== פאנל הניהול =====================
@@ -264,6 +269,113 @@ A.put('/admin-api/settings/:key', async (ctx) => {
   return { ok: true };
 });
 
+
+// ---- בדיקת זמנים: שחקן ----
+P.get('/api/terms', async () => (await pool.query(`SELECT version, effective_from, window_ms, summary_he, body_he FROM terms_versions ORDER BY effective_from DESC LIMIT 1`)).rows[0]);
+P.get('/api/selections/:id/events', async (ctx) => {
+  const u = S.requireUser(ctx);
+  const own = (await pool.query(`SELECT 1 FROM ticket_selections ts JOIN tickets t ON t.id=ts.ticket_id WHERE ts.id=$1 AND t.user_id=$2`, [Number(ctx.params.id), u.id])).rowCount;
+  if (!own) throw notFound('הבחירה לא נמצאה');
+  return relevantEvents(Number(ctx.params.id));
+});
+P.post('/api/reviews', async (ctx) => RV.openReview(S.requireUser(ctx), ctx.body, ctx.ip));
+P.get('/api/reviews', async (ctx) => RV.listReviews(S.requireUser(ctx), {}));
+P.get('/api/reviews/:id', async (ctx) => RV.getReview(S.requireUser(ctx), ctx.params.id));
+P.post('/api/reviews/:id/appeal', async (ctx) => RV.appeal(S.requireUser(ctx), ctx.params.id, ctx.body, ctx.ip));
+P.get('/api/notifications', async (ctx) => NT.listNotifications(S.requireUser(ctx).id));
+P.post('/api/notifications/read', async (ctx) => { await NT.markRead(S.requireUser(ctx).id, ctx.body.ids); return { ok: true }; });
+P.get('/api/requests/:idem', async (ctx) => {
+  const u = S.requireUser(ctx);
+  const r = (await pool.query(`SELECT id, status, received_at, attempts, reject_code, reject_reason, ticket_id FROM ticket_requests WHERE user_id=$1 AND idem_key=$2`, [u.id, ctx.params.idem])).rows[0];
+  if (!r) throw notFound(); return r;
+});
+
+// ---- בדיקת זמנים: ניהול ----
+A.get('/admin-api/reviews', async (ctx) => RV.listReviews(staff(ctx), qs(ctx.url)));
+A.get('/admin-api/reviews/counts', async (ctx) => RV.counts(staff(ctx)));
+A.get('/admin-api/reviews/report', async (ctx) => { const r = await RV.reviewReport(staff(ctx), qs(ctx.url)); delete r.list; return r; });
+A.get('/admin-api/reviews/report.xlsx', async (ctx) => {
+  const u = staff(ctx); REP.assertExport(u);
+  const q = qs(ctx.url); const r = await RV.reviewReport(u, q);
+  const rows = [['פנייה', 'טופס', 'סטטוס', 'החלטה', 'שחקן', 'סוכן', 'אדמין', 'משחק', 'ליגה', 'בחירה', 'אירוע', 'נפתח', 'השפעה כספית (₪)']];
+  for (const x of r.list) rows.push([x.ref, x.ticket_ref, x.status_he, x.decision_he || '', x.player, x.agent || '', x.admin || '', x.match, x.league, x.label_he, x.event_text || '', new Date(x.created_at).toISOString(), Number(x.money_delta) / 100]);
+  rows.push([]); rows.push(['סיכום לפי ' + r.group, 'סה״כ', 'נשארו בתוקף', 'נפסלו', 'ללא ראיה מספקת', 'פתוחות', 'ערעורים', 'זיכויים', 'סכום (₪)']);
+  for (const g of r.rows) rows.push([g.key, g.total, g.kept, g.voided, g.no_data, g.open, g.appeals, g.credits, g.money / 100]);
+  await audit(null, { actor: u, action: 'ייצוא דוח בקשות בדיקה (Excel)', after: q, ip: ctx.ip });
+  ctx.raw = { body: toXlsx(rows, 'בקשות בדיקה'), headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': 'attachment; filename="timing-reviews.xlsx"' } };
+});
+A.post('/admin-api/reviews', async (ctx) => RV.openReview(staff(ctx), ctx.body, ctx.ip));
+A.get('/admin-api/reviews/:id', async (ctx) => {
+  const u = staff(ctx); const r = await RV.getReview(u, ctx.params.id);
+  if (r.view === 'staff' && r.status === 'received' && (u.role === 'owner' || u.perms?.timing_check)) { await RV.staffAction(u, r.id, { action: 'take', version: r.version }, ctx.ip).catch(() => {}); return RV.getReview(u, ctx.params.id); }
+  return r;
+});
+A.get('/admin-api/reviews/:id/preview', async (ctx) => RV.previewDecision(staff(ctx), ctx.params.id, qs(ctx.url).decision));
+A.post('/admin-api/reviews/:id/action', async (ctx) => RV.staffAction(staff(ctx), ctx.params.id, ctx.body, ctx.ip));
+A.post('/admin-api/reviews/:id/decide', async (ctx) => RV.decide(staff(ctx), ctx.params.id, ctx.body, ctx.ip));
+A.post('/admin-api/reviews/:id/appeal', async (ctx) => RV.appeal(staff(ctx), ctx.params.id, ctx.body, ctx.ip));
+A.get('/admin-api/reviews/:id/print', async (ctx) => {
+  const u = staff(ctx); const r = await RV.getReview(u, ctx.params.id);
+  await audit(null, { actor: u, action: 'ייצוא בדיקה ל-PDF', after: { ref: r.ref }, ip: ctx.ip });
+  ctx.raw = { body: printHtml(r, u), headers: { 'Content-Type': 'text/html; charset=utf-8' } };
+});
+A.get('/admin-api/selections/:id/events', async (ctx) => {
+  const u = staff(ctx);
+  const sel = (await pool.query(`SELECT t.user_id FROM ticket_selections ts JOIN tickets t ON t.id=ts.ticket_id WHERE ts.id=$1`, [Number(ctx.params.id)])).rows[0];
+  if (!sel) throw notFound(); await U.assertInScope(u, sel.user_id);
+  return relevantEvents(Number(ctx.params.id));
+});
+A.get('/admin-api/notifications', async (ctx) => NT.listNotifications(staff(ctx).id));
+A.post('/admin-api/notifications/read', async (ctx) => { await NT.markRead(staff(ctx).id, ctx.body.ids); return { ok: true }; });
+A.get('/admin-api/health', async (ctx) => { owner(ctx); return HL.liveHealth(); });
+A.get('/admin-api/health/match/:id', async (ctx) => { owner(ctx); return HL.matchHealth(Number(ctx.params.id)); });
+A.patch('/admin-api/sources/:league', async (ctx) => {
+  const u = owner(ctx); const id = Number(ctx.params.league);
+  const before = (await pool.query('SELECT * FROM competition_sources WHERE league_id=$1', [id])).rows[0];
+  const b = ctx.body;
+  const allowed = ['demo', 'sportradar_ld', 'sportradar_uof', 'stats_perform', 'genius_sports'];
+  if (b.event_provider && !allowed.includes(b.event_provider)) throw bad('ספק לא מוכר');
+  if (b.odds_provider && !allowed.includes(b.odds_provider)) throw bad('ספק לא מוכר');
+  const r = (await pool.query(`INSERT INTO competition_sources(league_id, odds_provider, event_provider, time_field, expected_precision, official_data, rights_verified, notes, updated_by, updated_at)
+    VALUES ($1, coalesce($2,'sportradar_uof'), coalesce($3,'sportradar_ld'), coalesce($4,'event.time'), coalesce($5,'s'), coalesce($6,false), coalesce($7,false), $8, $9, now())
+    ON CONFLICT (league_id) DO UPDATE SET odds_provider=coalesce($2, competition_sources.odds_provider), event_provider=coalesce($3, competition_sources.event_provider),
+      time_field=coalesce($4, competition_sources.time_field), expected_precision=coalesce($5, competition_sources.expected_precision), official_data=coalesce($6, competition_sources.official_data),
+      rights_verified=coalesce($7, competition_sources.rights_verified), notes=coalesce($8, competition_sources.notes), updated_by=$9, updated_at=now() RETURNING *`,
+    [id, b.odds_provider ?? null, b.event_provider ?? null, b.time_field ?? null, b.expected_precision ?? null, b.official_data ?? null, b.rights_verified ?? null, b.notes ?? null, u.id])).rows[0];
+  await audit(null, { actor: u, action: 'מקורות מוסמכים לתחרות', target: { name: `league ${id}` }, before, after: r, ip: ctx.ip });
+  return r;
+});
+A.get('/admin-api/region', async (ctx) => { staff(ctx); return { this_region: config.region, authority: (await pool.query('SELECT * FROM region_authority WHERE id=1')).rows[0], drills: (await pool.query('SELECT * FROM drills ORDER BY id DESC LIMIT 20')).rows }; });
+A.post('/admin-api/region', async (ctx) => {
+  const u = owner(ctx); const target = String(ctx.body.active_region || '').trim();
+  if (!target) throw bad('חסר אזור יעד');
+  const before = (await pool.query('SELECT * FROM region_authority WHERE id=1')).rows[0];
+  // העברת סמכות: epoch עולה — כל אישור טופס בודק את האזור הפעיל בתוך הטרנזקציה
+  const r = (await pool.query(`UPDATE region_authority SET active_region=$1, epoch=epoch+1, changed_at=now(), changed_by=$2, note=$3 WHERE id=1 RETURNING *`, [target, u.username, ctx.body.note || null])).rows[0];
+  await audit(null, { actor: u, action: 'העברת סמכות אישור טפסים לאזור', before, after: r, ip: ctx.ip });
+  return r;
+});
+
+function printHtml(r, u) {
+  const e = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const a = r.analysis || {};
+  const tz = 'Asia/Jerusalem';
+  const t = (iso) => (iso ? `${new Date(iso).toLocaleString('he-IL', { timeZone: tz, hour12: false })}.${String(new Date(iso).getMilliseconds()).padStart(3, '0')} (שעון ישראל) · ${new Date(iso).toISOString()} UTC` : '—');
+  return `<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>בדיקת זמנים ${e(r.ref)}</title>
+<style>body{font-family:Arial,sans-serif;margin:24px;color:#111}h1{font-size:20px}table{border-collapse:collapse;width:100%;font-size:12px}td,th{border:1px solid #bbb;padding:5px;text-align:right;vertical-align:top}.h{background:#eef6f3;border:2px solid #1a9e7a;padding:10px;font-weight:bold;margin:10px 0}.demo{background:#ffe9b3;padding:6px;font-weight:bold}@media print{.np{display:none}}</style></head><body>
+${a.demo ? '<div class="demo">נתוני הדגמה — לא משחק חי</div>' : ''}
+<button class="np" id="p">הדפסה / שמירה כ-PDF</button>
+<h1>בדיקת זמנים ${e(r.ref)} · טופס ${e(r.ticket_ref)}</h1>
+<div class="h">${e(a.headline)}</div>
+<p>הכרעה לפי כלל הזמן: <b>${e(a.verdict_he)}</b> · תקנון ${e(a.terms_version)} · חלון ${(a.window_ms || 25000) / 1000} שנ׳ · מקור מוסמך לזמן האירוע: ${e(a.event?.source_he)} (דיוק: ${e(a.event?.precision_he)})</p>
+<ul>${(a.reasons || []).map((x) => `<li>${e(x)}</li>`).join('')}</ul>
+<h2>ציר זמן</h2><table><tr><th>זמן</th><th>אירוע</th></tr>${(a.timeline || []).map((x) => `<tr><td>${x.at ? e(t(x.at)) : 'אין זמן מדויק'}</td><td>${e(x.text)}</td></tr>`).join('')}</table>
+<h2>החלטה</h2><p>${r.decision ? `${e(r.decision_he)} · ${e(r.decision_reason)} · על ידי ${e(r.decided_by_name)} (${e(r.decision_level)}) · ${e(t(r.decided_at))} · השפעה כספית ${(Number(r.money_delta) / 100).toFixed(2)} ₪` : 'טרם התקבלה החלטה'}</p>
+<h2>יומן הפנייה</h2><table><tr><th>זמן</th><th>מבצע</th><th>פעולה</th><th>פרטים</th><th>נמסר לשחקן</th></tr>${(r.log || []).map((l) => `<tr><td>${e(t(l.at))}</td><td>${e(l.actor_name)} (${e(l.actor_role)})</td><td>${e(l.action)}</td><td>${e(JSON.stringify(l.data))}</td><td>${e(l.message_he || '')}</td></tr>`).join('')}</table>
+<p style="font-size:11px">הופק על ידי ${e(u.username)} · ${e(new Date().toISOString())} UTC. שעון הטלפון, שידור הטלוויזיה וזמן הגעת התראה אינם ראיה לזמן האירוע במגרש.</p>
+<script src="/print.js"></script></body></html>`;
+}
+
 // ===================== הרצה =====================
 async function handle(req, res) {
   const surface = surfaceOf(req);
@@ -305,6 +417,7 @@ export async function startApi(port = config.port) {
   const server = http.createServer((req, res) => { handle(req, res); });
   server.keepAliveTimeout = 65000;
   const hub = attachWs(server, { surfaceOf, cookieName: (s) => COOKIE[s] });
+  (await import('../domain/health.js')).startClockMonitor('api');
   await new Promise((r) => server.listen(port, r));
   console.log(`שרת ה-API פעיל: http://${config.playerHost}:${port}  |  פאנל: http://${config.adminHost}:${port}  |  מצב: ${config.mode === 'demo' ? 'הדגמה' : 'כסף אמיתי'}`);
   return { server, hub };
