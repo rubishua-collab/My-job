@@ -10,5 +10,5 @@ alert_email           = "ops@example.com"
 app_mode              = "demo"
 live_data_provider    = "demo" # sportradar אחרי חוזה ומפתחות
 odds_provider         = "demo"
-allowed_countries     = []      # למשל ["MT","GB"] — לפי הרישיון
+allowed_countries     = ["CY", "GR"] # אזורי השירות: קפריסין ויוון בלבד (ישראל והמזרח התיכון חסומים)
 enable_shield_advanced = false # להפעיל לפני כסף אמיתי — התחייבות לשנה, כ־$3,000 לחודש

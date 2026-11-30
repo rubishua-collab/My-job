@@ -44,6 +44,7 @@ node scripts/acceptance-report.js   # טבלת המסירה → docs/ACCEPTANCE.
 
 ## מסמכים
 - [docs/TIMING.md](docs/TIMING.md) — **בדיקת זמנים (כלל 25 השניות)**: איפה לוחצים כדי להגיש ולבדוק בקשה, הכלל, ראיות וכסף
+- [docs/MARKETS.md](docs/MARKETS.md) — שוקי יעד: קפריסין ויוון — רישוי, עלויות, דרישות למערכת ושאלות לעורך הדין
 - [docs/PROVIDERS.md](docs/PROVIDERS.md) — ספקי נתונים: מי מוסמך למה בכל תחרות, השוואה ובחירה
 
 - [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) — תוצאות בדיקות הקבלה שנמדדו, ומה עדיין תלוי בחיבור המסחרי
