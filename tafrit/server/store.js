@@ -166,10 +166,27 @@ export function deleteEntry(uid, id) { if (!getDoc(uid, 'entries', id)) throw er
 export function entryHistory(uid, id) { if (!getDoc(uid, 'entries', id)) throw err(404, 'הרישום לא נמצא'); return docHistory(uid, 'entries', id); }
 
 export function days(uid, from, to) { const o = {}; for (const d of listDocs(uid, 'days')) if (d.id >= from && d.id <= to) o[d.id] = d; return o; }
+/** מתכון לכל ארוחה ביום: מספר מנות והערות שהמשתמש כתב (נשמרות תמיד; null מוחק) */
+function mergeRecipes(cur = {}, patch = {}) {
+  const out = { ...(cur || {}) };
+  for (const [slot, v] of Object.entries(patch).slice(0, 12)) {
+    if (!/^[a-z0-9_]{1,20}$/i.test(slot)) continue;
+    if (v === null) { delete out[slot]; continue; }
+    if (typeof v !== 'object') continue;
+    const prev = out[slot] || {};
+    const next = { ...prev };
+    if ('servings' in v) next.servings = Math.max(1, Math.min(12, Math.round(+v.servings) || 1));
+    if ('notes' in v) next.notes = String(v.notes || '').slice(0, 2000);
+    if ('sig' in v) next.sig = String(v.sig || '').slice(0, 600);
+    next.at = new Date().toISOString();
+    out[slot] = next;
+  }
+  return out;
+}
 export function setDay(uid, date, patch) {
   if (!isISO(date)) throw err(400, 'תאריך לא תקין');
   const d = getDoc(uid, 'days', date) || { locked: [], complete: false };
-  const next = { ...d, ...('cups' in patch ? { cups: Math.max(0, Math.min(60, Math.round(+patch.cups) || 0)) } : {}), ...('train' in patch ? { train: !!patch.train } : {}), ...('complete' in patch ? { complete: !!patch.complete } : {}), ...(Array.isArray(patch.locked) ? { locked: [...new Set(patch.locked)].slice(0, 8) } : {}), ...('note' in patch ? { note: String(patch.note || '').slice(0, 500) } : {}) };
+  const next = { ...d, ...('cups' in patch ? { cups: Math.max(0, Math.min(60, Math.round(+patch.cups) || 0)) } : {}), ...('train' in patch ? { train: !!patch.train } : {}), ...('complete' in patch ? { complete: !!patch.complete } : {}), ...(Array.isArray(patch.locked) ? { locked: [...new Set(patch.locked)].slice(0, 8) } : {}), ...('note' in patch ? { note: String(patch.note || '').slice(0, 500) } : {}), ...(patch.recipes && typeof patch.recipes === 'object' ? { recipes: mergeRecipes(d.recipes, patch.recipes) } : {}) };
   return putDoc(uid, 'days', date, next);
 }
 

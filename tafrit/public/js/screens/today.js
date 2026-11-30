@@ -13,6 +13,8 @@ import { GOALS } from '/shared/nutrition.js';
 import { openFoodPicker, openFoodDetail } from './food.js';
 import { openWeightSheet } from './weight.js';
 import { openEatingProfile } from './eating.js';
+import { recipeFor, recipeHtml } from '../recipe-view.js';
+import { compOf } from '/shared/recipe.js';
 
 let curDate = null;
 
@@ -70,9 +72,16 @@ function mealCard(s, date, day) {
   return `<section class="card meal" data-meal="${s.id}">
     <div class="mh"><div class="t"><b>${esc(s.label)}</b><div>${s.time}${es.length ? ` · <span class="num">${n0(t.k)}</span> קק״ל · <span class="num">${n0(t.p)}</span> ג׳ חלבון` : ''}${allEaten ? ' · נאכל' : ''}</div></div>
       <button class="lock ${locked ? 'on' : ''}" data-lock aria-pressed="${locked}" title="נעילה: הארוחה לא תוחלף בבניית יום">${locked ? '🔒 נעול' : '🔓'}</button></div>
-    ${es.length ? `<ul class="items">${es.map(itemRow).join('')}</ul>` : '<div class="empty">עוד לא נבחר כלום.</div>'}
+    ${es.length ? `<ul class="items">${es.map(itemRow).join('')}</ul>${mealRecipeHtml(es, s.id, date, day)}` : '<div class="empty">עוד לא נבחר כלום.</div>'}
     <div class="mf">${es.some(isSuggestion) ? '<button class="btn xs soft" data-mact="replace">↔ החלף בארוחה שבחרתי</button>' : ''}${es.length ? `<button class="btn xs plain" data-mact="planned">תכננתי</button><button class="btn xs" data-mact="eaten">אכלתי</button><button class="btn xs plain" data-mact="edit">ערוך כמות</button>` : ''}
       <button class="btn xs soft" data-mact="add">+ הוסף</button><button class="btn xs soft" data-mact="suggest">✨ הצע</button>${es.length ? '<button class="btn xs plain" data-mact="fixed" aria-label="שמור כארוחה קבועה">☆ קבועה</button>' : ''}</div></section>`;
+}
+/** "איך מכינים?" לארוחה ביומן — נבנה מהפריטים שבאמת בה, עם מספר המנות וההערות שנשמרו ליום */
+function mealRecipeHtml(es, slot, date, day) {
+  const saved = day.recipes?.[slot] || {};
+  const items = [...es].sort((a, b) => (a.order || 0) - (b.order || 0)).map(e => ({ comp: e.comp, foodId: e.foodId, grams: e.grams, unit: e.unit, qty: e.qty, label: e.label, _f: foodOf(e) }));
+  const r = recipeFor(items, { templateId: es.find(e => e.recipe)?.recipe || null, servings: saved.servings || 1, homeRecipes: D.state.recipes || [], source: es.every(e => e.source === 'eatout') ? 'eatout' : null });
+  return `<div class="mrec">${recipeHtml(r, `${date}|${slot}`, { editable: true, notes: saved.notes || '', slot })}</div>`;
 }
 function itemRow(e) {
   const f = foodOf(e); const n = nutrients(f, e.grams);
@@ -122,6 +131,16 @@ function bind(el, date) {
       await save('PUT', '/api/fixed-meals', { name, items: es.map(x => ({ foodId: x.foodId, grams: x.status === 'eaten' ? x.grams : (x.plannedGrams || x.grams), unit: x.unit, qty: x.qty, comp: x.comp, ...(x.snapshot?.src === 'manual' ? { manual: { name: x.snapshot.n, k: x.snapshot.k, p: x.snapshot.p, c: x.snapshot.c, f: x.snapshot.f, per: x.snapshot.pp ? 'portion' : '100g', unitName: x.snapshot.u?.[0]?.[0], unitGrams: x.snapshot.pp ? null : x.snapshot.u?.[0]?.[1] } } : {}) })) });
       await refresh(); toast('נשמרה ארוחה קבועה');
     }
+  });
+  on(el, '[data-rsv]', 'click', async (e, b) => {
+    const [slot, d] = b.dataset.rsv.split('|'); const cur = dayDoc(date).recipes?.[slot]?.servings || 1; const n = Math.max(1, Math.min(12, cur + +d));
+    if (n === cur) return;
+    await save('PUT', '/api/days/' + date, { recipes: { [slot]: { servings: n } } }); await refresh(); draw();
+    $(`[data-meal="${slot}"] [data-rsv="${slot}|${d}"]`)?.focus(); toast(`המתכון עודכן ל-${n} ${n === 1 ? 'מנה' : 'מנות'}`);
+  });
+  on(el, '[data-rnsave]', 'click', async (e, b) => {
+    const slot = b.dataset.rnsave; const t = $(`[data-rnotes="${slot}"]`, el);
+    await save('PUT', '/api/days/' + date, { recipes: { [slot]: { notes: t.value } } }); await refresh(); toast('ההערות נשמרו');
   });
   on(el, '[data-entry]', 'click', (e, li) => openItem(D.state.entries.find(x => x.id === li.dataset.entry), after));
 }
@@ -214,7 +233,7 @@ function openSwap(e, done) {
   const date = e.date; const tgt = targetOn(date); const tot = dayTotals(date);
   const mealEs = entriesOn(date).filter(x => x.meal === e.meal);
   const mealOld = mealEs.reduce((a, x) => { const n = nutrients(foodOf(x), x.grams); a.k += n.kcal; a.p += n.protein; return a; }, { k: 0, p: 0 });
-  const comp = e.comp && COMPONENTS[e.comp] ? e.comp : null;
+  const comp = compOf(e); // גם לרשומות ישנות בלי comp — מזהים לפי המזון
   const cands = comp ? swapCandidates(comp, profile(date)).map(k => ({ k, ...swapItem({ ...e, comp }, k, D.foods) })) : [];
   const counted = e.status === 'eaten';
   const s = openSheet({ title: `החלפת ${COMPONENTS[comp]?.name || of.n}`, body: `
@@ -312,7 +331,7 @@ export function suggestionHtml(o, key, ui = {}, { addLabel = 'הוסף לתכנ�
     <ul class="sitems">${o.items.map((i, j) => `<li class="si"><div class="m"><b>${esc(i.name)}</b><small>${amtLine(i)}<br>${macroLine(i)}</small></div>${swap && SWAP_LABEL[i.role] ? `<button type="button" class="btn xs soft swb" data-sw="${key}|${j}" aria-expanded="${ui.open === j}">${SWAP_LABEL[i.role]}</button>` : ''}</li>
       ${ui.open === j ? swapPanel(key, j, ui, o) : ''}`).join('')}</ul>
     <div class="tot"><b class="num">${n0(o.totals.kcal)}</b> קק״ל · <b class="num">${n0(o.totals.protein)}</b> ג׳ חלבון · ${n0(o.totals.carbs)} ג׳ פחמימה · ${n0(o.totals.fat)} ג׳ שומן · ${n0(o.totals.fiber)} ג׳ סיבים</div>
-    ${o.prep || o.steps?.length ? `<details class="howto" ${o.steps?.length ? 'open' : ''}><summary>⏱ ${o.prep ? `${o.prep} דקות` : ''}${o.steps?.length ? ' · איך מכינים' : ''}</summary>${o.steps?.length ? `<ol>${o.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}</details>` : ''}
+    ${o.items?.length ? recipeHtml(recipeFor(o.items.map(i => ({ ...i, _f: D.foods.get(i.foodId) || {} })), { templateId: o.templateId && o.templateId !== 'pantry' ? o.templateId : null, title: o.name }), 'sugg|' + key) : ''}
     ${swapNotes(o).length ? `<div class="why">${swapNotes(o).map(w => `<span>${esc(w)}</span>`).join('')}</div>` : ''}
     <div class="row" style="gap:8px">${swap ? `<button type="button" class="btn sm soft" data-other="${key}">🔄 הצע מנה אחרת</button>` : ''}<button class="btn block sm" style="flex:1" data-addopt="${key}">${addLabel}</button></div></div>`;
 }

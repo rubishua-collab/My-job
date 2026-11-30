@@ -64,8 +64,8 @@ try {
     assert.ok(mains.some(m => ['עוף', 'דג'].includes(grp(m.n))), `${d}: אין עוף או דג: ${mains.map(m => m.n).join(' | ')}`);
     if (k === 0) {
       const c = sh.locator('.sugg').nth(labels.findIndex(l => l.includes('צהריים')));
-      assert.ok(await c.locator('.desc').count() && await c.locator('.howto li').count() >= 2, 'תיאור והוראות');
-      assert.match(await c.locator('.howto summary').innerText(), /⏱ \d+ דקות/);
+      assert.ok(await c.locator('.desc').count() && await c.locator('details.recipe .rsteps > li').count() >= 2, 'תיאור והוראות');
+      assert.match(await c.locator('details.recipe .rmeta').textContent(), /הכנה \d+ דק׳/);
       await shot(p, 'r01-day1');
     }
     week.push({ d, mains });

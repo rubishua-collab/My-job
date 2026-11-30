@@ -251,7 +251,7 @@ const C_WORD = { potato: 'תפוחי אדמה', sweetPotato: 'בטטה', rice: '
 const V_WORD = { salad: 'סלט ירקות', broccoli: 'ברוקולי', greenBeans: 'שעועית ירוקה', zucchini: 'קישואים', mushrooms: 'פטריות', cucumber: 'מלפפון', tomato: 'עגבניות', pepper: 'פלפלים', carrot: 'גזר' };
 const wordOf = (it, map) => map[it.comp] || SHORT[it.name] || String(it.name).split(/[,(]/)[0].trim();
 /** שם מנה מתבנית עם אופי: {p} {c} {v} לפי מה שבאמת בצלחת */
-function fillTitle(title, items) {
+export function fillTitle(title, items) {
   const by = role => items.find(i => i.role === role);
   const pRole = by('protein'), c = by('carb'), v = by('veg');
   return title.replace('{p}', pRole ? wordOf(pRole, P_WORD) : 'מנה').replace('{c}', c ? wordOf(c, C_WORD) : '').replace('{v}', v ? wordOf(v, V_WORD) : '')
