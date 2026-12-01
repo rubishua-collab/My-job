@@ -39,14 +39,17 @@ export function recipeHtml(r, key, { editable = false, notes = '', slot = '' } =
         <span>⏱ הכנה <b class="num">${r.prepMin}</b> דק׳</span>${r.cookMin ? `<span>🔥 בישול <b class="num">${r.cookMin}</b> דק׳</span>` : '<span>בלי בישול</span>'}
       </div>
       ${r.servings > 1 ? `<p class="tiny muted">הכמויות כאן ל-${r.servings} מנות. הערכים התזונתיים בכרטיס הם למנה אחת.</p>` : ''}
-      <h5>מצרכים</h5>
-      <ul class="ring">${r.ingredients.map(i => `<li><span class="amt">${esc(i.amount)}</span> <span class="nm">${esc(i.name)}</span>${i.state ? ` <span class="stt ${i.state === 'לפני בישול' ? 'raw' : 'ck'}">${esc(i.state)}</span>` : ''}${i.note ? `<small>${esc(i.note)}</small>` : ''}</li>`).join('')}</ul>
+      ${r.chefName ? `<p class="small" style="margin:4px 0">👨‍🍳 ${esc(r.chefName)}${r.waitMin ? ` · זמן עבודה ${r.prepMin + r.cookMin} דק׳ · המתנה ${r.waitMin >= 120 ? Math.round(r.waitMin / 60) + ' שעות' : r.waitMin + ' דק׳'}` : ''}</p>` : ''}
+      ${r.options ? `<p class="small">🔁 ${esc(r.options)}</p>` : ''}${r.partNote ? `<p class="small">🧩 ${esc(r.partNote)}</p>` : ''}
+      ${r.batch ? `<h5>כמה להכין — המתכון המקורי${r.serves ? ` (${r.serves} ${r.units ? 'יחידות' : 'מנות'})` : ''}</h5>${r.servesNote ? `<p class="tiny muted">${esc(r.servesNote)}</p>` : ''}<ul class="ring batch">${r.batch.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <h5>${r.batch ? `כמה לשים בצלחת שלי${r.units ? `: ${esc(r.units)}` : ''}` : 'מצרכים'}</h5>
+      <ul class="ring">${r.ingredients.map(i => `<li><span class="amt">${esc(i.amount)}</span> <span class="nm">${esc(i.name)}</span>${i.mine ? ' <span class="stt mine">ההתאמה שלי</span>' : ''}${i.state ? ` <span class="stt ${i.state === 'לפני בישול' ? 'raw' : 'ck'}">${esc(i.state)}</span>` : ''}${i.note ? `<small>${esc(i.note)}</small>` : ''}</li>`).join('')}</ul>
       ${states ? '<p class="tiny muted">"אחרי בישול" / "לפני בישול" — לפי איזה משקל חושבו הערכים התזונתיים. כשכתוב "אחרי בישול" שוקלים את המוכן בצלחת.</p>' : ''}
       ${r.spices ? `<p class="small"><b>תבלינים</b> (לא משנים את הערכים): ${esc(r.spices)}</p>` : ''}
       ${r.notes.map(n => `<div class="note"><b>המתכון הביתי שלך: ${esc(n.name)}</b>${n.items.length ? `<ul class="ring">${n.items.map(x => `<li><span class="amt">${esc(x.amount)}</span> ${esc(x.name)}</li>`).join('')}</ul>` : ''}${n.text ? `<p style="white-space:pre-line;margin:6px 0 0">${esc(n.text)}</p>` : ''}</div>`).join('')}
       <h5>שלבי הכנה</h5>
       <ol class="rsteps">${r.steps.map(s => `<li><b class="st-t">${esc(s.title)}</b><p>${esc(s.text)}</p>
-        ${s.heat || s.time || s.done ? `<div class="rchips">${s.heat ? `<span>🔥 ${esc(s.heat)}</span>` : ''}${s.time ? `<span>⏱ ${esc(s.time)}</span>` : ''}${s.done ? `<span>✔ מוכן כש: ${esc(s.done)}</span>` : ''}</div>` : ''}
+        ${s.heat || s.time || s.done ? `<div class="rchips">${s.heat ? `<span>🔥 ${esc(s.heat)}</span>` : ''}${s.time ? `<span>${s.wait ? '⏳ המתנה' : '⏱'} ${esc(s.time)}</span>` : ''}${s.done ? `<span>✔ מוכן כש: ${esc(s.done)}</span>` : ''}</div>` : ''}
         ${s.par ? `<div class="rpar">↔ ${esc(s.par)}</div>` : ''}</li>`).join('')}</ol>
       ${r.tip ? `<div class="note ok cheftip"><b>👨‍🍳 טיפ שף:</b> ${esc(r.tip)}</div>` : ''}
       ${r.chefChanged ? `<p class="tiny muted">החלפת מצרך במתכון "${esc(r.chefChanged)}", ולכן ההוראות כאן נבנו מהפריטים שבצלחת שלך.</p>` : ''}

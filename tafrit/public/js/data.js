@@ -7,8 +7,11 @@ import { targetFor, mealSlots, withTraining, waterGoalMl, CUP_ML, SLOT_ORDER, st
 export { waterGoalMl, CUP_ML };
 import { profileOn, planFor, planPeriods } from '/shared/plans.js';
 import { CHEF_SEED } from '/shared/chef-seed.js';
+import { CHEF_IMPORTS } from '/shared/chef-imports.js';
 /** מתכוני השף: המאגר של האפליקציה + מה שהמלווה מצא לי ברשת */
-export const chefLib = () => [...CHEF_SEED, ...(D.state?.chefRecipes || [])];
+export const chefLib = () => [...CHEF_IMPORTS, ...CHEF_SEED, ...(D.state?.chefRecipes || [])];
+/** ספריית "👨‍🍳 מתכוני שף": רק מתכונים אמיתיים של שפים עם קישור למקור (מיובאים + מה שהמלווה גילה) */
+export const chefOnly = () => chefLib().filter(r => r.source?.type === 'web');
 export const chefById = id => chefLib().find(r => r.id === id) || null;
 /** מזונות מהארוחות שסימנתי כ"קבועה" — כדי ללמוד מה אני אוהב */
 export const likedFoods = () => new Set((D.state?.fixedMeals || []).flatMap(m => (m.items || []).map(i => i.foodId)));

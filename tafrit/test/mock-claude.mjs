@@ -4,9 +4,28 @@
 import http from 'node:http';
 
 const RECIPES = {
+  discover: { url: 'https://www.marionskitchen.com/test-mongolian-beef', site: 'Marion’s Kitchen', recipe: {
+    name: 'בקר מונגולי מבריק עם אורז וברוקולי', cuisine: 'סיני', flavor: 'רצועות בקר צרובות ברוטב סויה, ג׳ינג׳ר ושום מתקתק-מבריק, על אורז עם ברוקולי.',
+    source_title: 'Mongolian Beef', source_site: 'Marion’s Kitchen', chef_or_author: 'מריון גרסבי', servings_in_source: 4, ingredients_in_source: ['500 ג׳ סטייק פלנק', '3 כפות סויה', 'ג׳ינג׳ר ושום', 'אורז מאודה'],
+    batch_recipe: false, active_minutes: 15, wait_minutes: 0, changes: ['פחות סוכר ברוטב'],
+    prep_minutes: 10, cook_minutes: 10, method: 'wok', sauce: 'soy', protein_comp: 'steak', protein_kind: 'meat', allergens: ['soy'], kosher: 'meat',
+    ingredients: [
+      { name: 'סטייק בקר', food_id: 'm609', grams: 120, state: 'cooked', scale: 'p', role: 'protein', raw_factor: 0.75 },
+      { name: 'רוטב סויה', food_id: 'm1706', grams: 15, scale: 'pw', role: 'sauce' },
+      { name: 'אורז לבן מבושל', food_id: 'm2721', grams: 170, state: 'cooked', scale: 'c', role: 'carb', raw_factor: 3 },
+      { name: 'ברוקולי', food_id: 'm8215', grams: 100, scale: 'x', role: 'veg' },
+      { name: 'שמן', food_id: 'm4443', grams: 7, scale: 'f', role: 'fat' },
+    ],
+    steps: [
+      { title: 'אורז', text: 'מבשלים [[2:raw]] אורז יבש.', time: '15 דק׳', done: 'המים נספגו' },
+      { title: 'צורבים בקר', text: 'צורבים [[0:raw]] בקר פרוס ב-[[4]] שמן בווק לוהט.', heat: 'גבוהה מאוד', time: '3 דק׳', done: 'שחום מבחוץ' },
+      { title: 'רוטב', text: 'מוסיפים [[1]] סויה ו-[[3]] ברוקולי ומצמצמים.', time: '2 דק׳', done: 'רוטב מבריק' },
+    ],
+    chef_tip: 'צורבים בסבבים קטנים כדי שהבשר ישחים.',
+  } },
   chicken: { url: 'https://www.seriouseats.com/test-ginger-soy-chicken', site: 'Serious Eats', recipe: {
     name: 'עוף צרוב בג׳ינג׳ר וסויה עם אורז ומלפפון כבוש', cuisine: 'אסייתי', flavor: 'רצועות עוף צרובות ברוטב ג׳ינג׳ר-סויה מבריק, אורז חם ומלפפון חמוץ-פריך.',
-    source_title: 'Ginger-Soy Chicken', source_site: 'Serious Eats', chef_or_author: 'Test Kitchen', changes: ['שמן: כפית אחת במקום 2 כפות', 'דבש במקום סוכר חום, בכמות קטנה'],
+    source_title: 'Ginger-Soy Chicken', source_site: 'Serious Eats', chef_or_author: 'Test Kitchen', servings_in_source: 4, ingredients_in_source: ['600 ג׳ חזה עוף', '2 כפות סויה', 'ג׳ינג׳ר', 'אורז'], changes: ['שמן: כפית אחת במקום 2 כפות', 'דבש במקום סוכר חום, בכמות קטנה'],
     prep_minutes: 10, cook_minutes: 15, method: 'wok', sauce: 'soy', protein_comp: 'chicken', protein_kind: 'meat', allergens: ['soy'], kosher: 'meat',
     ingredients: [
       { name: 'חזה עוף', food_id: 'm805', grams: 150, state: 'cooked', scale: 'p', role: 'protein', raw_factor: 0.75 },
@@ -27,7 +46,7 @@ const RECIPES = {
   } },
   fish: { url: 'https://www.bbcgoodfood.com/test-lemon-cod-traybake', site: 'BBC Good Food', recipe: {
     name: 'בקלה בתנור עם לימון, עגבניות ותפוחי אדמה', cuisine: 'ים תיכוני', flavor: 'דג לבן עסיסי מעל עגבניות צלויות ולימון, עם תפוחי אדמה פריכים מאותה תבנית.',
-    source_title: 'Lemon cod traybake', source_site: 'BBC Good Food', chef_or_author: null, changes: ['פחות שמן — השמן כבר בתוך ערכי הדג האפוי'],
+    source_title: 'Lemon cod traybake', source_site: 'BBC Good Food', chef_or_author: 'BBC Good Food', servings_in_source: 2, ingredients_in_source: ['2 פילה בקלה', 'תפוחי אדמה', 'עגבניות', 'לימון'], changes: ['פחות שמן — השמן כבר בתוך ערכי הדג האפוי'],
     prep_minutes: 10, cook_minutes: 35, method: 'oven', sauce: 'lemon', protein_comp: 'cod', protein_kind: 'fish', allergens: ['fish'], kosher: 'parve',
     ingredients: [
       { name: 'פילה בקלה', food_id: 'm9119', grams: 170, state: 'cooked', scale: 'p', role: 'protein', raw_factor: 0.8 },
@@ -57,9 +76,9 @@ function reply(body) {
   const ask = textOf(ms[start].content);
   const turns = ms.slice(start + 1).filter(m => m.role === 'assistant').length;
   const lastResults = (ms[ms.length - 1].content || []).filter?.(b => b.type === 'tool_result') || [];
-  const pick = /אחר|דג/.test(ask) ? RECIPES.fish : RECIPES.chicken;
+  const pick = /גלה/.test(ask) ? RECIPES.discover : /אחר|דג/.test(ask) ? RECIPES.fish : RECIPES.chicken;
   const slot = (ask.match(/slot=(\w+)/) || [])[1] || 'dinner';
-  if (!/מתכון|שף|משהו אחר/.test(ask)) return msg([{ type: 'text', text: 'שלום! (תשובה מדומה)' }], 'end_turn');
+  if (!/מתכון|שף|משהו אחר|גלה/.test(ask)) return msg([{ type: 'text', text: 'שלום! (תשובה מדומה)' }], 'end_turn');
   if (turns === 0) return msg([{ type: 'tool_use', id: id('toolu'), name: 'get_status', input: {} }], 'tool_use');
   if (turns === 1) return msg([
     { type: 'server_tool_use', id: id('srvtoolu'), name: 'web_search', input: { query: 'chef recipe ' + pick.site } },

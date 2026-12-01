@@ -6,7 +6,7 @@ import { nutrients, sumNutrients, fmtQty } from './foods.js';
 
 const COMP_BY_FOOD = new Map(Object.entries(COMPONENTS).map(([k, c]) => [c.id, k]));
 // scale: p — החלבון הראשי; pw — הולך עם החלבון (מרינדה, זיגוג, תיבול); c — התוספת (פחמימה); f — שמן/שומן (יורד עד חצי); x — קבוע (ירקות, עשבים)
-export const SCALE = ['p', 'pw', 'c', 'f', 'x'];
+export const SCALE = ['p', 'pw', 'c', 'f', 'x', 'u']; // u — יחידות מתבנית שלמה (חטיפים): כמה יחידות נכנסות לצלחת
 export const ROLES = ['protein', 'carb', 'veg', 'fruit', 'fat', 'sauce', 'extra'];
 const LIM = { p: [0.65, 1.8], c: [0.4, 2.2] };
 const MIN_PROTEIN_G = { meat: 90, fish: 100, egg: 2 }; // מתחת לזה המנה כבר לא משביעה
@@ -41,7 +41,9 @@ export function fitChef(recipe, budget, foods) {
     fac.p = Math.min(LIM.p[1], Math.max(LIM.p[0], want));
   }
   // 2) תוספת: ממלאת את הקלוריות שנשארו
-  const kcalAt = () => ings.reduce((a, i) => a + val(i, i.scale === 'c' ? fac.c : isP(i) ? fac.p : i.scale === 'f' ? fac.f : 1).kcal, 0);
+  fac.u = 1;
+  const facOf = i => i.scale === 'c' ? fac.c : isP(i) ? fac.p : i.scale === 'f' ? fac.f : i.scale === 'u' ? fac.u : 1;
+  const kcalAt = () => ings.reduce((a, i) => a + val(i, facOf(i)).kcal, 0);
   const cBase = sumBy(i => i.scale === 'c').kcal;
   if (cBase > 0) {
     const rest = kcalAt() - cBase * fac.c;
@@ -49,16 +51,22 @@ export function fitChef(recipe, budget, foods) {
     if (want < LIM.c[0] - 0.05 && fac.p <= LIM.p[0] + 0.01) return { fail: 'גם עם תוספת קטנה המנה חורגת מהיעד — עדיף מתכון אחר' };
     fac.c = Math.min(LIM.c[1], Math.max(LIM.c[0], want));
   }
+  // 2ב) מתכון של תבנית שלמה: כמה יחידות (חטיפים) נכנסות לצלחת — מספר שלם
+  const uBase = sumBy(i => i.scale === 'u').kcal;
+  if (uBase > 0) {
+    const rest = kcalAt() - uBase * fac.u;
+    fac.u = Math.max(1, Math.min(recipe.uniform?.max || 4, Math.round((budget.kcal - rest) / uBase)));
+  }
   // 3) עדיין חורג: שמן עד חצי, ואז מעט פחות חלבון
   if (kcalAt() > budget.kcal * 1.1) fac.f = 0.5;
   while (kcalAt() > budget.kcal * 1.1 && fac.p > LIM.p[0] + 0.01) fac.p = Math.max(LIM.p[0], fac.p - 0.05);
   const items = ings.map(i => {
-    const f = i.scale === 'c' ? fac.c : isP(i) ? fac.p : i.scale === 'f' ? fac.f : 1;
-    const { grams, qty } = roundG(i, i.grams * f);
+    const f = facOf(i);
+    const { grams, qty } = i.scale === 'u' ? { grams: Math.round(i.grams * f * 10) / 10, qty: null } : roundG(i, i.grams * f);
     const n = nutrients(i.food, grams);
     const comp = COMP_BY_FOOD.get(i.foodId) || (i.scale === 'p' ? recipe.proteinComp : null) || null;
     return { comp, foodId: i.foodId, name: i.name, foodName: i.food.n, role: i.role || (i.scale === 'p' ? 'protein' : i.scale === 'c' ? 'carb' : i.scale === 'f' ? 'fat' : 'extra'), grams, unit: i.unitG ? i.unit : null, qty, st: i.state || i.food.st || null,
-      kcal: Math.round(n.kcal), protein: r1(n.protein), fat: r1(n.fat), carbs: r1(n.carbs), fiber: r1(n.fiber || 0), vegFruitG: ['veg', 'fruit'].includes(i.role) ? grams : 0, base: i.grams, scale: i.scale, raw: +i.raw || null };
+      kcal: Math.round(n.kcal), protein: r1(n.protein), fat: r1(n.fat), carbs: r1(n.carbs), fiber: r1(n.fiber || 0), vegFruitG: ['veg', 'fruit'].includes(i.role) ? grams : 0, base: i.grams, scale: i.scale, raw: +i.raw || null, ...(i.mine ? { mine: true, why: i.why || null } : {}) };
   });
   const t = sumNutrients(items.map(i => ({ ...i, kcal: i.kcal, protein: i.protein })));
   const totals = { kcal: Math.round(t.kcal), protein: Math.round(t.protein), fat: Math.round(t.fat), carbs: Math.round(t.carbs), fiber: Math.round(t.fiber), vegFruitG: Math.round(items.reduce((a, i) => a + i.vegFruitG, 0)) };
@@ -68,7 +76,7 @@ export function fitChef(recipe, budget, foods) {
   const kind = recipe.proteinKind || 'meat';
   if (main && (kind === 'egg' ? (main.qty || main.grams / 58) < MIN_PROTEIN_G.egg : main.grams < (MIN_PROTEIN_G[kind] || 0))) return { fail: 'המנה יוצאת קטנה מדי כדי להשביע' };
   if (budget.kcal > 0 && totals.kcal < budget.kcal * 0.6) return { fail: 'המנה קטנה מדי לעומת מה שנשאר לך לארוחה' };
-  return { items, totals, factors: fac };
+  return { items, totals, factors: fac, units: uBase > 0 ? fac.u : null };
 }
 
 /** "מה שיניתי": הכמויות שהותאמו ליעד (בנוסף לשינויים שהמלווה עשה במתכון המקורי) */
@@ -80,14 +88,15 @@ export function scaleNotes(items) {
 const roundRaw = g => g >= 100 ? Math.round(g / 10) * 10 : Math.max(1, Math.round(g / 5) * 5 || Math.round(g));
 /** משקל לפני בישול (להערכה): מבושל ÷ מקדם הבישול */
 export const rawGrams = (it, servings = 1) => it.raw ? roundRaw(it.grams * servings / it.raw) : null;
+export const unitsTxt = (u, n) => n === 1 && u.one ? u.one : `${n} ${u.unit}`;
 /** כמות להצגה בשלבי ההכנה: [[n]] → הכמות של מצרך n (אחרי ההתאמה ומספר המנות) */
 export function amountText(it, servings = 1) {
   const g = Math.round(it.grams * servings);
   if (it.qty) { const q = it.qty * servings; return `${fmtQty(q)} ${it.unit || 'יח׳'} (${g} ג׳)`; }
   return `${g} ג׳`;
 }
-export function fillSteps(steps, items, servings = 1) {
-  return (steps || []).map(s => ({ ...s, text: String(s.text || '').replace(/\[\[(\d+)(:raw)?\]\]/g, (m, n, raw) => { const it = items[+n]; if (!it) return ''; return raw ? `${roundRaw(it.grams * servings / (it.raw || 1))} ג׳` : amountText(it, servings); }) }));
+export function fillSteps(steps, items, servings = 1, units = null) {
+  return (steps || []).map(s => ({ ...s, text: String(s.text || '').replace(/\[\[units\]\]/g, units || '').replace(/\[\[(\d+)(:raw)?\]\]/g, (m, n, raw) => { const it = items[+n]; if (!it) return ''; return raw ? `${roundRaw(it.grams * servings / (it.raw || 1))} ג׳` : amountText(it, servings); }) }));
 }
 
 /** בדיקת תקינות למתכון שמגיע מהמלווה (או מהמאגר) לפני שמירה */
@@ -135,11 +144,15 @@ export function chefView(recipe, items, { servings = 1, foods } = {}) {
   }
   if (pool.length) return null;
   servings = Math.max(1, Math.min(12, Math.round(+servings) || 1));
+  const u0 = (recipe.ingredients || []).find(g => g.scale === 'u'); const uIt = u0 && aligned.find(x => x.foodId === u0.foodId);
+  const unitsN = recipe.uniform && uIt ? Math.max(1, Math.round(uIt.grams / u0.grams)) : null;
   return {
-    title: recipe.name, flavor: recipe.flavor || null, servings, prepMin: +recipe.prepMin || 0, cookMin: +recipe.cookMin || 0, simple: false, chef: true,
-    ingredients: aligned.map(it => ({ name: it.name, amount: amountText(it, servings), state: stateOf(it, it.food), note: it.raw && it.raw !== 1 && stateOf(it, it.food) === 'אחרי בישול' ? `≈ ${rawGrams(it, servings)} ג׳ לפני הבישול` : null })),
+    title: recipe.name, flavor: recipe.flavor || null, servings, prepMin: +recipe.activeMin || +recipe.prepMin || 0, cookMin: +recipe.cookMin || 0, waitMin: +recipe.waitMin || 0, simple: false, chef: true,
+    chefName: recipe.chef || recipe.source?.author || null, mode: recipe.mode || 'plate', serves: recipe.serves || null, servesNote: recipe.servesNote || null, batch: recipe.batch || null, options: recipe.options || null, partNote: recipe.partNote || null,
+    units: recipe.uniform && unitsN ? `${unitsTxt(recipe.uniform, unitsN * servings)} מתוך תבנית של ${recipe.uniform.yield}` : null,
+    ingredients: aligned.map(it => { const g = recipe.ingredients.find(x => x.foodId === it.foodId && x.name === it.name) || {}; return { name: it.name, amount: amountText(it, servings), state: stateOf(it, it.food), mine: !!g.mine, note: [it.raw && it.raw !== 1 && stateOf(it, it.food) === 'אחרי בישול' ? `≈ ${rawGrams(it, servings)} ג׳ לפני הבישול` : null, g.mine ? g.why || null : null].filter(Boolean).join(' · ') || null }; }),
     spices: recipe.spices || null,
-    steps: fillSteps(recipe.steps, aligned, servings).map(s => ({ title: s.title, text: s.text, heat: s.heat || null, time: s.time || null, done: s.done || null, par: s.par || null })),
+    steps: fillSteps(recipe.steps, aligned, servings, recipe.uniform && unitsN ? unitsTxt(recipe.uniform, unitsN * servings) : null).map(s => ({ title: s.title, text: s.text, heat: s.heat || null, time: s.time || null, done: s.done || null, par: s.par || null, wait: !!s.wait })),
     notes: [], tip: recipe.tip || null, source: recipe.source || { type: 'app' }, changes: recipe.changes || [],
   };
 }

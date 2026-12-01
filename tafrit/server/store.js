@@ -9,6 +9,7 @@ import { computeTargets, targetFor, withTraining } from '../shared/nutrition.js'
 import { uniqueByDate } from '../shared/weights.js';
 import { validateRecipe, SCALE, ROLES } from '../shared/chef.js';
 import { CHEF_SEED } from '../shared/chef-seed.js';
+import { CHEF_IMPORTS } from '../shared/chef-imports.js';
 import { planPeriods, planFor, profileOn, pickPlanFields, PLAN_FIELDS } from '../shared/plans.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -198,7 +199,10 @@ export function setDay(uid, date, patch) {
 }
 
 // ---- מתכוני שף: המאגר של האפליקציה + מה שהמלווה מצא ברשת (לכל משתמש בנפרד, עם קישור למקור) ----
-export const chefLibrary = uid => [...CHEF_SEED, ...listDocs(uid, 'chef')];
+const normU = u => String(u || '').replace(/^https?:\/\/(www\.)?/, '').replace(/[#?].*$/, '').replace(/\/$/, '').toLowerCase();
+/** מתכון שכבר קיים בספרייה לפי הקישור (מיובא או שנמצא קודם) — משתמשים ברשומה הקיימת */
+export const chefByUrl = (uid, url) => chefLibrary(uid).find(r => r.source?.type === 'web' && normU(r.source.url) === normU(url)) || null;
+export const chefLibrary = uid => [...CHEF_IMPORTS, ...CHEF_SEED, ...listDocs(uid, 'chef')];
 const txt = (x, n) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const httpUrl = u => { try { const x = new URL(String(u)); return /^https?:$/.test(x.protocol) ? x.toString() : null; } catch { return null; } };
 /** שומר מתכון שף אחרי בדיקה: כל מצרך מפנה למזון במאגר, יש שלבים וחלבון ראשי, והמקור הוא קישור תקין */
@@ -217,14 +221,18 @@ export function saveChef(uid, r) {
     spices: txt(r.spices, 200) || null,
     steps: (r.steps || []).slice(0, 14).map(s => ({ title: txt(s.title, 60), text: txt(s.text, 600), heat: txt(s.heat, 60) || null, time: txt(s.time, 40) || null, done: txt(s.done, 160) || null, par: txt(s.par, 160) || null })),
     tip: txt(r.tip, 300) || null, request: txt(r.request, 200) || null,
+    chef: txt(r.chef, 80) || null, serves: +r.serves > 0 ? Math.min(40, Math.round(+r.serves)) : null, batch: (r.batch || []).map(x => txt(x, 160)).filter(Boolean).slice(0, 30),
+    mode: r.mode === 'batch' ? 'batch' : 'plate', activeMin: Math.max(0, Math.min(240, Math.round(+r.activeMin) || 0)) || null, waitMin: Math.max(0, Math.min(2880, Math.round(+r.waitMin) || 0)) || null, discovered: true,
   };
+  if (clean.source.type === 'web' && !clean.chef && !clean.source.author) throw err(400, 'חסר שם השף או הכותב שחתום על המתכון');
+  for (const st of r.steps || []) if (st.wait) clean.steps[r.steps.indexOf(st)].wait = true;
   if (clean.source.type === 'web' && !clean.source.url) throw err(400, 'קישור המקור לא תקין');
   if (!clean.slots.length) clean.slots = ['lunch', 'dinner'];
   const errs = validateRecipe(clean);
   for (const i of clean.ingredients) if (i.foodId && !foods.get(i.foodId)) errs.push(`המזון ${i.foodId} (${i.name}) לא נמצא במאגר`);
   if (errs.length) throw err(400, errs.join('; '));
   // אותו מתכון מאותו מקור — מעדכנים את הקיים במקום לשכפל
-  const same = clean.source.type === 'web' ? listDocs(uid, 'chef').find(x => x.source?.url === clean.source.url && x.name === clean.name) : null;
+  const same = clean.source.type === 'web' ? listDocs(uid, 'chef').find(x => normU(x.source?.url) === normU(clean.source.url)) : null;
   const id = r.id && getDoc(uid, 'chef', r.id) ? r.id : same ? same.id : newId('ch');
   return putDoc(uid, 'chef', id, clean);
 }

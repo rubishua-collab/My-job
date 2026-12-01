@@ -290,3 +290,24 @@ form.ac-open { padding-bottom: 70vh; }
 .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--brand); border-radius: 50%; animation: spin 1s linear infinite; vertical-align: middle; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (max-width: 360px) { .chefmore { flex-wrap: wrap; } .chefmore .btn { flex: 1 1 100%; } }
+.stt.mine { background: var(--info-soft); color: var(--info); }
+.chefmine { background: var(--info-soft); border-radius: 10px; padding: 6px 10px; margin: 6px 0; }
+.ring.batch li { font-size: 14px; }
+
+/* ---- רשימת "👨‍🍳 מתכוני שף": כרטיס = כפתור בחירה ---- */
+.cheflist { display: grid; gap: 10px; }
+.chefitem { border: 1.5px solid var(--line); border-radius: 16px; background: var(--card); overflow: hidden; }
+.chefitem.fresh { border-color: var(--brand); }
+.chefpick { display: grid; gap: 4px; width: 100%; text-align: start; background: none; border: 0; padding: 12px 14px; color: var(--ink); font: inherit; cursor: pointer; min-height: 48px; }
+.chefpick:active { background: var(--brand-soft); }
+.chefpick[disabled] { opacity: .6; cursor: default; }
+.cp-name { font-size: 17px; font-weight: 800; line-height: 1.3; }
+.cp-chef { font-size: 14px; color: var(--muted); }
+.cp-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 14px; }
+.cp-units { font-size: 13px; color: var(--info); font-weight: 600; }
+.cp-go { font-size: 13px; color: var(--brand); font-weight: 700; }
+.newtag { display: inline-block; font-size: 12px; background: var(--brand); color: var(--brand-ink); border-radius: 999px; padding: 1px 8px; vertical-align: middle; }
+.cp-more { border-top: 1px solid var(--line); }
+.cp-more > summary { cursor: pointer; padding: 10px 14px; font-size: 14px; font-weight: 600; color: var(--info); min-height: 44px; }
+.cp-more .sugg { border: 0; border-radius: 0; }
+.discover { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }

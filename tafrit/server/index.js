@@ -158,7 +158,10 @@ route('POST', '/api/chef/search', async (req, res, { user, body }) => {
   const slot = ['breakfast', 'snack1', 'lunch', 'snack', 'dinner', 'night'].includes(body.slot) ? body.slot : null;
   const LBL = { breakfast: 'ארוחת בוקר', snack1: 'ארוחת ביניים', lunch: 'ארוחת צהריים', snack: 'ארוחת ביניים', dinner: 'ארוחת ערב', night: 'ארוחת לילה' };
   const want = String(body.request || '').trim().slice(0, 300);
-  const msg = `מצא לי מתכון ברמת שף ל${LBL[slot] || 'ארוחה הבאה'} שמתאים למה שנשאר לי היום${want ? `: ${want}` : ''}.${slot ? ` (slot=${slot})` : ''}${body.other ? ' תציע משהו אחר — שונה בטעם או בשיטת ההכנה ממה שהצעת.' : ''}`;
+  const exclude = (Array.isArray(body.exclude) ? body.exclude : []).map(x => String(x).slice(0, 90)).slice(0, 60);
+  const msg = body.discover
+    ? `גלה לי מתכון שף חדש מהרשת ל${LBL[slot] || 'ארוחה הבאה'}${want ? `: ${want}` : ''}. נסח בעצמך את החיפוש לפי סוג הארוחה, הטעם שלי, המטרה הפעילה והיתרה לארוחה הזו. פתח את עמוד המתכון, בדוק מי חתום עליו, הכמויות ושיטת ההכנה, ושמור רק מתכון מלא.${exclude.length ? ` כבר יש לי בספרייה (אל תחזור עליהם): ${exclude.join(' | ')}.` : ''}${slot ? ` (slot=${slot})` : ''}`
+    : `מצא לי מתכון ברמת שף ל${LBL[slot] || 'ארוחה הבאה'} שמתאים למה שנשאר לי היום${want ? `: ${want}` : ''}.${slot ? ` (slot=${slot})` : ''}${body.other ? ' תציע משהו אחר — שונה בטעם או בשיטת ההכנה ממה שהצעת.' : ''}`;
   if (!aiEnabled() || !user.ai_consent_at) {
     const cards = []; const r = T.suggestMeal(user.id, { slot }, cards);
     return { mode: 'basic', notice: aiEnabled() ? 'חיפוש ברשת דורש אישור שליחה לספק AI (עוד ← החשבון שלי). בינתיים — מתכוני שף מהמאגר של האפליקציה.' : 'החיפוש ברשת לא זמין כרגע. אלה מתכוני שף מהמאגר של האפליקציה.', text: r.error || '', cards };

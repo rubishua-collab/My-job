@@ -76,37 +76,31 @@ try {
     const reg2 = await dish(p); assert.notEqual(reg2, reg1, 'מנה אחרת מהמאגר');
     assert.equal(await sheet(p).locator('#sgpanel .chefbadge').count(), 0, 'במאגר הרגיל אין מתכון שף');
     if (slot === 'lunch') { await sheet(p).locator('[data-addopt]').scrollIntoViewIfNeeded(); await p.screenshot({ path: path.join(SHOTS, 'v-regular.png') }); }
-    // מעבר ל"מתכוני שף": חיפוש ברשת, רק מתכון שף לארוחה הזו
+    // מעבר ל"מתכוני שף": רשימה מוכנה מיד, רק מתכוני שף לארוחה הזו, עם שם, שף, זמן וערכים
     await click(sheet(p).locator('[data-tab="chef"]'));
-    await sheet(p).locator('#sgpanel .chefbadge').waitFor({ timeout: 40000 });
-    ts = await tabState(p); assert.equal(ts[1].sel, 'true'); assert.ok(ts[1].on && !ts[0].on);
-    const chef1 = await dish(p);
-    const panel = sheet(p).locator('#sgpanel .sugg').first();
-    assert.ok(await panel.locator('.sitems li').count() >= 2, 'כמויות למנה שלי');
-    assert.match(await panel.locator('.tot').textContent(), /קק״ל.*חלבון.*פחמימה.*שומן/, 'ערכים תזונתיים');
-    assert.match(await panel.locator('.chefhd').textContent(), /דק׳ בסך הכול/, 'זמן הכנה');
-    assert.match(await panel.locator('.chefsrc').textContent(), /מקור:/, 'מקור');
-    const web = await panel.locator('.chefsrc a').count();
-    await click(panel.locator('details.recipe > summary'));
-    assert.ok(await panel.locator('.rsteps > li').count() >= 2, 'שלבי הכנה');
-    if (slot === 'lunch') { await sheet(p).locator('[data-addopt]').scrollIntoViewIfNeeded(); await p.screenshot({ path: path.join(SHOTS, 'v-chef.png') }); await panel.locator('.chefhd').scrollIntoViewIfNeeded(); await p.screenshot({ path: path.join(SHOTS, 'v-chef-top.png') }); }
-    // "הצע מתכון שף נוסף"
-    await click(sheet(p).locator('[data-chefmore]'));
-    await p.waitForFunction(c => { const d = document.querySelector('.sheet-wrap:last-child #sgpanel .dish'); return d && d.textContent.trim() !== c && !document.querySelector('.sheet-wrap:last-child [data-chefmore][disabled]'); }, chef1, { timeout: 40000 }).catch(() => {});
-    const chef2 = await dish(p);
-    // חזרה לרגיל — אותה הצעה אחרונה; חזרה לשף — אותו מתכון אחרון; היומן לא השתנה
+    await sheet(p).locator('.cheflist').waitFor();
+    ts = await tabState(p); assert.equal(ts[1].sel, 'true'); assert.ok(ts[1].on && !ts[0].on); assert.equal(ts[0].y, ts[1].y);
+    const list = await sheet(p).locator('.chefpick .cp-name').allTextContents();
+    assert.ok(list.length >= 1, `${slot}: יש מתכוני שף`);
+    const first = sheet(p).locator('.chefitem').first();
+    await click(first.locator('.cp-more > summary'));
+    assert.match(await first.locator('.tot').textContent(), /קק״ל.*חלבון.*פחמימה.*שומן/, 'ערכים תזונתיים');
+    assert.match(await first.locator('.chefsrc').textContent(), /מקור:/); assert.ok(await first.locator('.chefsrc a').count(), 'קישור למקור');
+    await click(first.locator('details.recipe > summary'));
+    assert.ok(await first.locator('.rsteps > li').count() >= 2, 'שלבי הכנה');
+    if (slot === 'lunch') { await sheet(p).locator('.cheflist').screenshot({ path: path.join(SHOTS, 'v-chef.png') }).catch(() => {}); }
+    // חזרה לרגיל — אותה הצעה; פתיחת פרטים לא רושמת ביומן
     await click(sheet(p).locator('[data-tab="reg"]')); assert.equal(await dish(p), reg2, 'חזרה להצעה הרגילה האחרונה');
-    await click(sheet(p).locator('[data-tab="chef"]')); assert.equal(await dish(p), chef2, 'חזרה למתכון השף האחרון');
-    assert.equal((await entries(p, slot)).length, 0, 'מעבר בין לשוניות לא רושם ביומן');
-    // בחירה: בארוחות זוגיות — מתכון השף, באחרות — ההצעה הרגילה
+    assert.equal((await entries(p, slot)).length, 0, 'מעבר בין לשוניות ופתיחת פרטים לא רושמים ביומן');
     const pickChef = n % 2 === 0;
-    if (!pickChef) await click(sheet(p).locator('[data-tab="reg"]'));
-    const picked = await dish(p);
-    await click(sheet(p).locator('[data-addopt]')); await p.waitForFunction(() => !document.querySelector('.sheet-wrap'));
+    let picked;
+    if (pickChef) { await click(sheet(p).locator('[data-tab="chef"]')); picked = (await sheet(p).locator('.chefpick .cp-name').first().textContent()).trim(); await click(sheet(p).locator('.chefpick').first()); }
+    else { picked = await dish(p); await click(sheet(p).locator('[data-addopt]')); }
+    await p.waitForFunction(() => !document.querySelector('.sheet-wrap'));
     const es = await entries(p, slot);
     assert.ok(es.length >= 2, 'נוסף לארוחה שממנה נפתח החלון');
     assert.equal(es.some(e => e.recipe?.startsWith('chef:')), pickChef, pickChef ? 'נוסף מתכון השף' : 'נוספה ההצעה הרגילה');
-    ok(`${slot}: רגיל "${reg1}" → "${reg2}"; שף (${web ? 'מהרשת' : 'מהמאגר'}) "${chef1}"${chef2 !== chef1 ? ` → "${chef2}"` : ''}; חזרה לשתיהן; נוסף: ${pickChef ? 'שף' : 'רגיל'} "${picked}"`);
+    ok(`${slot}: רגיל "${reg1}" → "${reg2}"; ${list.length} מתכוני שף ברשימה; חזרה לרגיל; נבחר: ${pickChef ? 'שף' : 'רגיל'} "${picked}"`);
     n++;
   }
   const ov = await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);

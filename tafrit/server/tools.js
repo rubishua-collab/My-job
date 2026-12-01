@@ -71,6 +71,19 @@ export function saveChefMeal(uid, input, cards, ctx = {}) {
   const rc = input.recipe || {};
   const url = normUrl(rc.source_url);
   if (!url) return { error: 'חסר source_url של עמוד המתכון המקורי.' };
+  if (!String(rc.chef_or_author || '').trim()) return { error: 'חסר מי חתום על המתכון (chef_or_author). בדוק בעמוד המקורי.' };
+  if (!(+rc.servings_in_source > 0) || !(rc.ingredients_in_source || []).length) return { error: 'חסרים מספר המנות במקור ורשימת המצרכים כפי שבמקור — שמור רק מתכון עם מספיק מידע.' };
+  // כבר בספרייה (מיובא או שנמצא קודם) — משתמשים ברשומה הקיימת, לא שומרים כפול
+  const existing = S.chefByUrl(uid, url);
+  if (existing) {
+    const s0 = (ctx.slot && resolveSlot(profile, ctx.slot)) || resolveSlot(profile, input.slot) || 'dinner';
+    const ents = S.entriesFor(uid, d, d); const bud = budgetForSlot({ profile, target: tgt, entries: ents, foods, slot: s0 });
+    const fc0 = familyContext({ entries: S.entriesFor(uid, addDays(d, -6), d), foods, date: d, slot: s0 });
+    const r0 = chefOption(existing, { foods, slot: s0, profile, ...fc0 }, bud);
+    if (r0.fail) return { saved: false, already_in_library: true, fits: false, reason: r0.fail, hint: 'המתכון כבר בספרייה אבל לא מתאים ליתרה — חפש מתכון אחר.' };
+    const card0 = mealCard(d, s0, profile, r0.option); cards?.push(card0);
+    return { saved: false, already_in_library: true, card_id: card0.id, totals: r0.option.totals, note: 'המתכון כבר היה בספרייה — הוצג מהרשומה הקיימת. אם ביקשו מתכון חדש, חפש עוד אחד.' };
+  }
   if (!ctx.fetched?.has(url)) return { error: `לא פתחת את עמוד המתכון ${url}. פתח אותו עם web_fetch, בדוק את המרכיבים ושיטת ההכנה, ורק אז קרא שוב לכלי הזה.` };
   // מיפוי מצרכים למאגר: food_id אם ידוע, אחרת החיפוש הראשון לפי food_query
   const mapping = [];
@@ -87,7 +100,8 @@ export function saveChefMeal(uid, input, cards, ctx = {}) {
     allergens: rc.allergens || [], kosher: rc.kosher, prepMin: rc.prep_minutes, cookMin: rc.cook_minutes,
     source: { type: 'web', url, title: rc.source_title, site: rc.source_site || hostOf(url), author: rc.chef_or_author },
     changes: rc.changes || [], ingredients, spices: rc.spices, tip: rc.chef_tip, request: input.request_summary,
-    steps: (rc.steps || []).map(x => ({ title: x.title, text: x.text, heat: x.heat, time: x.time, done: x.done, par: x.parallel })),
+    chef: rc.chef_or_author, serves: rc.servings_in_source, batch: rc.ingredients_in_source || [], mode: rc.batch_recipe ? 'batch' : 'plate', activeMin: rc.active_minutes, waitMin: rc.wait_minutes,
+    steps: (rc.steps || []).map(x => ({ title: x.title, text: x.text, heat: x.heat, time: x.time, done: x.done, par: x.parallel, wait: !!x.waiting })),
   };
   const entries = S.entriesFor(uid, d, d);
   const budget = budgetForSlot({ profile, target: tgt, entries, foods, slot: s });
@@ -195,7 +209,9 @@ export const TOOL_DEFS = [
       request_summary: { type: 'string', description: 'הבקשה במילים קצרות, למשל "אסייתי עם עוף, חצי שעה"' },
       recipe: { type: 'object', properties: {
         name: { type: 'string', description: 'שם המנה בעברית' }, cuisine: { type: 'string' }, flavor: { type: 'string', description: 'תיאור טעם קצר בעברית: מה מיוחד במנה (צריבה, רוטב, תיבול, מרקם)' },
-        source_url: { type: 'string', description: 'הקישור לעמוד המתכון המקורי שפתחת' }, source_title: { type: 'string' }, source_site: { type: 'string' }, chef_or_author: { type: 'string' },
+        source_url: { type: 'string', description: 'הקישור לעמוד המתכון המקורי שפתחת' }, source_title: { type: 'string' }, source_site: { type: 'string' }, chef_or_author: { type: 'string', description: 'מי חתום על המתכון בעמוד (שף, כותב או מטבח), בעברית' },
+        servings_in_source: { type: 'integer', description: 'כמה מנות המתכון במקור' }, ingredients_in_source: { type: 'array', items: { type: 'string' }, description: 'רשימת המצרכים והכמויות של כל המתכון כפי שבמקור, מתורגמת לעברית ("כמה להכין")' },
+        batch_recipe: { type: 'boolean', description: 'true אם מכינים את כל הכמות (תבנית, עוף שלם, הכנה מראש) ומחלקים' }, active_minutes: { type: 'integer', description: 'זמן עבודה' }, wait_minutes: { type: 'integer', description: 'זמן המתנה: השריה, מקרר, תפיחה' },
         changes: { type: 'array', items: { type: 'string' }, description: 'מה שינית מהמקור, בעברית קצרה (למשל "שמן: כף אחת במקום 3", "אורז במקום אטריות ביצים")' },
         prep_minutes: { type: 'integer' }, cook_minutes: { type: 'integer' }, method: { type: 'string', enum: ['pan', 'oven', 'grill', 'pot', 'wok', 'raw', 'fried'] }, sauce: { type: 'string' },
         protein_comp: { type: 'string', description: 'החלבון הראשי במונחי האפליקציה: chicken, thigh, chickenGround, turkeyPatty, schnitzel, leanBeef, steak, sirloin, beef, salmon, tilapia, dennis, seaBass, cod, tuna, egg, cottage, yogurt, tofu, lentils, chickpeas' },
@@ -207,9 +223,9 @@ export const TOOL_DEFS = [
           role: { type: 'string', enum: ['protein', 'carb', 'veg', 'fruit', 'fat', 'sauce', 'extra'] }, unit: { type: 'string' }, unit_grams: { type: 'number', description: 'למצרך שנספר ביחידות (ביצה 58, טורטייה 35, פיתה 100)' },
           raw_factor: { type: 'number', description: 'משקל מבושל ÷ משקל לפני בישול (אורז 3, פסטה 2.3, עוף 0.75, דג 0.8)' } }, required: ['name', 'grams', 'scale', 'role'], additionalProperties: false } },
         spices: { type: 'string' },
-        steps: { type: 'array', description: 'שלבים בעברית מהפעולה הראשונה ועד ההגשה. בטקסט אפשר [[n]] לכמות של מצרך n ו-[[n:raw]] למשקל לפני בישול.', items: { type: 'object', properties: { title: { type: 'string' }, text: { type: 'string' }, heat: { type: 'string', description: 'עוצמת אש או חום תנור' }, time: { type: 'string' }, done: { type: 'string', description: 'איך יודעים שאפשר להמשיך' }, parallel: { type: 'string', description: 'מה אפשר לעשות במקביל' } }, required: ['title', 'text', 'time', 'done'], additionalProperties: false } },
+        steps: { type: 'array', description: 'שלבים בעברית מהפעולה הראשונה ועד ההגשה. בטקסט אפשר [[n]] לכמות של מצרך n ו-[[n:raw]] למשקל לפני בישול.', items: { type: 'object', properties: { title: { type: 'string' }, text: { type: 'string' }, heat: { type: 'string', description: 'עוצמת אש או חום תנור' }, time: { type: 'string' }, done: { type: 'string', description: 'איך יודעים שאפשר להמשיך' }, parallel: { type: 'string', description: 'מה אפשר לעשות במקביל' }, waiting: { type: 'boolean', description: 'שלב המתנה (השריה, מקרר) ולא עבודה' } }, required: ['title', 'text', 'time', 'done'], additionalProperties: false } },
         chef_tip: { type: 'string', description: 'טיפ שף ספציפי למנה' },
-      }, required: ['name', 'flavor', 'source_url', 'ingredients', 'steps', 'chef_tip', 'changes', 'protein_kind'], additionalProperties: false },
+      }, required: ['name', 'flavor', 'source_url', 'chef_or_author', 'servings_in_source', 'ingredients_in_source', 'ingredients', 'steps', 'chef_tip', 'changes', 'protein_kind'], additionalProperties: false },
     }, required: ['recipe'], additionalProperties: false } },
   { name: 'search_food', description: 'חיפוש מזון במאגר (מאגר התזונה הלאומי, מוצרים אישיים ומתכונים). מחזיר ערכים ל-100 ג׳, מצב (יבש/מבושל/מסונן) ויחידות מידה.', input_schema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'], additionalProperties: false } },
   { name: 'portion', description: 'מחשב ערכים תזונתיים לכמות מסוימת של מזון מהמאגר, בגרמים או ביחידה (למשל "יחידה גדולה" לביצה L).', input_schema: { type: 'object', properties: { food_id: { type: 'string' }, grams: { type: 'number' }, unit: { type: 'string' }, qty: { type: 'number' } }, required: ['food_id'], additionalProperties: false } },

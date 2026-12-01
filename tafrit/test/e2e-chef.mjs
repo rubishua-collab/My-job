@@ -125,14 +125,14 @@ try {
   await click(p.locator('[data-meal="lunch"] [data-mact="suggest"]'));
   const sh = p.locator('.sheet-wrap').last(); await sh.locator('.sugg .dish').first().waitFor();
   assert.equal(await sh.locator('.sugg .chefbadge').count(), 0, 'בלשונית הרגילה — רק המאגר הרגיל');
-  await click(sh.locator('[data-tab="chef"]'));
-  await sh.locator('#sgpanel .chefsrc a').waitFor({ timeout: 30000 });
-  assert.match(await sh.locator('#sgpanel .chefsrc a').getAttribute('href'), /^https:\/\//);
+  await click(sh.locator('[data-tab="chef"]')); await sh.locator('.cheflist').waitFor();
+  await click(sh.locator('[data-discover]'));
+  await p.waitForFunction(() => document.querySelector('.sheet-wrap:last-child .chefitem.fresh'), null, { timeout: 30000 });
   await shot(p, '2-suggest-web');
-  await click(sh.locator('[data-addopt]')); await p.waitForFunction(() => !document.querySelector('.sheet-wrap'));
+  await click(sh.locator('.chefitem.fresh .chefpick')); await p.waitForFunction(() => !document.querySelector('.sheet-wrap'));
   const lunch = (await st(p)).entries.filter(e => e.date === T && e.meal === 'lunch');
   assert.ok(lunch.length && lunch.every(e => e.recipe?.startsWith('chef:')), 'מתכון הרשת נוסף לצהריים');
-  ok('"✨ הצע": לשונית "מתכוני שף" חיפשה ברשת, והמנה נוספה לצהריים');
+  ok('"✨ הצע": לשונית "מתכוני שף" → "גלה עוד" חיפש ברשת, ובהקשה המנה נוספה לצהריים');
 
   // 7. "בנה לי יום שלם": משאיר מה שנבחר/נאכל, משלים פנויות, עם מתכוני שף וכללי חלבון
   await click(p.locator('[data-act="day"]')); const ds = p.locator('.sheet-wrap').last(); await ds.locator('h3').first().waitFor();

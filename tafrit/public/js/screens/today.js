@@ -1,11 +1,11 @@
 // "היום שלי": סיכום, שקילת בוקר, שלוש פעולות, הארוחות עם תכננתי / אכלתי / ערוך כמות
 import { route, go } from '../app.js';
-import { D, refresh, profile, baseProfile, planOn, today, food, foodOf, targetOn, slots, entriesOn, dayDoc, dayTotals, recentComps, waterGoalMl, CUP_ML, chefLib, chefById, likedFoods } from '../data.js';
+import { D, refresh, profile, baseProfile, planOn, today, food, foodOf, targetOn, slots, entriesOn, dayDoc, dayTotals, recentComps, waterGoalMl, CUP_ML, chefLib, chefById, likedFoods, chefOnly } from '../data.js';
 import { TRAIN_BONUS, SLOT_ORDER } from '/shared/nutrition.js';
 import { save, del, get } from '../api.js';
 import { $, $$, esc, n0, n1, kg, toast, openSheet, meter, on, confirmSheet } from '../ui.js';
 import { nutrients, qtyText, unitsFor, STATE, isVegFruit } from '/shared/foods.js';
-import { suggestMeals, budgetForSlot, planDay, nextSlot, swapItem, swapCandidates, familyContext, PLANNER_SOURCES, SWAP_LABEL, sizeMeal, swapChoices, applySwap, substituteFood, famGroup, otherMeal, recipeContext, requiredGroups, mainBlockers, eatingProfileOf, dailyRuleGroups, DIETS } from '/shared/planner.js';
+import { chefOptions, suggestMeals, budgetForSlot, planDay, nextSlot, swapItem, swapCandidates, familyContext, PLANNER_SOURCES, SWAP_LABEL, sizeMeal, swapChoices, applySwap, substituteFood, famGroup, otherMeal, recipeContext, requiredGroups, mainBlockers, eatingProfileOf, dailyRuleGroups, DIETS } from '/shared/planner.js';
 import { COMPONENTS, componentsInText } from '/shared/catalog.js';
 import { dayBudget, afterMeal, isSuggestion, isReserved } from '/shared/daybook.js';
 import { addDays, dmy, hebDay, israelMinutes, savedAt } from '/shared/dates.js';
@@ -349,15 +349,16 @@ export function suggestionHtml(o, key, ui = {}, { addLabel = 'הוסף לתכנ�
     ${footer != null ? footer : `<div class="row" style="gap:8px">${swap ? `<button type="button" class="btn sm soft" data-other="${key}">🔄 הצע מנה אחרת</button>` : ''}<button class="btn block sm" style="flex:1" data-addopt="${key}">${addLabel}</button></div>`}</div>`;
 }
 /** מתכון שף בכרטיס: מטבח, זמן כולל, מקור (קישור למתכון המקורי או "מאגר תפריטי פרו") */
+export const chefTimeText = c => { const work = (c.prepMin || 0) + (c.cookMin || 0); return `⏱ ${work} דק׳${c.waitMin ? ` + ${c.waitMin >= 120 ? Math.round(c.waitMin / 60) + ' שעות' : c.waitMin + ' דק׳'} המתנה` : ''}`; };
 export function chefHeadHtml(o) {
-  const c = o.chef; const src = c.source || {};
-  const total = (c.prepMin || 0) + (c.cookMin || 0);
-  return `<div class="chefhd"><span class="chefbadge">👨‍🍳 מתכון שף${c.cuisine ? ` · ${esc(c.cuisine)}` : ''}</span>${total ? `<span class="tiny">⏱ ${total} דק׳ בסך הכול</span>` : ''}</div>
-    <div class="chefsrc small">${src.type === 'web' && src.url ? `מקור: <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.site || src.title || 'המתכון המקורי')}${src.author ? ` · ${esc(src.author)}` : ''} ↗</a>` : 'מקור: מאגר תפריטי פרו (לא מהרשת)'}</div>`;
+  const c = o.chef; const src = c.source || {}; const web = src.type === 'web';
+  return `<div class="chefhd"><span class="chefbadge">${web ? `👨‍🍳 ${esc(c.chefName || 'מתכון שף')}` : '🍳 מתכון הבית'}${c.cuisine ? ` · ${esc(c.cuisine)}` : ''}</span><span class="tiny">${chefTimeText(c)}</span></div>
+    <div class="chefsrc small">${web && src.url ? `מקור: <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.site || src.title || 'המתכון המקורי')}${src.author && src.author !== src.site ? ` · ${esc(src.author)}` : ''} ↗</a>` : 'מקור: מאגר תפריטי פרו (לא מהרשת)'}</div>
+    ${c.units ? `<div class="small"><b>בצלחת שלי:</b> ${esc(c.units)}</div>` : ''}`;
 }
 export function chefChangesHtml(o) {
-  const c = o.chef; const list = [...(c.changes || []), ...(c.swapped ? [] : (c.scaled || []).map(x => 'הותאם ליעד שלך — ' + x)), ...(o.chefSwaps || []).map(x => `החלפת: ${x.to} במקום ${x.from} (ההוראות נבנות מהפריטים שלך)`)];
-  return list.length ? `<div class="chefchg small"><b>מה שיניתי בגרסה שלך:</b><ul>${list.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '';
+  const c = o.chef; const list = [...(c.changes || []).filter(x => !/^ההתאמה שלי/.test(x)), ...(c.swapped ? [] : (c.scaled || []).map(x => 'הותאם ליעד שלך — ' + x)), ...(o.chefSwaps || []).map(x => `החלפת: ${x.to} במקום ${x.from} (ההוראות נבנות מהפריטים שלך)`)];
+  return `${c.mine?.length ? `<div class="chefmine small"><b>ההתאמה שלי:</b> ${c.mine.map(esc).join(' · ')}</div>` : ''}${list.length ? `<div class="chefchg small"><b>מה שיניתי בגרסה שלך:</b><ul>${list.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}`;
 }
 function choiceHtml(key, j, c, o) {
   const meal = `<span class="aft">הארוחה אחרי ההחלפה: ${macroLine(c.meal)}${c.meal.kcal !== o.totals.kcal ? ` — ${c.meal.kcal > o.totals.kcal ? 'עוד' : 'פחות'} ${Math.abs(c.meal.kcal - o.totals.kcal)} קק״ל` : ''}</span>`;
@@ -442,7 +443,7 @@ export async function addOption(date, slot, o, { replace, status, once } = {}) {
     replace = await confirmSheet('יש כבר תכנון לארוחה', `<p>בארוחה הזו כבר מתוכננים ${existing.length} פריטים. להחליף אותם בהצעה?</p>`, 'החלף', 'הוסף בנוסף');
   }
   if (replace) for (const x of existing) await del('/api/entries/' + x.id);
-  await save('POST', '/api/entries', { entries: o.items.map((i, k) => ({ date, meal: slot, foodId: i.foodId, grams: i.grams, unit: i.unit, qty: i.qty, comp: i.comp, status: status || 'planned', source: o.chef?.source?.type === 'web' || once ? 'chef' : 'suggestion', ...(o.templateId && o.templateId !== 'pantry' ? { recipe: o.templateId } : {}), ...(o.chef ? { label: i.name } : {}), ...(once ? { once } : {}), order: Date.now() + k })) });
+  await save('POST', '/api/entries', { entries: o.items.map((i, k) => ({ date, meal: slot, foodId: i.foodId, grams: i.grams, unit: i.unit, qty: i.qty, comp: i.comp, status: status || 'planned', source: once ? 'chef' : 'suggestion', ...(o.templateId && o.templateId !== 'pantry' ? { recipe: o.templateId } : {}), ...(o.chef ? { label: i.name } : {}), ...(once ? { once } : {}), order: Date.now() + k })) });
   await refresh();
 }
 
@@ -451,48 +452,70 @@ export async function addOption(date, slot, o, { replace, status, once } = {}) {
  * מוצגת הצעה אחת בכל פעם. מעבר בין הלשוניות הוא לעיון בלבד ושומר את ההצעה האחרונה בכל אחת; רק "הוסף לתכנון" (בשורה נפרדת) רושם ביומן.
  * לחיצה על הלשונית הרגילה כשהיא כבר פעילה = מנה אחרת מהמאגר.
  */
+/**
+ * "הצעות לארוחה": שתי לשוניות — "🔄 הצע מנה אחרת" (המאגר הרגיל, ברירת המחדל) ו"👨‍🍳 מתכוני שף".
+ * רגיל: הצעה אחת בכל פעם; לחיצה נוספת על הלשונית = מנה אחרת; "הוסף לתכנון" בשורה נפרדת.
+ * שף: רשימה מוכנה מיד (מתכונים אמיתיים של שפים שמתאימים לארוחה וליתרה); הקשה על כרטיס = בונה את הארוחה ומשבצת כ"מתוכננת".
+ * בסוף הרשימה: "גלה עוד מתכוני שף שמתאימים לי" — המלווה מחפש ברשת בעצמו (גם כשהשדה ריק).
+ */
 async function openSuggest(date, slot, done) {
-  await D.worldReady; // חלק מהרכיבים (קציצות הודו, בקר רזה, סינטה) מגיעים ממאגרי USDA/CoFID שנטענים ברקע
+  await D.worldReady; // חלק מהרכיבים מגיעים ממאגרי USDA/CoFID שנטענים ברקע
   const p = profile(date); const tgt = targetOn(date);
   if (!tgt) return toast('אין יעד יומי — סיים את השאלון');
   const label = () => slots(date).find(s => s.id === slot)?.label || '';
   let pantry = ''; let noCook = false; let b = null; let pk = null; let fc = null; let base = null; let lastMainNote = ''; let day = null;
   let tab = 'reg';
-  const cards = new Map(); // key → { opt, slot, seen } — "r0, r1…" מהמאגר, "c0, c1…" מתכוני שף
+  const opened = Date.now().toString(36);
+  const cards = new Map(); // key → { opt, slot, seen } — "r0…" מהמאגר, "c-<id>" מתכוני שף
   const reg = { keys: [], idx: 0, seq: 0 };
-  const chef = { keys: [], idx: 0, seq: 0, busy: false, msg: '', q: '', started: false, lib: null };
+  const chef = { keys: [], busy: false, msg: '', q: '', fresh: new Set(), adding: false };
   const s = openSheet({ title: `הצעות ל${label()}`, body: '<div id="sg"></div>' });
   const fmt = v => [['kcal', 'קק״ל'], ['protein', 'ג׳ חלבון'], ['carbs', 'ג׳ פחמימה'], ['fat', 'ג׳ שומן']].filter(([k]) => v[k] != null).map(([k, u]) => v[k] < -0.5 ? `<span class="over">חריגה ${n0(-v[k])} ${u}</span>` : `<b class="num">${n0(v[k])}</b> ${u}`).join(' · ');
   const afterLine = o => `<p class="after small" data-after>אם תאכל את הארוחה הזאת, יישארו לך היום: ${fmt(afterMeal(day, o.totals))}</p>`;
-  const curKey = () => { const t = tab === 'reg' ? reg : chef; return t.keys[t.idx] || null; };
   const tabsHtml = () => `<div class="stabs" role="tablist" aria-label="סוג ההצעה">
       <button type="button" role="tab" id="tab-reg" aria-controls="sgpanel" aria-selected="${tab === 'reg'}" class="${tab === 'reg' ? 'on' : ''}" data-tab="reg" ${tab === 'reg' ? 'aria-label="הצע מנה אחרת מהמאגר"' : ''}>🔄 הצע מנה אחרת</button>
       <button type="button" role="tab" id="tab-chef" aria-controls="sgpanel" aria-selected="${tab === 'chef'}" class="${tab === 'chef' ? 'on' : ''}" data-tab="chef">👨‍🍳 מתכוני שף</button></div>`;
-  const chefTools = () => tab !== 'chef' ? '' : `<form id="wf" class="row chefmore"><input class="in grow" id="wq" aria-label="מה בא לך? (לא חובה)" value="${esc(chef.q)}" placeholder="מה בא לך? (לא חובה)" ${chef.busy ? 'disabled' : ''}><button class="btn sm soft" data-chefmore ${chef.busy ? 'disabled' : ''}>${chef.busy ? 'מחפש…' : '➕ הצע מתכון שף נוסף'}</button></form>`;
   const addRow = key => `<div class="addrow"><button class="btn block" data-addopt="${key}">הוסף לתכנון ל${esc(label())}</button></div>`;
-  const footer = key => `${afterLine(cards.get(key).opt)}${tabsHtml()}${chefTools()}${addRow(key)}`;
+  // כרטיס שף ברשימה: כל הכרטיס הוא כפתור בחירה; "פרטים ואיך מכינים" — בנפרד, בלי להוסיף
+  const chefCard = key => {
+    const o = cards.get(key).opt; const c = o.chef;
+    return `<div class="chefitem${chef.fresh.has(c.id) ? ' fresh' : ''}" data-opt="${key}">
+      <button type="button" class="chefpick" data-pickchef="${key}" ${chef.adding ? 'disabled' : ''} aria-label="בחר ${esc(o.name)} ל${esc(label())}">
+        <span class="cp-name">${chef.fresh.has(c.id) ? '<span class="newtag">חדש</span> ' : ''}${esc(o.name)}</span>
+        <span class="cp-chef">👨‍🍳 ${esc(c.chefName || '')}${c.cuisine ? ` · ${esc(c.cuisine)}` : ''}</span>
+        <span class="cp-meta"><span>${chefTimeText(c)}</span><span><b class="num">${n0(o.totals.kcal)}</b> קק״ל</span><span><b class="num">${n0(o.totals.protein)}</b> ג׳ חלבון</span></span>
+        ${c.units ? `<span class="cp-units">בצלחת שלי: ${esc(c.units)}</span>` : ''}
+        <span class="cp-go">הקש כדי לבחור ←</span></button>
+      <details class="cp-more"><summary>פרטים ואיך מכינים</summary>${suggestionHtml(o, key, ui.get(key), { footer: '', swap: false })}</details></div>`;
+  };
   const draw = () => {
-    const key = curKey();
     const head = `<label class="field"><span>למשבצת</span><select class="in" id="sgslot">${slots(date).map(x => `<option value="${x.id}" ${x.id === slot ? 'selected' : ''}>${esc(x.label)} · ${x.time}</option>`).join('')}</select></label>
-      <div class="note" id="sgbud">נשאר לאכול היום: ${fmt(day.remain)}.${day.hasReserved ? ` מתוכם משוריין לארוחות ששמרת: <b class="num">${n0(day.reserved.kcal)}</b> קק״ל.` : ''} לארוחה הזו: כ-<b class="num" data-bk>${n0(b.kcal)}</b> קק״ל ו-<b class="num" data-bp>${n0(b.protein)}</b> ג׳ חלבון${b.open.length > 1 ? ` (נשאר מקום גם ל${b.open.filter(x => x !== slot).map(x => slots(date).find(y => y.id === x)?.label).filter(Boolean).join(', ')})` : ''}.</div>${lastMainNote && tab === 'reg' ? `<div class="note ok" style="margin-top:8px">${esc(lastMainNote)}</div>` : ''}
-      ${tab === 'reg' ? `<form id="pf" class="row" style="margin:10px 0"><input class="in grow" id="pt" aria-label="מה יש לי בבית" value="${esc(pantry)}" placeholder="יש לי בבית… (ביצים, קוטג׳, פיתה)"><button class="btn sm">מה אפשר?</button></form>
-      <label class="row small" style="gap:8px;margin-bottom:10px"><input type="checkbox" id="nc" ${noCook ? 'checked' : ''} style="width:22px;height:22px"> בלי לבשל</label>
-      ${pk ? `<p class="small">זיהיתי: ${pk.map(k => esc(COMPONENTS[k].name)).join(', ') || '—'}</p>` : ''}` : `<p class="small muted" style="margin:10px 0">מתכונים של שפים, מסעדות ואתרי בישול — רק כאלה שמתאימים ל${esc(label())}, לטעם שלך וליתרה של היום, עם כמויות למנה שלך, ערכים, זמן הכנה, שלבים וקישור למקור.</p>`}`;
-    const panel = key ? suggestionHtml(cards.get(key).opt, key, ui.get(key), { footer: footer(key) })
-      : `<div class="sugg">${tab === 'chef' ? `<div class="small" role="status" aria-live="polite">${chef.busy ? '<span class="spin" aria-hidden="true"></span> ' : ''}${esc(chef.msg || 'מחפש מתכוני שף…')}</div>` : '<div class="empty-state">לא מצאתי הצעה שמתאימה. נסה בלי סינון או הוסף מוצרים.</div>'}
-          ${tabsHtml()}${chefTools()}</div>`;
-    const pos = tab === 'chef' && chef.keys.length > 1 ? `<p class="tiny muted" style="text-align:center">מתכון ${chef.idx + 1} מתוך ${chef.keys.length} · ${chef.idx > 0 ? '<button type="button" class="linkbtn" data-chefprev>הקודם</button>' : ''}${chef.idx < chef.keys.length - 1 ? ' <button type="button" class="linkbtn" data-chefnext>הבא</button>' : ''}</p>` : '';
-    $('#sg', s.el).innerHTML = `${head}<div id="sgpanel" role="tabpanel" aria-labelledby="tab-${tab}">${panel}${pos}</div>
-      ${tab === 'reg' ? '<p class="tiny muted">"החלף חלבון" שומר את התוספות ומחשב כמות שנותנת חלבון דומה. "🔄 הצע מנה אחרת" מחליף את כל הארוחה במנה אחרת מהמאגר. מעבר בין הלשוניות לא משנה את היומן.</p>' : ''}`;
+      <div class="note" id="sgbud">נשאר לאכול היום: ${fmt(day.remain)}.${day.hasReserved ? ` מתוכם משוריין לארוחות ששמרת: <b class="num">${n0(day.reserved.kcal)}</b> קק״ל.` : ''} לארוחה הזו: כ-<b class="num" data-bk>${n0(b.kcal)}</b> קק״ל ו-<b class="num" data-bp>${n0(b.protein)}</b> ג׳ חלבון${b.open.length > 1 ? ` (נשאר מקום גם ל${b.open.filter(x => x !== slot).map(x => slots(date).find(y => y.id === x)?.label).filter(Boolean).join(', ')})` : ''}.</div>${lastMainNote && tab === 'reg' ? `<div class="note ok" style="margin-top:8px">${esc(lastMainNote)}</div>` : ''}`;
+    let panel;
+    if (tab === 'reg') {
+      const key = reg.keys[reg.idx];
+      panel = `<form id="pf" class="row" style="margin:10px 0"><input class="in grow" id="pt" aria-label="מה יש לי בבית" value="${esc(pantry)}" placeholder="יש לי בבית… (ביצים, קוטג׳, פיתה)"><button class="btn sm">מה אפשר?</button></form>
+        <label class="row small" style="gap:8px;margin-bottom:10px"><input type="checkbox" id="nc" ${noCook ? 'checked' : ''} style="width:22px;height:22px"> בלי לבשל</label>
+        ${pk ? `<p class="small">זיהיתי: ${pk.map(k => esc(COMPONENTS[k].name)).join(', ') || '—'}</p>` : ''}
+        ${key ? suggestionHtml(cards.get(key).opt, key, ui.get(key), { footer: `${afterLine(cards.get(key).opt)}${tabsHtml()}${addRow(key)}` }) : `<div class="sugg"><div class="empty-state">לא מצאתי הצעה שמתאימה. נסה בלי סינון או הוסף מוצרים.</div>${tabsHtml()}</div>`}
+        <p class="tiny muted">"החלף חלבון" שומר את התוספות ומחשב כמות שנותנת חלבון דומה. "🔄 הצע מנה אחרת" מחליף את כל הארוחה במנה אחרת מהמאגר. מעבר בין הלשוניות לא משנה את היומן.</p>`;
+    } else {
+      panel = `${tabsHtml()}
+        <p class="small muted" style="margin:10px 0 6px">מתכונים של שפים שמתאימים ל${esc(label())}, לטעם שלך וליתרה — הכמויות והערכים למנה שלך. הקשה על מתכון בונה את הארוחה ומשבצת אותה כ"מתוכננת".</p>
+        <div class="cheflist">${chef.keys.length ? chef.keys.map(chefCard).join('') : '<div class="empty-state">אין כרגע מתכון שף בספרייה שמתאים ליתרה של הארוחה הזו. אפשר לגלות עוד למטה.</div>'}</div>
+        <div class="discover"><form id="wf" class="row chefmore"><input class="in grow" id="wq" aria-label="משהו מסוים? (לא חובה)" value="${esc(chef.q)}" placeholder="משהו מסוים? (לא חובה)" ${chef.busy ? 'disabled' : ''}></form>
+          <button type="button" class="btn block soft" data-discover ${chef.busy ? 'disabled' : ''}>${chef.busy ? '<span class="spin" aria-hidden="true"></span> מחפש ברשת…' : '🔎 גלה עוד מתכוני שף שמתאימים לי'}</button>
+          <div class="small" role="status" aria-live="polite" style="margin-top:6px">${esc(chef.msg)}</div></div>`;
+    }
+    $('#sg', s.el).innerHTML = `${head}<div id="sgpanel" role="tabpanel" aria-labelledby="tab-${tab}">${panel}</div>`;
     if (tab === 'reg') {
       $('#pf', s.el).onsubmit = e => { e.preventDefault(); pantry = $('#pt', s.el).value.trim(); run(); };
       $('#nc', s.el).onchange = e => { noCook = e.target.checked; run(); };
-    }
-    const wf = $('#wf', s.el); if (wf) wf.onsubmit = e => { e.preventDefault(); chef.q = $('#wq', s.el).value.trim(); chefSearch(true); };
-    $('#sgslot', s.el).onchange = e => { slot = e.target.value; $('h2', s.el).textContent = `הצעות ל${label()}`; resetChef(); run(); if (tab === 'chef') chefSearch(false); };
+    } else $('#wf', s.el).onsubmit = e => { e.preventDefault(); discover(); };
+    $('#sgslot', s.el).onchange = e => { slot = e.target.value; $('h2', s.el).textContent = `הצעות ל${label()}`; run(); };
   };
   const ctxNow = () => {
-    const entries = entriesOn(date); // היומן העדכני — לא רושם כלום עד "הוסף לתכנון"
+    const entries = entriesOn(date); // היומן העדכני — לא רושם כלום עד שבוחרים
     day = dayBudget({ target: tgt, entries, foods: D.foods });
     b = budgetForSlot({ profile: p, target: tgt, entries, foods: D.foods, slot });
     pk = pantry ? componentsInText(pantry) : null;
@@ -507,54 +530,64 @@ async function openSuggest(date, slot, done) {
       lastMainNote = `עוד לא היה היום ${req.map(g => g === 'poultry' ? 'עוף' : g === 'fish' ? 'דג' : 'בקר').join(' או ')} — אלה ההצעות לארוחה העיקרית האחרונה.`;
     }
   };
-  // לשונית רגילה: המאגר הרגיל בלבד (בלי מתכוני שף)
+  // רשימת השף: כל המתכונים מהספרייה (מיובאים + שהמלווה גילה) שמתאימים לארוחה וליתרה, מותאמים למנה שלי
+  const buildChef = () => {
+    for (const k of chef.keys) { cards.delete(k); ui.delete(k); }
+    const opts = chefOptions({ ...base, pantry: null, noCook: false, chef: chefOnly() }, b);
+    const ordered = [...opts.filter(o => chef.fresh.has(o.chef.id)), ...opts.filter(o => !chef.fresh.has(o.chef.id))];
+    chef.keys = ordered.map(o => { const k = 'c-' + o.chef.id; cards.set(k, { opt: o, slot, seen: new Set() }); return k; });
+  };
   const run = () => {
     ctxNow();
     for (const k of reg.keys) { cards.delete(k); ui.delete(k); }
     reg.keys = []; reg.idx = 0;
     const opts = suggestMeals({ ...base, diverse: true }, b, 3);
     for (const o of opts) { const k = 'r' + (reg.seq++); cards.set(k, { opt: o, slot, seen: new Set() }); reg.keys.push(k); }
+    buildChef();
     draw();
   };
   const nextReg = () => {
-    const cur = cards.get(curKey());
+    const cur = cards.get(reg.keys[reg.idx]);
     if (reg.idx < reg.keys.length - 1) { reg.idx++; return draw(); }
     const seen = new Set(reg.keys.map(k => cards.get(k).opt.templateId));
-    let o = otherMeal({ ...base, avoidMethod: cur?.opt.method, avoidSauce: cur?.opt.sauce, ...(base.strict || !cur ? {} : keepGroup(cur.opt, [...fc.dayFams.keys()], p)) }, b, seen);
+    const o = otherMeal({ ...base, avoidMethod: cur?.opt.method, avoidSauce: cur?.opt.sauce, ...(base.strict || !cur ? {} : keepGroup(cur.opt, [...fc.dayFams.keys()], p)) }, b, seen);
     if (!o) { reg.idx = 0; toast('עברנו על כל המנות שמתאימות — מתחילים מההתחלה'); return draw(); }
     const k = 'r' + (reg.seq++); cards.set(k, { opt: o, slot, seen: new Set() }); reg.keys.push(k); reg.idx = reg.keys.length - 1; draw();
   };
-  // לשונית שף: מתכוני שף בלבד שמתאימים לארוחה, לטעם וליתרה — מהרשת (המלווה), ואם אין חיבור — מהמאגר של האפליקציה
-  const resetChef = () => { for (const k of chef.keys) { cards.delete(k); ui.delete(k); } Object.assign(chef, { keys: [], idx: 0, busy: false, msg: '', started: false, lib: null }); };
-  const addChef = o => { const k = 'c' + (chef.seq++); cards.set(k, { opt: o, slot, seen: new Set() }); chef.keys.push(k); chef.idx = chef.keys.length - 1; };
-  const libChef = () => { // מתכוני השף מהמאגר שעוד לא הוצגו
-    ctxNow();
-    const shown = new Set(chef.keys.map(k => cards.get(k).opt.templateId));
-    return suggestMeals({ ...base, pantry: null, noCook: false, diverse: true, chef: chefLib() }, b, 8).filter(o => o.chef && !shown.has(o.templateId));
-  };
-  const chefSearch = async more => {
+  // "גלה עוד": המלווה מנסח חיפוש לבד — לפי הארוחה, הטעם, המנות שכבר הוצעו והיתרה; שומר במאגר רק מתכון מלא
+  const discover = async () => {
     if (chef.busy) return;
-    chef.started = true;
+    chef.q = $('#wq', s.el)?.value.trim() || '';
     const ai = D.session.ai && (D.session.user?.aiConsent || (await (await import('./chat.js')).openAiConsent()));
-    if (!ai) { // בלי חיפוש ברשת: מתכון שף מהמאגר
-      const o = libChef()[0];
-      chef.msg = o ? 'החיפוש ברשת לא זמין או לא אושר — זה מתכון שף מהמאגר של האפליקציה.' : 'אין עוד מתכון שף במאגר שמתאים ליתרה של הארוחה הזו.';
-      if (o) addChef(o); return draw();
-    }
-    chef.busy = true; chef.msg = 'המלווה מחפש מתכוני שף ברשת ובודק את עמודי המתכון… זה יכול לקחת דקה-שתיים.'; draw();
+    if (!ai) { chef.msg = D.session.ai ? 'כדי לחפש ברשת צריך לאשר שליחה לספק ה-AI.' : 'החיפוש ברשת לא פעיל כרגע (אין חיבור ל-Claude). המתכונים ברשימה נשארים זמינים.'; return draw(); }
+    chef.busy = true; chef.msg = 'המלווה מנסח חיפוש לפי הארוחה, הטעם והיתרה שלך, פותח את עמודי המתכונים ובודק אותם… זה יכול לקחת דקה-שתיים.'; draw();
+    const before = new Set(chefOnly().map(r => r.id));
     try {
-      const r = await save('POST', '/api/chef/search', { slot, request: chef.q, other: more && chef.keys.length > 0 }, { quiet: true });
+      const r = await save('POST', '/api/chef/search', { slot, request: chef.q, discover: true, exclude: chefOnly().map(x => x.name).slice(0, 60) }, { quiet: true });
       await refresh(); ctxNow();
-      const got = (r.cards || []).filter(c => c.type === 'meal' && c.chef && c.slot === slot);
-      for (const c of got) addChef(c);
-      chef.msg = got.length ? '' : [r.notice, r.text].filter(Boolean).join(' ') || 'לא נמצא מתכון שף שמתאים ליתרה. אפשר לנסח בקשה אחרת.';
-      if (!got.length) { const o = libChef()[0]; if (o) { addChef(o); chef.msg = (chef.msg ? chef.msg + ' ' : '') + 'בינתיים — מתכון שף מהמאגר של האפליקציה.'; } }
-    } catch (e) {
-      chef.msg = 'החיפוש נכשל: ' + e.message + '.';
-      const o = libChef()[0]; if (o) { addChef(o); chef.msg += ' בינתיים — מתכון שף מהמאגר.'; }
-    }
+      const got = (r.cards || []).filter(c => c.type === 'meal' && c.chef?.id);
+      const added = got.filter(c => !before.has(c.chef.id)).map(c => c.chef.id);
+      for (const id of got.map(c => c.chef.id)) chef.fresh.add(id);
+      buildChef();
+      const shown = got.filter(c => chef.keys.includes('c-' + c.chef.id));
+      chef.msg = shown.length ? `${added.length ? 'נוסף לספרייה' : 'כבר היה בספרייה'}: ${shown.map(c => c.name).join(', ')} — למעלה ברשימה.` : ([r.notice, r.text].filter(Boolean).join(' ') || 'לא נמצא מתכון שמתאים ליתרה. אפשר לנסות שוב או לכתוב משהו מסוים.');
+    } catch (e) { chef.msg = 'החיפוש נכשל: ' + e.message; }
     chef.busy = false; draw();
-    requestAnimationFrame(() => s.el.querySelector('#sgpanel .dish')?.scrollIntoView({ block: 'start' }));
+    requestAnimationFrame(() => s.el.querySelector('.chefitem')?.scrollIntoView({ block: 'nearest' }));
+  };
+  // הקשה על מתכון שף: בונה את הארוחה ומשבצת אותה כ"מתוכננת" בארוחה שממנה נפתח החלון — פעם אחת בלבד
+  const pickChef = async key => {
+    if (chef.adding) return; chef.adding = true;
+    s.el.querySelectorAll('[data-pickchef]').forEach(x => { x.disabled = true; });
+    const o = cards.get(key).opt;
+    try {
+      const mine = entriesOn(date).filter(e => e.meal === slot && e.status !== 'eaten');
+      const own = mine.filter(e => !isSuggestion(e));
+      if (own.length && !(await confirmSheet('יש כבר תכנון לארוחה', `<p>ב${esc(label())} כבר שמרת ${own.length} פריטים. להחליף אותם ב"${esc(o.name)}"?</p>`, 'החלף', 'ביטול'))) { chef.adding = false; return draw(); }
+      for (const x of mine) await del('/api/entries/' + x.id);
+      await addOption(date, slot, o, { replace: false, once: `pick:${opened}:${slot}` });
+      s.close(); toast(`${o.name} — שובץ ב${label()} כמתוכנן. סמן "אכלתי" אחרי הארוחה`); done();
+    } catch (e) { chef.adding = false; toast(e.message); draw(); }
   };
   const ui = bindSwaps(s.el, cards, { date, redraw: draw, dayFams: () => fc.dayFams, other: () => null });
   on(s.el, '[data-tab]', 'click', (e, bt) => {
@@ -562,11 +595,10 @@ async function openSuggest(date, slot, done) {
     if (t === 'reg') { if (tab === 'reg') return nextReg(); tab = 'reg'; draw(); return $('#tab-reg', s.el)?.focus(); }
     if (tab === 'chef') return;
     tab = 'chef'; draw(); $('#tab-chef', s.el)?.focus();
-    if (!chef.started) chefSearch(false);
   });
-  on(s.el, '[data-chefprev]', 'click', () => { chef.idx = Math.max(0, chef.idx - 1); draw(); });
-  on(s.el, '[data-chefnext]', 'click', () => { chef.idx = Math.min(chef.keys.length - 1, chef.idx + 1); draw(); });
-  on(s.el, '[data-addopt]', 'click', async (e, bt) => { const c = cards.get(bt.dataset.addopt); await addOption(date, slot, c.opt); s.close(); toast(`נוסף ל${label()}. סמן "אכלתי" אחרי הארוחה`); done(); });
+  on(s.el, '[data-pickchef]', 'click', (e, bt) => pickChef(bt.dataset.pickchef));
+  on(s.el, '[data-discover]', 'click', () => discover());
+  on(s.el, '[data-addopt]', 'click', async (e, bt) => { const c = cards.get(bt.dataset.addopt); bt.disabled = true; await addOption(date, slot, c.opt); s.close(); toast(`נוסף ל${label()}. סמן "אכלתי" אחרי הארוחה`); done(); });
   run();
 }
 

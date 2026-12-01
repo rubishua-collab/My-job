@@ -1,5 +1,5 @@
 // מנוע ההמלצות: מרכיב ארוחות מתוך COMPONENTS/TEMPLATES, מחשב כמויות מעשיות מול המאגר, ומדרג לפי טעם, זמן, אלרגיות ומה שנשאר.
-import { fitChef, chefBlocked, scaleNotes } from './chef.js';
+import { fitChef, chefBlocked, scaleNotes, unitsTxt } from './chef.js';
 import { COMPONENTS, TEMPLATES, componentsInText, ALLERGENS } from './catalog.js';
 import { nutrients, sumNutrients, unitGrams, isVegFruit, fmtQty, unitsFor } from './foods.js';
 import { mealWeights } from './nutrition.js';
@@ -356,6 +356,12 @@ function chefCands(ctx, budget, filt, slotKey, pantry) {
   }
   return out;
 }
+/** כל מתכוני השף שמתאימים לארוחה וליתרה, מהטוב לפחות טוב (ללשונית "👨‍🍳 מתכוני שף") */
+export function chefOptions(ctx, budget) {
+  const filt = profileFilter(ctx.profile);
+  const slotKey = ctx.slot === 'night' ? 'snack' : ctx.slot;
+  return chefCands({ ...ctx, pantry: null, noCook: false }, budget, filt, slotKey, null).sort((a, b) => b.score - a.score).map(finalize);
+}
 /** הצעה אחת ממתכון שף מסוים (מתכון שהמלווה מצא עכשיו): { option } או { fail } */
 export function chefOption(r, ctx, budget) {
   const filt = profileFilter(ctx.profile);
@@ -443,7 +449,11 @@ function shapeItem({ comp, foodId, name, foodName, role, grams, unit, qty, appro
 }
 /** מה שהכרטיס צריך כדי להציג מתכון שף: מקור, מה שיניתי, טיפ, מטבח */
 export function chefMeta(r, items) {
-  return { id: r.id, cuisine: r.cuisine || null, source: r.source || { type: 'app' }, changes: r.changes || [], scaled: scaleNotes(items), tip: r.tip || null, prepMin: +r.prepMin || 0, cookMin: +r.cookMin || 0 };
+  const u0 = (r.ingredients || []).find(g => g.scale === 'u'); const ui = u0 && items.find(i => i.foodId === u0.foodId);
+  return { id: r.id, cuisine: r.cuisine || null, chefName: r.chef || r.source?.author || null, source: r.source || { type: 'app' }, changes: r.changes || [], scaled: scaleNotes(items), tip: r.tip || null,
+    prepMin: +r.activeMin || +r.prepMin || 0, cookMin: +r.cookMin || 0, waitMin: +r.waitMin || 0, mode: r.mode || 'plate', serves: r.serves || null, discovered: !!r.discovered || r.source?.discovered || false,
+    mine: items.filter(i => i.mine).map(i => `${i.name}: ${i.qty ? i.qty + ' ' + (i.unit || '') : i.grams + ' ג׳'}${i.why ? ' — ' + i.why : ''}`),
+    units: r.uniform && ui ? unitsTxt(r.uniform, Math.max(1, Math.round(ui.grams / u0.grams))) + ` מתוך תבנית של ${r.uniform.yield}` : null };
 }
 function finalize(c) {
   const t = c.totals; const tpl = c.tpl || TEMPLATES.find(x => x.id === c.templateId);

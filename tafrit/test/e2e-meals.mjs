@@ -119,6 +119,7 @@ try {
 
   // ---- הקטנה ביום מלא: שואל לאן להעביר ----
   await openToday(p2); // היום — 5 כרטיסים כי יש בהם אוכל
+  await p2.waitForFunction(() => document.querySelectorAll('[data-meal]').length === 5, null, { timeout: 5000 }).catch(() => {});
   assert.equal(await count(p2), 5, 'ארוחה עם אוכל נשארת מוצגת');
   const snack1Items = (await st(p2)).entries.filter(e => e.date === T && e.meal === 'snack1').map(e => e.id).sort();
   // מסמנים את הבוקר "אכלתי" ונועלים את הצהריים — הם חייבים להישמר
