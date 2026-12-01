@@ -406,7 +406,7 @@ function delEntrySheet(ctx, key) {
     try {
       const r = await save('POST', `/api/accounts/${ctx.a.id}/del-entry`, { key, opId }, { queue: false, label: 'מחיקת גבייה' });
       ctx.a.entries = (ctx.a.entries || []).filter(x => x._k !== key); if (r.version) ctx.a._version = r.version;
-      ctx.sel.delete(key); persist(ctx); s.close(); draw(ctx); SaveCtl.saved();
+      ctx.sel.delete(key); persist(ctx); s.close(); redraw(ctx); SaveCtl.saved();
       toast(`${e.n} (${fmt(num(e.a))} ₪) נמחק מהגבייה של ${dmy(ctx.a.date)}`);
     } catch (err) {
       SaveCtl.failed(); b.disabled = err.status === 409; b.textContent = 'מחק מהגבייה של היום';
@@ -419,7 +419,45 @@ function delEntrySheet(ctx, key) {
 // או ״נסה שוב״ אחרי תשובה שאבדה לא נרשמים פעמיים. בזמן השמירה השורה מציגה ״שומר…״ ורענון חי מחכה לסיומה,
 // כך שתשובה ישנה מהשרת לא מציירת מצב קודם מעל סימון חדש.
 const markBusy = (ctx) => !!ctx.mk && [...ctx.mk.values()].some(m => m.st === 'saving');
-function redraw(ctx) { const y = window.scrollY; draw(ctx); window.scrollTo(0, y); }
+// ---- שמירת המקום ברשימה אחרי פעולה (באייפון Safari אין ״עיגון גלילה״ אוטומטי) ----
+// לפני הציור מחדש נשמרים מזהה השורה (זו שלחצו עליה, או הראשונה שגלויה מתחת לשורת החיפוש) והגובה שלה במסך;
+// אחרי הציור — ועם כל שינוי גובה של התוכן עד שהלוחות שמעל הרשימה סיימו להיטען — השורה מוחזרת בדיוק לאותו גובה,
+// לפני שהמסך מצויר (ResizeObserver), כך שאין קפיצה אפילו לרגע. שורה שנמחקה / יצאה מהסינון — הבאה אחריה תופסת את מקומה;
+// אם הייתה האחרונה — הקודמת נשארת גלויה. גלילה של המשתמש (מגע / גלגלת / מקלדת) משחררת את העיגון מיד.
+let AKEY = null, HOLD = null, SKIP = null;
+// גלילה של המשתמש: משחררים את העיגון; השורה שבשמירה עלולה לזוז ברשימה (למשל ״לעבור״) — לא עוגנים אליה אלא למה שהמשתמש רואה
+const releaseAnchor = () => { if (AKEY) SKIP = AKEY.key; AKEY = null; HOLD = null; };
+['touchmove', 'wheel'].forEach(ev => window.addEventListener(ev, releaseAnchor, { passive: true }));
+window.addEventListener('keydown', (e) => { if (['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End', ' '].includes(e.key) && !e.target.closest?.('input,textarea,select')) releaseAnchor(); });
+document.addEventListener('pointerdown', (e) => { const r = e.target.closest?.('.li[data-key]'); if (r) { AKEY = { key: r.dataset.key, at: Date.now() }; SKIP = null; } else if (!e.target.closest?.('#sheet')) AKEY = null; }, true);
+function anchorCapture(ctx) {
+  const rows = [...ctx.view.querySelectorAll('.li[data-key]')]; if (!rows.length) return null;
+  let el = AKEY && Date.now() - AKEY.at < 120000 ? rows.find(r => r.dataset.key === AKEY.key) : null;
+  if (el) { const rc = el.getBoundingClientRect(); if (rc.bottom < 0 || rc.top > innerHeight) el = null; } // השורה שנלחצה כבר לא במסך — עוגנים לגלוי
+  if (!el) { const sb = ctx.view.querySelector('.search'); const top = sb ? Math.max(0, sb.getBoundingClientRect().bottom) : 0; el = rows.find(r => r.dataset.key !== SKIP && r.getBoundingClientRect().bottom > top + 4); }
+  if (!el) return null;
+  const i = rows.indexOf(el);
+  return { key: el.dataset.key, top: el.getBoundingClientRect().top, next: rows.slice(i + 1).map(r => r.dataset.key), prev: rows.slice(0, i).reverse().map(r => r.dataset.key) };
+}
+function anchorApply(ctx, A) {
+  if (!A || !ctx.view.isConnected) return;
+  const q = (k) => ctx.view.querySelector(`.li[data-key="${window.CSS.escape(k)}"]`);
+  let el = q(A.key);
+  if (!el) for (const k of A.next) { el = q(k); if (el) break; }
+  if (!el) { for (const k of A.prev) { const p = q(k); if (p) { const d = p.getBoundingClientRect().bottom - A.top; if (Math.abs(d) > 0.5) window.scrollBy(0, d); return; } } return; }
+  const d = el.getBoundingClientRect().top - A.top; if (Math.abs(d) > 0.5) window.scrollBy(0, d);
+}
+function redraw(ctx) {
+  const A = anchorCapture(ctx); draw(ctx); anchorApply(ctx, A);
+  HOLD = A ? { ctx, A, until: Date.now() + 4000, n: 0 } : null;
+  if (!ctx.ro && window.ResizeObserver) ctx.ro = new ResizeObserver(() => {
+    const H = HOLD; if (!H || H.ctx !== ctx || Date.now() > H.until) return;
+    if (document.querySelector('#sheet:not([hidden])')) return; // חלון פתוח — הרשימה מתחתיו לא משתנה; לא נוגעים בגלילה
+    if (++H.n > 12) { HOLD = null; return; } // הגנה מלולאה (תוכן שמשנה גובה בעקבות הגלילה) — משחררים
+    anchorApply(ctx, H.A);
+  });
+  if (ctx.ro && !ctx.roOn) { ctx.ro.observe(ctx.view); ctx.roOn = true; }
+}
 // טעינה מחדש מהשרת: רק התשובה האחרונה, ורק אם היא לא ישנה ממה שכבר מוצג
 async function freshLoad(ctx, force = false) {
   const my = ctx.loadSeq = (ctx.loadSeq || 0) + 1;
@@ -590,6 +628,7 @@ function focusInline(ctx) {
   if (f === 't' && el.showPicker && !ctx.edit.picked) { ctx.edit.picked = true; try { el.showPicker(); } catch { /* */ } }
   // השדה הפתוח צריך להיות גלוי: מתחת לשורת החיפוש הדביקה ומעל סרגל הלשוניות (פס הוואטסאפ מוסתר בזמן עריכה)
   const top = (($('.search', ctx.view) || box).getBoundingClientRect().bottom || 0) + 8, bottom = innerHeight - 90, rc = box.getBoundingClientRect();
+  if (rc.bottom > bottom || rc.top < top) HOLD = null;
   if (rc.bottom > bottom) window.scrollBy(0, Math.min(rc.bottom - bottom, rc.top - top)); else if (rc.top < top) window.scrollBy(0, rc.top - top);
 }
 async function saveInline(ctx) {
@@ -656,7 +695,7 @@ async function assignSheet(ctx, key) {
       if (row) { row.c = r.entry.c; row.ca = r.entry.ca; }
       if (r.version > ctx.a._version) ctx.a._version = r.version;
       if (ctx.coll && collKey(ctx.coll) !== collKey(r.entry.c)) { ctx.coll = r.entry.c; persist(ctx); } // סינון לפי גובה אחר — עוברים לסינון של הגובה החדש כדי שהכרטיס יישאר במסך
-      s.close(); draw(ctx); SaveCtl.saved();
+      s.close(); redraw(ctx); SaveCtl.saved();
       const el = ctx.view.querySelector(`[data-key="${CSS.escape(key)}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400); }
       toast(`${e.n} שויך לגובה ${r.entry.c}`);
     } catch (err) {

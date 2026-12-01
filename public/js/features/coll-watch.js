@@ -110,6 +110,7 @@ accountPanel('work', () => '', (ctx) => {
   let box = ctx.view.querySelector('#cev-card');
   if (!box) { box = document.createElement('div'); box.className = 'card cev-card no-print'; box.id = 'cev-card'; box.innerHTML = '<div class="cev-main"></div><div class="cev-push" id="cev-push"></div>'; const k = ctx.view.querySelector('.kpis'); (k || ctx.view.firstElementChild).insertAdjacentElement(k ? 'beforebegin' : 'afterend', box); pushBox(box.querySelector('#cev-push')); }
   const main = box.querySelector('.cev-main');
+  const st0 = ctx.cev || (ctx.cev = { all: false }); if (!main.innerHTML && st0.html) main.innerHTML = st0.html; if (st0.L) rowMarks(ctx.view, st0.L); // אחרי ציור מחדש — אותו תוכן מיד (בלי שהלוח יתכווץ ויגדל ויזיז את הרשימה)
   const st = ctx.cev || (ctx.cev = { all: false });
   const load = async () => {
     if (!box.isConnected) { panels.delete(load); return; }
@@ -117,6 +118,7 @@ accountPanel('work', () => '', (ctx) => {
     const L = r.items || [], shown = st.all ? L : L.filter((x, i) => !x.seen || i < 8);
     main.innerHTML = `<div class="row sp"><h2>עדכוני גובים <span class="cev-n${r.unseen ? '' : ' z'}" aria-label="${r.unseen} עדכונים שטרם נבדקו">${r.unseen}</span></h2><span class="small muted">${r.unseen ? 'טרם נבדקו' : 'הכול נבדק'}</span></div>
       ${L.length ? `<div class="cev-list">${shown.map(itemHTML).join('')}</div>${L.length > shown.length ? `<button class="btn plain sm" type="button" data-call>הצג את כל ${L.length} העדכונים</button>` : ''}` : '<div class="small muted">אין עדיין עדכונים מדפי הגבייה של הגובים ברשימה הזו.</div>'}`;
+    st.html = main.innerHTML; st.L = L;
     rowMarks(ctx.view, L);
     // נפתח מהתראה: מדגישים את העדכון המדויק
     const ev = new URLSearchParams((location.hash.split('?')[1] || '')).get('ev');
@@ -188,11 +190,13 @@ async function subscribe() {
 let synced = false;
 setInterval(async () => { if (synced || !fin() || !supported() || Notification.permission !== 'granted') return; synced = true; try { if (await curSub()) await subscribe(); } catch { /* */ } }, 1500);
 
+let PUSH_HEAD = '';
 function pushBox(el) {
   let msg = '', busyP = false, open = false;
   // שורה מקופלת בגובה קבוע (לא מזיזה את הרשימה כשהמצב נטען); לחיצה — פותחת את מצב ההרשאה והכפתורים
   el.innerHTML = '<div class="row sp cev-ph"><b>התראות גובים בטלפון</b><span class="cev-pst small muted">…</span><button class="btn plain sm" type="button" data-pexp aria-expanded="false">הגדרות התראות</button></div><div class="cev-pbody" hidden></div>';
   const head = el.querySelector('.cev-pst'), body = el.querySelector('.cev-pbody');
+  if (PUSH_HEAD) head.innerHTML = PUSH_HEAD; // אחרי ציור מחדש — אותו מצב מיד (בלי שינוי גובה עד שהמצב נטען)
   const yes = (v, a, b) => `<span class="${v ? 'y' : 'n'}">${v ? a : b}</span>`;
   const draw = async () => {
     if (!el.isConnected) return;
@@ -200,7 +204,7 @@ function pushBox(el) {
     const sub = await curSub();
     let srv = null; try { srv = await get('/api/push/status' + (sub ? '?endpoint=' + encodeURIComponent(sub.endpoint) : '')); } catch { /* */ }
     const on = !!(sub && srv && srv.here && perm === 'granted');
-    head.innerHTML = `<span class="pill ${on ? 'ok' : 'warn'}">${on ? 'פועלות במכשיר הזה' : 'כבויות במכשיר הזה'}</span>`;
+    head.innerHTML = PUSH_HEAD = `<span class="pill ${on ? 'ok' : 'warn'}">${on ? 'פועלות במכשיר הזה' : 'כבויות במכשיר הזה'}</span>`;
     el.querySelector('[data-pexp]').setAttribute('aria-expanded', String(open)); body.hidden = !open;
     if (!open) return;
     const permT = perm === 'granted' ? yes(true, 'אושרה') : perm === 'denied' ? yes(false, '', 'נחסמה') : perm === 'default' ? '<span>טרם אושרה</span>' : yes(false, '', 'לא נתמכת במכשיר הזה');
