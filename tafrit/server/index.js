@@ -10,6 +10,7 @@ import * as A from './auth.js';
 import { db, once, chatList, chatClear, docHistory, audit, auditList, countDocs, kvGet, now, KEY_SOURCE } from './db.js';
 import { readLabel, chat, aiEnabled, MODEL } from './ai.js';
 import { usdaSearch } from './usda.js';
+import * as T from './tools.js';
 import { mailEnabled, mailDev, devOutbox } from './mail.js';
 import { scheduleBackups, createBackup, legacyPending } from './backup.js';
 import { isISO } from '../shared/dates.js';
@@ -151,6 +152,20 @@ route('GET', '/api/usda/search', (req, res, { q }) => usdaSearch(q.get('q') || '
 route('GET', '/api/chat', (req, res, { user }) => chatList(user.id, 200));
 route('DELETE', '/api/chat', (req, res, { user }) => { chatClear(user.id); return { ok: true }; });
 route('POST', '/api/chat', async (req, res, { user, body }) => { A.rateLimit('chat:' + user.id, 60, 3600e3); return chat(user, body.message); });
+// "חפש לי מתכון שף ברשת" מתוך "הצע" / "בנה לי יום שלם": אותו מלווה, עם בקשה ממוקדת לארוחה. בלי AI — מתכוני השף מהמאגר
+route('POST', '/api/chef/search', async (req, res, { user, body }) => {
+  A.rateLimit('chef:' + user.id, 30, 3600e3);
+  const slot = ['breakfast', 'snack1', 'lunch', 'snack', 'dinner', 'night'].includes(body.slot) ? body.slot : null;
+  const LBL = { breakfast: 'ארוחת בוקר', snack1: 'ארוחת ביניים', lunch: 'ארוחת צהריים', snack: 'ארוחת ביניים', dinner: 'ארוחת ערב', night: 'ארוחת לילה' };
+  const want = String(body.request || '').trim().slice(0, 300);
+  const msg = `מצא לי מתכון ברמת שף ל${LBL[slot] || 'ארוחה הבאה'} שמתאים למה שנשאר לי היום${want ? `: ${want}` : ''}.${slot ? ` (slot=${slot})` : ''}${body.other ? ' תציע משהו אחר — שונה בטעם או בשיטת ההכנה ממה שהצעת.' : ''}`;
+  if (!aiEnabled() || !user.ai_consent_at) {
+    const cards = []; const r = T.suggestMeal(user.id, { slot }, cards);
+    return { mode: 'basic', notice: aiEnabled() ? 'חיפוש ברשת דורש אישור שליחה לספק AI (עוד ← החשבון שלי). בינתיים — מתכוני שף מהמאגר של האפליקציה.' : 'החיפוש ברשת לא זמין כרגע. אלה מתכוני שף מהמאגר של האפליקציה.', text: r.error || '', cards };
+  }
+  return chat(user, msg, { chef: true });
+});
+route('DELETE', '/api/chef/:id', (req, res, { user, params }) => S.deleteChef(user.id, params.id));
 route('GET', '/api/export', (req, res, { user }) => S.exportAll(user.id));
 route('POST', '/api/import', (req, res, { user, body }) => S.importAll(user.id, body));
 
@@ -214,4 +229,5 @@ const server = http.createServer(async (req, res) => {
   }
 });
 if (PROD) scheduleBackups();
+server.requestTimeout = 10 * 60e3; // חיפוש מתכון שף ברשת (חיפוש + קריאת עמודים) יכול לקחת כמה דקות
 server.listen(PORT, () => console.log(`תפריטי פרו פועל על פורט ${PORT} (AI: ${aiEnabled() ? MODEL : 'מצב בסיסי'}, דוא״ל: ${mailEnabled() ? 'פעיל' : 'לא מוגדר'}, מפתח הצפנה: ${KEY_SOURCE})`));

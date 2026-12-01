@@ -1,6 +1,6 @@
 // "מלווה התזונה שלי": Claude עם כלים. החשבון נעשה בכלים (tools.js) מול המאגר; המודל מנסח ומחליט מה לשאול.
 import Anthropic from '@anthropic-ai/sdk';
-import { TOOL_DEFS, runTool, localReply } from './tools.js';
+import { TOOL_DEFS, runTool, localReply, normUrl } from './tools.js';
 import { chatAppend, chatList } from './db.js';
 import { israelDate, israelTime, hebDay } from '../shared/dates.js';
 
@@ -23,12 +23,31 @@ const SYSTEM = `אתה "מלווה התזונה שלי" באפליקציה "תפ
 - כשאתה מסביר על מה מבוססת המלצה, קרא ל-get_sources עם המקורות הרלוונטיים, והבחן במפורש בין ממצא מחקרי (מקור, שנה) לבין החלטת תוכנה של האפליקציה (למשל כמה שקילות נדרשות כדי להציג מגמה).
 - המטרה הפעילה מופיעה ב-get_status (active_plan). התייחס אליה, ובסיכום השבועי השווה בין מגמת ממוצעי המשקל לבין המטרה. כל שינוי יעד או תוכנית מוצג למשתמש לאישור במסכים — אל תכריז שהיעד שונה.
 - אל תבקש ואל תציין פרטים מזהים (שם, דוא״ל, טלפון). אין לך גישה לנתונים של משתמשים אחרים.
+- מתכוני שף: כשמבקשים מתכון, "ברמת שף", מנה מסוימת או "בא לי משהו…" — קודם get_status (מטרה פעילה, יעדים, מה נאכל, ארוחות פתוחות, זמן הכנה, העדפות ומגבלות, הארוחות הקבועות שהמשתמש אוהב). אחר כך web_search בעברית ובאנגלית, ותן עדיפות למתכונים של שפים מוכרים, מסעדות, בתי ספר לבישול ואתרי קולינריה עם מטבח מבחן (למשל Serious Eats, Bon Appétit, NYT Cooking, BBC Good Food, America's Test Kitchen, Food52, Epicurious, ספרי ואתרי שפים ישראלים). הימנע מחוות תוכן, פינטרסט ורשתות חברתיות. בשאילתות חיפוש כתוב רק את המנה והסגנון — אף פעם לא פרטים על המשתמש.
+- פתח את עמוד המתכון עם web_fetch ובדוק את המרכיבים ושיטת ההכנה לפני שאתה מציע. בחר מנה שבאמת מתחשק להכין: משהו שעושה אותה מיוחדת (צריבה, רוטב, תיבול, מרקמים, הגשה) ושאפשר לבצע בבית בזמן שיש למשתמש. השראה: ישראלי, לבנטיני, איטלקי, צרפתי, יפני, תאילנדי, מקסיקני, מרוקאי — גם לבוקר ולביניים.
+- התאם את המתכון: לפרופיל (כשרות, אלרגיות, הימנעויות, סוג תזונה), לזמן ההכנה, ולמנה אחת. שמור על הטעם — תקן שמן ותוספות, לא את מה שעושה את המנה. ואז קרא ל-save_chef_meal עם כל המצרכים שנאכלים (כולל שמן ורטבים), שלבים בעברית כמו בספר בישול (פעולה, זמן, איך יודעים שאפשר להמשיך) וטיפ שף ספציפי. אם הכלי מחזיר fits=false — בחר מתכון אחר; אל תקטין מנה עד שהיא לא משביעה.
+- בכל יום לפחות ארוחה אחת עם עוף, דג או בקר; גוון בין מקורות החלבון ואל תציע ביצים פעמיים באותו יום (ראה מה כבר יש ב-get_status). "תציע משהו אחר" = מנה שונה בטעם או בשיטת ההכנה מזו שהצעת.
+- אם החיפוש ברשת לא זמין או לא מצאת מתכון מתאים — קרא ל-suggest_meal (יש בו מתכוני שף ממאגר האפליקציה) ואמור שהמקור הוא המאגר.
+- אחרי save_chef_meal: 2–4 משפטים — למה המנה מתאימה לו עכשיו (קלוריות וחלבון מהכלי מול מה שנשאר), ומה שינית מהמקור. הכרטיס כבר מציג את המצרכים, הקישור והשלבים.
 - במחלת כליה, הפרעת אכילה, הריון, סוכרת עם תרופות או כל הנחיה רפואית — אל תשנה יעדים; הפנה לדיאטן/רופא ועבוד לפי היעדים שהוזנו.`;
 
-const MAX_STEPS = 8;
+const MAX_STEPS = 18;
+// חיפוש מתכונים ברשת: כלי השרת של Anthropic (החיפוש והקריאה רצים אצלם). מוגבל במספר פעולות לכל תשובה
+const WEB_TOOLS = [
+  { type: 'web_search_20260209', name: 'web_search', max_uses: 6, user_location: { type: 'approximate', country: 'IL', timezone: 'Asia/Jerusalem' }, blocked_domains: ['pinterest.com', 'facebook.com', 'instagram.com', 'tiktok.com'] },
+  { type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 5, max_content_tokens: 30000 },
+];
+const CHEF_RE = /מתכון|שף|רמת שף|בא לי|מתחשק|תמצא|חפש|תציע משהו אחר|משהו אחר/;
+/** הקישורים שהמלווה באמת פתח (web_fetch) — רק מהם מותר לשמור מתכון */
+function collectFetched(content, set) {
+  for (const b of content || []) {
+    if (b.type === 'server_tool_use' && b.name === 'web_fetch' && b.input?.url) { const u = normUrl(b.input.url); if (u) set.add(u); }
+    if (b.type === 'web_fetch_tool_result' && b.content?.url) { const u = normUrl(b.content.url); if (u) set.add(u); }
+  }
+}
 
 /** שיחה אחת: הודעת משתמש → תשובה + כרטיסים. היסטוריית הצ׳אט נשמרת ב-DB. */
-export async function chat(user, message) {
+export async function chat(user, message, { chef = false } = {}) {
   const uid = user.id;
   const text = String(message || '').trim().slice(0, 2000);
   if (!text) throw Object.assign(new Error('הודעה ריקה'), { status: 400 });
@@ -47,24 +66,30 @@ export async function chat(user, message) {
   const messages = [...merge(hist), { role: 'user', content: `${text}\n\n(עכשיו: ${hebDay(israelDate())} ${israelDate()} ${israelTime()} שעון ישראל)` }];
   if (messages.length > 1 && messages[messages.length - 2].role === 'user') messages.splice(messages.length - 2, 1);
   let finalText = '';
+  const fetched = new Set(); let webUsed = false;
+  const wantChef = chef || CHEF_RE.test(text);
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
       const res = await getClient().beta.messages.create({
         model: MODEL, max_tokens: 16000,
         betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
-        output_config: { effort: 'low' },
+        output_config: { effort: wantChef ? 'medium' : 'low' },
         system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
-        tools: TOOL_DEFS,
+        tools: [...TOOL_DEFS, ...WEB_TOOLS],
         messages,
       });
       if (res.stop_reason === 'refusal') { finalText = 'אני לא יכול לעזור בבקשה הזו. אפשר לשאול על ארוחות, שקילות או היעדים שלך.'; break; }
       messages.push({ role: 'assistant', content: res.content });
+      collectFetched(res.content, fetched);
+      if (res.content.some(b => b.type === 'server_tool_use')) webUsed = true;
+      // החיפוש בצד השרת הגיע למגבלת סבבים — שולחים שוב כמו שהוא, והוא ממשיך מאותה נקודה
+      if (res.stop_reason === 'pause_turn') continue;
       const uses = res.content.filter(b => b.type === 'tool_use');
       const texts = res.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
       if (res.stop_reason !== 'tool_use' || !uses.length) { finalText = texts; break; }
       const results = uses.map(u => {
         let out; let isErr = false;
-        try { out = runTool(uid, u.name, u.input || {}, cards); } catch (e) { out = { error: e.message }; isErr = true; }
+        try { out = runTool(uid, u.name, u.input || {}, cards, { fetched }); } catch (e) { out = { error: e.message }; isErr = true; }
         return { type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out), ...(isErr ? { is_error: true } : {}) };
       });
       messages.push({ role: 'user', content: results });
@@ -77,7 +102,7 @@ export async function chat(user, message) {
     chatAppend(uid, 'assistant', reply);
     return reply;
   }
-  const reply = { text: finalText || 'הנה מה שמצאתי:', cards: dedupe(cards), mode: 'ai' };
+  const reply = { text: finalText || 'הנה מה שמצאתי:', cards: dedupe(cards), mode: 'ai', ...(webUsed ? { web: true } : {}) };
   chatAppend(uid, 'assistant', reply);
   return reply;
 }

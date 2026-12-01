@@ -48,6 +48,9 @@ export function recipeHtml(r, key, { editable = false, notes = '', slot = '' } =
       <ol class="rsteps">${r.steps.map(s => `<li><b class="st-t">${esc(s.title)}</b><p>${esc(s.text)}</p>
         ${s.heat || s.time || s.done ? `<div class="rchips">${s.heat ? `<span>🔥 ${esc(s.heat)}</span>` : ''}${s.time ? `<span>⏱ ${esc(s.time)}</span>` : ''}${s.done ? `<span>✔ מוכן כש: ${esc(s.done)}</span>` : ''}</div>` : ''}
         ${s.par ? `<div class="rpar">↔ ${esc(s.par)}</div>` : ''}</li>`).join('')}</ol>
+      ${r.tip ? `<div class="note ok cheftip"><b>👨‍🍳 טיפ שף:</b> ${esc(r.tip)}</div>` : ''}
+      ${r.chefChanged ? `<p class="tiny muted">החלפת מצרך במתכון "${esc(r.chefChanged)}", ולכן ההוראות כאן נבנו מהפריטים שבצלחת שלך.</p>` : ''}
+      ${r.source?.type === 'web' && r.source.url ? `<p class="small">המתכון המקורי: <a href="${esc(r.source.url)}" target="_blank" rel="noopener noreferrer">${esc(r.source.site || r.source.title || 'קישור')} ↗</a></p>` : ''}
       ${editable ? `<label class="small" for="${id}-n"><b>ההערות שלי למתכון</b></label>
         <textarea class="in" id="${id}-n" data-rnotes="${esc(slot)}" rows="2" maxlength="2000" placeholder="למשל: פחות חריף, 5 דקות יותר בתנור">${esc(notes)}</textarea>
         <button type="button" class="btn xs soft" data-rnsave="${esc(slot)}" style="margin-top:6px">שמור הערות</button>` : ''}

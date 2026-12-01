@@ -2,13 +2,14 @@
 import * as S from './store.js';
 import { israelDate, israelMinutes, addDays, weekStart, dmy, hebDay } from '../shared/dates.js';
 import { mealWeights, mealSlots, GOALS } from '../shared/nutrition.js';
-import { suggestMeals, budgetForSlot, nextSlot, familyContext } from '../shared/planner.js';
+import { suggestMeals, budgetForSlot, nextSlot, familyContext, recipeContext, chefOption } from '../shared/planner.js';
 import { componentsInText, COMPONENTS, COMMON_IDS } from '../shared/catalog.js';
 import { nutrients, unitsFor, unitGrams, STATE, SRC_LABEL } from '../shared/foods.js';
 import { recentWeeks, parseWeightText } from '../shared/weights.js';
 import { weeklyReview } from '../shared/adjust.js';
 import { SOURCES, sourcesFor } from '../shared/sources.js';
 import { newId, listDocs } from './db.js';
+import { isSuggestion } from '../shared/daybook.js';
 
 const r = x => Math.round(x);
 const SLOT_WORDS = [[/בוקר/, 'breakfast'], [/צהר/, 'lunch'], [/ערב/, 'dinner'], [/ביניים|נשנוש|חטיף/, 'snack'], [/לילה/, 'night']];
@@ -44,12 +45,65 @@ export function getStatus(uid, { date } = {}) {
     day_marked_complete: !!day.complete, meals,
     active_plan: (() => { const pl = S.activePlan(uid, d); return pl ? { goal: pl.goal, goal_label: GOALS[pl.goal], since: pl.startDate, until: pl.endDate, kind: pl.kind, meals: pl.settings?.meals, targets: pl.targets, weight_range: pl.settings?.weightRange || null } : null; })(),
     profile: profile ? { goal: profile.goal, meals: profile.meals, prepMinutes: profile.prepMinutes, kosher: profile.kosher, likes: profile.likes, avoid: profile.avoid, allergies: profile.allergies, diet: profile.diet, trainingTime: profile.trainingTime, hungerTimes: profile.hungerTimes } : null,
+    fixed_meals_i_like: listDocs(uid, 'fixedMeals').map(m => m.name).slice(0, 12),
+    open_meals: meals.filter(m => !sum.entries.some(e => e.meal === m.slot && (e.status === 'eaten' || !isSuggestion(e))) && !m.locked).map(m => m.label),
     latest_weight: lw ? { date: lw.date, kg: lw.kg } : null,
     this_week: wk[0] ? { avg: wk[0].avg, weigh_ins: wk[0].label, in_progress: true } : null,
     last_week: wk[1] ? { avg: wk[1].avg, weigh_ins: wk[1].label } : null,
   };
 }
 const pick = n => ({ kcal: r(n.kcal), protein: Math.round(n.protein * 10) / 10 });
+/** מזונות מהארוחות שסימנתי כ"קבועה" — סימן למה שאני אוהב */
+const likedFoods = uid => new Set(listDocs(uid, 'fixedMeals').flatMap(m => (m.items || []).map(i => i.foodId)));
+/** כרטיס ארוחה לצ׳אט: כל מה שהכרטיס ביומן מציג (שם, תיאור, מצרכים, ערכים, מקור, איך מכינים) */
+function mealCard(d, s, profile, o) {
+  return { type: 'meal', id: newId('s'), date: d, slot: s, slotLabel: slotLabel(profile, s), name: o.name, desc: o.desc || null, templateId: o.templateId || null, chef: o.chef || null, fam: o.fam || null, method: o.method || null, sauce: o.sauce || null,
+    items: o.items.map(i => ({ foodId: i.foodId, comp: i.comp, name: i.name, role: i.role, grams: i.grams, unit: i.unit, qty: i.qty, approx: i.approx, st: i.st, kcal: i.kcal, protein: i.protein, carbs: i.carbs, fat: i.fat, fiber: i.fiber })), totals: o.totals, why: o.why, prep: o.prep };
+}
+
+/**
+ * שמירת מתכון שף שהמלווה מצא ברשת והתאמתו ליתרה של היום.
+ * ctx.fetched — הקישורים שהמלווה באמת פתח בשיחה הזו (web_fetch). מתכון בלי עמוד שנפתח — לא נשמר.
+ */
+export function saveChefMeal(uid, input, cards, ctx = {}) {
+  const d = israelDate(); const profile = S.profileOnDate(uid, d); const foods = S.foodsFor(uid);
+  const tgt = S.currentTarget(uid, d); if (!profile || !tgt) return { error: 'אין פרופיל או יעד יומי.' };
+  const rc = input.recipe || {};
+  const url = normUrl(rc.source_url);
+  if (!url) return { error: 'חסר source_url של עמוד המתכון המקורי.' };
+  if (!ctx.fetched?.has(url)) return { error: `לא פתחת את עמוד המתכון ${url}. פתח אותו עם web_fetch, בדוק את המרכיבים ושיטת ההכנה, ורק אז קרא שוב לכלי הזה.` };
+  // מיפוי מצרכים למאגר: food_id אם ידוע, אחרת החיפוש הראשון לפי food_query
+  const mapping = [];
+  const ingredients = (rc.ingredients || []).map((i, n) => {
+    let f = i.food_id ? foods.get(i.food_id) : null;
+    if (!f && (i.food_query || i.name)) f = foods.search(i.food_query || i.name, { limit: 1, common: COMMON_IDS })[0] || null;
+    mapping.push({ n, name: i.name, food_id: f?.id || null, food: f?.n || 'לא נמצא — נסה food_query אחר או search_food', per100g: f ? { kcal: f.k, protein: f.p, carbs: f.c, fat: f.f } : null, state: f?.st || null });
+    return { name: i.name, foodId: f?.id || '', grams: +i.grams, scale: i.scale, role: i.role, ...(+i.unit_grams > 0 ? { unit: i.unit || 'יח׳', unitG: +i.unit_grams } : {}), ...(+i.raw_factor > 0 ? { raw: +i.raw_factor } : {}), ...(i.state ? { state: i.state } : {}) };
+  });
+  const s = resolveSlot(profile, input.slot) || nextSlot(profile, S.entriesFor(uid, d, d), israelMinutes()) || 'dinner';
+  const recipe = {
+    name: rc.name, cuisine: rc.cuisine, flavor: rc.flavor, slots: [s, ...(rc.slots || [])], method: rc.method, sauce: rc.sauce, proteinComp: rc.protein_comp, proteinKind: rc.protein_kind,
+    allergens: rc.allergens || [], kosher: rc.kosher, prepMin: rc.prep_minutes, cookMin: rc.cook_minutes,
+    source: { type: 'web', url, title: rc.source_title, site: rc.source_site || hostOf(url), author: rc.chef_or_author },
+    changes: rc.changes || [], ingredients, spices: rc.spices, tip: rc.chef_tip, request: input.request_summary,
+    steps: (rc.steps || []).map(x => ({ title: x.title, text: x.text, heat: x.heat, time: x.time, done: x.done, par: x.parallel })),
+  };
+  const entries = S.entriesFor(uid, d, d);
+  const budget = budgetForSlot({ profile, target: tgt, entries, foods, slot: s });
+  const fc = familyContext({ entries: S.entriesFor(uid, addDays(d, -6), d), foods, date: d, slot: s });
+  const res = chefOption({ ...recipe, id: 'tmp' }, { foods, slot: s, profile, ...fc }, budget);
+  if (res.fail) return { saved: false, fits: false, reason: res.fail, budget_for_meal: { kcal: budget.kcal, protein: budget.protein }, mapping, hint: 'שנה את סוגי ההתאמה (scale) או בחר מתכון אחר שמתאים יותר לכמות שנשארה.' };
+  let doc;
+  try { doc = S.saveChef(uid, recipe); } catch (e) { return { saved: false, error: e.message, mapping }; }
+  const opt = chefOption(doc, { foods, slot: s, profile, ...fc }, budget).option;
+  const card = mealCard(d, s, profile, opt);
+  cards?.push(card);
+  return { saved: true, card_id: card.id, slot: s, slot_label: slotLabel(profile, s), budget_for_meal: { kcal: budget.kcal, protein: budget.protein, carbs: budget.carbs, fat: budget.fat }, remaining_today: budget.remain,
+    totals: opt.totals, scaled_items: opt.items.map(i => `${i.name}: ${i.qty ? i.qty + ' × ' : ''}${i.grams} ג׳${i.st === 'cooked' ? ' (אחרי בישול)' : i.st === 'raw' || i.st === 'dry' ? ' (לפני בישול)' : ''}`), adjusted: opt.chef.scaled, mapping,
+    note: 'המנה מוצגת למשתמש ככרטיס עם "הוסף לארוחה", "אכלתי", "שמור כקבועה" ו"איך מכינים?". בטקסט: למה בחרת בה בשבילו (במספרים מהכלי) ומה שינית — בקצרה.' };
+}
+export const normUrl = u => { try { const x = new URL(String(u)); if (!/^https?:$/.test(x.protocol)) return null; x.hash = ''; return x.toString().replace(/\/$/, ''); } catch { return null; } };
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 
 /** הצעת ארוחה, אופציונלית ממה שיש בבית או בלי בישול */
 export function suggestMeal(uid, { slot, pantry_text, no_cook, max_prep_minutes, count = 3, date } = {}, cards) {
@@ -62,11 +116,12 @@ export function suggestMeal(uid, { slot, pantry_text, no_cook, max_prep_minutes,
   if (pantry_text && !pantry.length) return { error: 'לא זיהיתי מוצרים מהרשימה. נסה לכתוב שמות פשוטים כמו "ביצים, קוטג׳, פיתה".' };
   const budget = budgetForSlot({ profile, target: tgt, entries, foods, slot: s });
   const fc = familyContext({ entries: S.entriesFor(uid, addDays(d, -6), d), foods, date: d, slot: s });
-  const opts = suggestMeals({ foods, slot: s, profile, maxPrep: +max_prep_minutes || +profile.prepMinutes || 0, recent: recentUse(uid, d), pantry, noCook: !!no_cook, anySlot: !!pantry, ...fc }, budget, Math.min(3, +count || 3));
+  const hist = S.entriesFor(uid, addDays(d, -6), d);
+  const opts = suggestMeals({ foods, slot: s, profile, maxPrep: +max_prep_minutes || +profile.prepMinutes || 0, recent: recentUse(uid, d), pantry, noCook: !!no_cook, anySlot: !!pantry, ...fc, ...recipeContext({ entries: hist, date: d, slot: s }), chef: S.chefLibrary(uid), likedFoods: likedFoods(uid), diverse: true }, budget, Math.min(3, +count || 3));
   const out = opts.map(o => {
-    const card = { type: 'meal', id: newId('s'), date: d, slot: s, slotLabel: slotLabel(profile, s), name: o.name, items: o.items.map(i => ({ foodId: i.foodId, comp: i.comp, name: i.name, grams: i.grams, unit: i.unit, qty: i.qty, approx: i.approx, kcal: i.kcal, protein: i.protein })), totals: o.totals, why: o.why, prep: o.prep };
+    const card = mealCard(d, s, profile, o);
     cards?.push(card);
-    return { card_id: card.id, name: o.name, items: card.items.map(i => `${i.name}: ${i.qty ? i.qty + ' × ' : ''}${i.grams} ג׳ (${i.kcal} קק״ל, ${i.protein} ג׳ חלבון)`), total_kcal: o.totals.kcal, total_protein: o.totals.protein, fiber: o.totals.fiber, veg_fruit_g: o.totals.vegFruitG, prep_minutes: o.prep, why: o.why };
+    return { card_id: card.id, name: o.name, source: o.chef ? (o.chef.source?.type === 'web' ? 'מתכון מהרשת: ' + (o.chef.source.site || o.chef.source.url) : 'מתכון שף ממאגר האפליקציה') : 'הצעה מהמאגר', items: card.items.map(i => `${i.name}: ${i.qty ? i.qty + ' × ' : ''}${i.grams} ג׳${i.st ? ` (${i.st === 'cooked' ? 'אחרי בישול' : 'לפני בישול'})` : ''} — ${i.kcal} קק״ל, ${i.protein} ג׳ חלבון`), total_kcal: o.totals.kcal, total_protein: o.totals.protein, carbs: o.totals.carbs, fat: o.totals.fat, fiber: o.totals.fiber, prep_minutes: o.prep, why: o.why };
   });
   return { slot: s, slot_label: slotLabel(profile, s), budget_for_meal: { kcal: budget.kcal, protein: budget.protein }, remaining_today: budget.remain, pantry_recognized: pantry?.map(k => COMPONENTS[k].name), options: out, note: 'כל אפשרות מוצגת למשתמש ככרטיס עם כפתור "הוסף לתכנון". אין צורך לחזור על כל הכמויות בטקסט.' };
 }
@@ -133,6 +188,28 @@ export function sourcesTool({ ids } = {}, cards) {
 export const TOOL_DEFS = [
   { name: 'get_status', description: 'מחזיר את מצב היום של המשתמש: יעד קלוריות וחלבון שבתוקף, כמה נאכל בפועל (רק "אכלתי"), מה מתוכנן, יתרה, הארוחות והפריטים, השקילה האחרונה והממוצע השבועי, והעדפות מהפרופיל. קרא לו לפני כל המלצה.', input_schema: { type: 'object', properties: { date: { type: 'string', description: 'YYYY-MM-DD, ברירת מחדל היום בישראל' } }, required: [], additionalProperties: false } },
   { name: 'suggest_meal', description: 'מחשב 2–3 הצעות ארוחה עם כמויות מעשיות מול מאגר המזון, לפי היתרה היומית, הטעם, האלרגיות וזמן ההכנה. כל הצעה מוצגת למשתמש ככרטיס עם "הוסף לתכנון". השתמש בזה לכל המלצה על אוכל — אל תמציא כמויות.', input_schema: { type: 'object', properties: { slot: { type: 'string', enum: ['breakfast', 'snack1', 'lunch', 'snack', 'dinner', 'night'], description: 'הארוחה. בלי ערך = הארוחה הבאה' }, pantry_text: { type: 'string', description: 'מוצרים שיש בבית, בטקסט חופשי, אם המשתמש ציין' }, no_cook: { type: 'boolean', description: 'רק בלי בישול' }, max_prep_minutes: { type: 'integer' }, count: { type: 'integer', description: '1–3' } }, required: [], additionalProperties: false } },
+  { name: 'save_chef_meal', description: 'אחרי שמצאת מתכון של שף ברשת ופתחת את העמוד שלו (web_fetch): ממפה את המצרכים למאגר, מחשב ערכים מהכמויות, מתאים את גודל המנה ליתרה של הארוחה ושומר. מציג למשתמש כרטיס לבחירה. אם המנה לא נכנסת ליעד בלי להיות קטנה מדי — מחזיר fits=false וסיבה: בחר מתכון אחר. כל מספר בתשובה שלך צריך לבוא מכאן.',
+    input_schema: { type: 'object', properties: {
+      slot: { type: 'string', enum: ['breakfast', 'snack1', 'lunch', 'snack', 'dinner', 'night'], description: 'לאיזו ארוחה. בלי ערך = הארוחה הבאה' },
+      request_summary: { type: 'string', description: 'הבקשה במילים קצרות, למשל "אסייתי עם עוף, חצי שעה"' },
+      recipe: { type: 'object', properties: {
+        name: { type: 'string', description: 'שם המנה בעברית' }, cuisine: { type: 'string' }, flavor: { type: 'string', description: 'תיאור טעם קצר בעברית: מה מיוחד במנה (צריבה, רוטב, תיבול, מרקם)' },
+        source_url: { type: 'string', description: 'הקישור לעמוד המתכון המקורי שפתחת' }, source_title: { type: 'string' }, source_site: { type: 'string' }, chef_or_author: { type: 'string' },
+        changes: { type: 'array', items: { type: 'string' }, description: 'מה שינית מהמקור, בעברית קצרה (למשל "שמן: כף אחת במקום 3", "אורז במקום אטריות ביצים")' },
+        prep_minutes: { type: 'integer' }, cook_minutes: { type: 'integer' }, method: { type: 'string', enum: ['pan', 'oven', 'grill', 'pot', 'wok', 'raw', 'fried'] }, sauce: { type: 'string' },
+        protein_comp: { type: 'string', description: 'החלבון הראשי במונחי האפליקציה: chicken, thigh, chickenGround, turkeyPatty, schnitzel, leanBeef, steak, sirloin, beef, salmon, tilapia, dennis, seaBass, cod, tuna, egg, cottage, yogurt, tofu, lentils, chickpeas' },
+        protein_kind: { type: 'string', enum: ['meat', 'fish', 'egg', 'dairy', 'plant'] }, allergens: { type: 'array', items: { type: 'string', enum: ['egg', 'milk', 'gluten', 'fish', 'soy', 'sesame', 'nuts', 'peanuts'] } }, kosher: { type: 'string', enum: ['meat', 'dairy', 'parve', 'mixed'] },
+        ingredients: { type: 'array', description: 'כל המצרכים שנאכלים, כולל שמן, רטבים ותוספות, למנה אחת. תבלינים יבשים ומלח — ב-spices.', items: { type: 'object', properties: {
+          name: { type: 'string', description: 'שם בעברית להצגה' }, food_id: { type: 'string', description: 'מזהה מ-search_food אם בדקת' }, food_query: { type: 'string', description: 'מילות חיפוש במאגר אם אין food_id' },
+          grams: { type: 'number', description: 'גרמים למנה אחת, באותו מצב של המזון במאגר (מבושל/נא/יבש)' }, state: { type: 'string', enum: ['raw', 'cooked', 'dry'] },
+          scale: { type: 'string', enum: ['p', 'pw', 'c', 'f', 'x'], description: 'p=חלבון ראשי; pw=זז עם החלבון (מרינדה, זיגוג); c=תוספת פחמימה; f=שמן/שומן; x=קבוע' },
+          role: { type: 'string', enum: ['protein', 'carb', 'veg', 'fruit', 'fat', 'sauce', 'extra'] }, unit: { type: 'string' }, unit_grams: { type: 'number', description: 'למצרך שנספר ביחידות (ביצה 58, טורטייה 35, פיתה 100)' },
+          raw_factor: { type: 'number', description: 'משקל מבושל ÷ משקל לפני בישול (אורז 3, פסטה 2.3, עוף 0.75, דג 0.8)' } }, required: ['name', 'grams', 'scale', 'role'], additionalProperties: false } },
+        spices: { type: 'string' },
+        steps: { type: 'array', description: 'שלבים בעברית מהפעולה הראשונה ועד ההגשה. בטקסט אפשר [[n]] לכמות של מצרך n ו-[[n:raw]] למשקל לפני בישול.', items: { type: 'object', properties: { title: { type: 'string' }, text: { type: 'string' }, heat: { type: 'string', description: 'עוצמת אש או חום תנור' }, time: { type: 'string' }, done: { type: 'string', description: 'איך יודעים שאפשר להמשיך' }, parallel: { type: 'string', description: 'מה אפשר לעשות במקביל' } }, required: ['title', 'text', 'time', 'done'], additionalProperties: false } },
+        chef_tip: { type: 'string', description: 'טיפ שף ספציפי למנה' },
+      }, required: ['name', 'flavor', 'source_url', 'ingredients', 'steps', 'chef_tip', 'changes', 'protein_kind'], additionalProperties: false },
+    }, required: ['recipe'], additionalProperties: false } },
   { name: 'search_food', description: 'חיפוש מזון במאגר (מאגר התזונה הלאומי, מוצרים אישיים ומתכונים). מחזיר ערכים ל-100 ג׳, מצב (יבש/מבושל/מסונן) ויחידות מידה.', input_schema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'], additionalProperties: false } },
   { name: 'portion', description: 'מחשב ערכים תזונתיים לכמות מסוימת של מזון מהמאגר, בגרמים או ביחידה (למשל "יחידה גדולה" לביצה L).', input_schema: { type: 'object', properties: { food_id: { type: 'string' }, grams: { type: 'number' }, unit: { type: 'string' }, qty: { type: 'number' } }, required: ['food_id'], additionalProperties: false } },
   { name: 'log_weight', description: 'רושם שקילת בוקר לפי התאריך המקומי בישראל. אם כבר קיימת שקילה לאותו יום הכלי לא דורס, ומציג למשתמש כרטיס לאישור עדכון. confirm_update=true רק אם המשתמש ביקש במפורש לעדכן.', input_schema: { type: 'object', properties: { kg: { type: 'number' }, date: { type: 'string', description: 'YYYY-MM-DD. "אתמול" = יום קודם' }, confirm_update: { type: 'boolean' } }, required: ['kg'], additionalProperties: false } },
@@ -140,8 +217,9 @@ export const TOOL_DEFS = [
   { name: 'explain_targets', description: 'איך חושבו היעדים: הוצאה במנוחה, הוצאה יומית (טווח), יעד קלוריות, חלבון, משקל ייחוס, חלוקה לארוחות ומקורות.', input_schema: { type: 'object', properties: {}, required: [], additionalProperties: false } },
   { name: 'get_sources', description: 'מקורות ההמלצות: מחקר/הנחיה (עם קישור ושנה) או החלטת תוכנה. מציג למשתמש כרטיס "על מה מבוססת ההמלצה?".', input_schema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string', enum: Object.keys(SOURCES) } } }, required: [], additionalProperties: false } },
 ];
-export function runTool(uid, name, input, cards) {
+export function runTool(uid, name, input, cards, ctx) {
   switch (name) {
+    case 'save_chef_meal': return saveChefMeal(uid, input, cards, ctx);
     case 'get_status': return getStatus(uid, input);
     case 'suggest_meal': return suggestMeal(uid, input, cards);
     case 'search_food': return searchFood(uid, input);

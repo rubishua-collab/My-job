@@ -1,6 +1,6 @@
 // "בנה מחדש את פרופיל האכילה שלי": סוג תזונה, מקורות חלבון שרוצים לקבל, וכלל "לפחות מנת עוף או דג ביום".
 // שמירה אחת: הפרופיל נשמר בחשבון, והארוחות שנותרו להיום נבנות מחדש. ארוחות שנאכלו או ננעלו נשארות ונכללות ביעד.
-import { D, refresh, profile, baseProfile, targetOn, entriesOn, dayDoc, recentComps, today } from '../data.js';
+import { D, refresh, profile, baseProfile, targetOn, entriesOn, dayDoc, recentComps, today, chefLib, likedFoods } from '../data.js';
 import { save, del } from '../api.js';
 import { $, $$, esc, toast, openSheet, on } from '../ui.js';
 import { DIETS, PROTEIN_SOURCES, dietAllows, dailyRuleGroups, eatingProfileFrom, eatingProfileOf, planDay, allergyBlocks } from '/shared/planner.js';
@@ -81,10 +81,10 @@ export function openEatingProfile({ date = today(), onSaved } = {}) {
 export async function rebuildRestOfDay(date) {
   await D.worldReady;
   const p = profile(date); const tgt = targetOn(date); if (!tgt) return 0;
-  const plan = planDay({ profile: p, target: tgt, foods: D.foods, entries: entriesOn(date), history: D.state.entries, date, locked: dayDoc(date).locked || [], recent: recentComps(date), maxPrep: +p.prepMinutes || 0 });
+  const plan = planDay({ profile: p, target: tgt, foods: D.foods, entries: entriesOn(date), history: D.state.entries, date, locked: dayDoc(date).locked || [], recent: recentComps(date), maxPrep: +p.prepMinutes || 0, chef: chefLib(), likedFoods: likedFoods() });
   for (const x of plan) {
     for (const e of entriesOn(date).filter(e => e.meal === x.slot && e.status !== 'eaten')) await del('/api/entries/' + e.id);
-    await save('POST', '/api/entries', { entries: x.option.items.map((i, k) => ({ date, meal: x.slot, foodId: i.foodId, grams: i.grams, unit: i.unit, qty: i.qty, comp: i.comp, status: 'planned', source: 'suggestion', ...(x.option.templateId ? { recipe: x.option.templateId } : {}), order: Date.now() + k })) });
+    await save('POST', '/api/entries', { entries: x.option.items.map((i, k) => ({ date, meal: x.slot, foodId: i.foodId, grams: i.grams, unit: i.unit, qty: i.qty, comp: i.comp, status: 'planned', source: 'suggestion', ...(x.option.templateId ? { recipe: x.option.templateId } : {}), ...(x.option.chef ? { label: i.name } : {}), order: Date.now() + k })) });
   }
   await refresh();
   return plan.length;

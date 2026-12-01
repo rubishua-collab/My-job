@@ -1,4 +1,5 @@
 // מנוע ההמלצות: מרכיב ארוחות מתוך COMPONENTS/TEMPLATES, מחשב כמויות מעשיות מול המאגר, ומדרג לפי טעם, זמן, אלרגיות ומה שנשאר.
+import { fitChef, chefBlocked, scaleNotes } from './chef.js';
 import { COMPONENTS, TEMPLATES, componentsInText, ALLERGENS } from './catalog.js';
 import { nutrients, sumNutrients, unitGrams, isVegFruit, fmtQty, unitsFor } from './foods.js';
 import { mealWeights } from './nutrition.js';
@@ -326,6 +327,48 @@ function scoreOption(items, keys, tpl, budget, ctx, filt) {
 }
 
 /** הצעות לארוחה: 2–3 אפשרויות שונות */
+/**
+ * מתכוני שף (מהמאגר של האפליקציה ומה שהמלווה מצא ברשת) כמועמדים — מותאמים לתקציב הארוחה, עם אותם כללי גיוון:
+ * לא אותה מנה פעמיים ביום, לא ביצים פעמיים, גיוון מקורות חלבון. מנה שלא נכנסת ליעד בלי להפוך לקטנה מדי — לא מוצעת.
+ */
+function chefCands(ctx, budget, filt, slotKey, pantry) {
+  if (!ctx.chef?.length || pantry || ctx.noCook) return [];
+  const out = [];
+  for (const r of ctx.chef) {
+    if (!(r.slots || []).includes(slotKey)) continue;
+    const tid = 'chef:' + r.id;
+    if (ctx.dayT?.has?.(tid)) continue;
+    if (chefBlocked(r, ctx.profile, filt).length) continue;
+    const fit = fitChef(r, budget, ctx.foods); if (fit.fail) continue;
+    const items = fit.items;
+    if (ctx.dayFams?.get?.('egg') && (mainFamily(items) === 'egg' || eggCount(items) >= 2)) continue;
+    if (ctx.dayEggs && ctx.dayEggs + eggCount(items) > 4) continue;
+    const keys = [...new Set(items.map(i => i.comp).filter(k => k && COMPONENTS[k]))];
+    const time = (+r.prepMin || 0) + (+r.cookMin || 0);
+    const tpl = { id: tid, title: r.name, desc: r.flavor, method: r.method, sauce: r.sauce, time, parts: true };
+    const sc = scoreOption(items, keys, tpl, budget, ctx, filt);
+    sc.score += r.source?.type === 'web' ? 14 : 10; // מנה עם אופי ושיטת הכנה של שף
+    if (ctx.maxPrep && time > ctx.maxPrep + 10 && !MAIN_SLOTS.includes(ctx.slot)) sc.score -= 20;
+    const liked = ctx.likedFoods ? items.filter(i => ctx.likedFoods.has(i.foodId)).length : 0;
+    if (liked) { sc.score += Math.min(12, liked * 4); sc.why.unshift('דומה לארוחות שסימנת כ"קבועה"'); }
+    if (r.cuisine && (filt.likeWords || []).some(w => w.length > 2 && (r.cuisine + ' ' + r.name).includes(w))) sc.score += 8;
+    out.push({ key: tid, templateId: tid, title: r.name, tpl, name: r.name, slot: ctx.slot, items, keys, chef: r, prep: time, ...sc });
+  }
+  return out;
+}
+/** הצעה אחת ממתכון שף מסוים (מתכון שהמלווה מצא עכשיו): { option } או { fail } */
+export function chefOption(r, ctx, budget) {
+  const filt = profileFilter(ctx.profile);
+  const blocked = chefBlocked(r, ctx.profile, filt); if (blocked.length) return { fail: 'לא מתאים לפרופיל: ' + blocked.join(', ') };
+  const fit = fitChef(r, budget, ctx.foods); if (fit.fail) return { fail: fit.fail };
+  const items = fit.items;
+  if (ctx.dayFams?.get?.('egg') && (mainFamily(items) === 'egg' || eggCount(items) >= 2)) return { fail: 'כבר היו היום ביצים — עדיף מתכון אחר' };
+  const keys = [...new Set(items.map(i => i.comp).filter(k => k && COMPONENTS[k]))];
+  const time = (+r.prepMin || 0) + (+r.cookMin || 0);
+  const tpl = { id: 'chef:' + r.id, title: r.name, desc: r.flavor, method: r.method, sauce: r.sauce, time, parts: true };
+  const sc = scoreOption(items, keys, tpl, budget, ctx, filt);
+  return { option: finalize({ key: tpl.id, templateId: tpl.id, title: r.name, tpl, name: r.name, slot: ctx.slot, items, keys, chef: r, prep: time, ...sc }) };
+}
 export function suggestMeals(ctx, budget, n = 3) {
   const { foods, slot, profile } = ctx;
   const filt = profileFilter(profile);
@@ -358,6 +401,7 @@ export function suggestMeals(ctx, budget, n = 3) {
     }
   }
   if (pantry && !cands.length) { const adhoc = pantryAdhoc(ctx, budget, filt); if (adhoc) cands.push(adhoc); }
+  cands.push(...chefCands(ctx, budget, filt, slotKey, pantry));
   cands.sort((a, b) => b.score - a.score);
   // "חובה" (יום שלם / הארוחה העיקרית האחרונה בלי עוף ודג / החלפת המנה היחידה): רק מהקבוצות המבוקשות
   if (ctx.strict && ctx.wantGroup) { const want = [].concat(ctx.wantGroup); const only = cands.filter(c => want.includes(famGroup(c.fam))); if (only.length) cands.splice(0, cands.length, ...only); }
@@ -397,12 +441,17 @@ const r1 = x => Math.round(x * 10) / 10;
 function shapeItem({ comp, foodId, name, foodName, role, grams, unit, qty, approx, st, kcal, protein, fat, carbs, fiber, vegFruitG }) {
   return { comp: comp || null, foodId, name, foodName, role, grams, unit, qty, approx, st: st || null, kcal: Math.round(kcal), protein: r1(protein), fat: r1(fat), carbs: r1(carbs), fiber: r1(fiber || 0), vegFruitG: Math.round(vegFruitG || 0) };
 }
+/** מה שהכרטיס צריך כדי להציג מתכון שף: מקור, מה שיניתי, טיפ, מטבח */
+export function chefMeta(r, items) {
+  return { id: r.id, cuisine: r.cuisine || null, source: r.source || { type: 'app' }, changes: r.changes || [], scaled: scaleNotes(items), tip: r.tip || null, prepMin: +r.prepMin || 0, cookMin: +r.cookMin || 0 };
+}
 function finalize(c) {
   const t = c.totals; const tpl = c.tpl || TEMPLATES.find(x => x.id === c.templateId);
   return {
     key: c.key, templateId: c.templateId, title: c.title || null, name: c.name, slot: c.slot, prep: tpl?.time || c.prep, why: c.why.slice(0, 4), fam: c.fam || null,
-    descT: tpl?.desc || null, stepsT: tpl?.steps || null, method: tpl?.method || null, sauce: tpl?.sauce || null,
-    desc: tpl?.desc ? fillTitle(tpl.desc, c.items) : null, steps: (tpl?.steps || []).map(x => fillTitle(x, c.items)),
+    descT: c.chef ? null : tpl?.desc || null, stepsT: c.chef ? null : tpl?.steps || null, method: tpl?.method || null, sauce: tpl?.sauce || null,
+    desc: c.chef ? c.chef.flavor || null : tpl?.desc ? fillTitle(tpl.desc, c.items) : null, steps: c.chef ? [] : (tpl?.steps || []).map(x => fillTitle(x, c.items)),
+    ...(c.chef ? { chef: chefMeta(c.chef, c.items) } : {}),
     items: c.items.map(shapeItem),
     totals: { kcal: Math.round(t.kcal), protein: Math.round(t.protein), fat: Math.round(t.fat), carbs: Math.round(t.carbs), fiber: Math.round(t.fiber), vegFruitG: Math.round(t.vegFruitG) },
   };
@@ -522,7 +571,16 @@ function topUpProtein(plan, kept, ctx) {
     const t = sum(); const deficit = target.protein - t.p;
     if (deficit <= target.protein * 0.05) return;
     const p = plan.find(x => x.slot === slot); if (!p || p.option.fam === 'egg' || (round === 0 && p.option.fam === 'dairy') || (round === 1 && p.option.fam !== 'dairy')) continue;
+    if (p.option.chef) { // מתכון שף: מגדילים את החלבון של אותו מתכון (אם עדיין נכנס לקלוריות)
+      const r = (ctx.chef || []).find(x => x.id === p.option.chef.id); if (!r) continue;
+      const fit = fitChef(r, { kcal: p.option.totals.kcal, protein: p.option.totals.protein + deficit }, foods); if (fit.fail) continue;
+      const gained = Math.round(fit.totals.protein - p.option.totals.protein);
+      if (gained < 3 || t.k - p.option.totals.kcal + fit.totals.kcal > target.kcal * 1.06) continue;
+      const opt = finalize({ ...p.option, tpl: { id: p.option.templateId, title: r.name, desc: r.flavor, method: r.method, sauce: r.sauce, time: p.option.prep }, chef: r, keys: [], items: fit.items, totals: fit.totals, why: [`מספק ${fit.totals.protein} ג׳ חלבון למנה`, `המנה הוגדלה ב-${gained} ג׳ חלבון כדי להשלים את יעד היום`, ...p.option.why.filter(w => !w.startsWith('מספק'))] });
+      opt.fam = p.option.fam; p.option = opt; p.items = opt.items; continue;
+    }
     const keys = p.option.items.map(i => i.comp);
+    if (keys.some(k => !COMPONENTS[k])) continue;
     const items = sizeMeal(keys, { kcal: p.option.totals.kcal, protein: p.option.totals.protein + deficit }, foods);
     if (items.length !== keys.length) continue;
     const nt = sumNutrients(items);
@@ -636,11 +694,19 @@ export function swapChoices(option, idx, { foods, profile, dayFams, weekFams } =
   return out;
 }
 /** מחליף פריט אחד ומחשב מחדש: שם המנה, הסיכום וההסבר. שאר הרכיבים נשארים (חוץ מ-drop — מוצר חלב שיוצא מארוחה בשרית) */
+function applyChefSwap(option, items, o, newItem, drop) {
+  const name = `${option.chefBase} (${option.chefSwaps.map(x => `${x.to} במקום ${x.from}`).join(', ')})`;
+  const t = sumNutrients(items);
+  const why = [...(t.protein >= 12 ? [`מספק ${Math.round(t.protein)} ג׳ חלבון למנה`] : []), `הוחלף: ${o.name} ← ${newItem.name}`, ...(drop.length ? [`${joinHe(drop.map(i => option.items[i].name))} הוצא מהמנה`] : [])];
+  return { ...option, name, items, fam: mainFamily(items), why, totals: sumT(items), chef: { ...option.chef, swapped: true } };
+}
 export function applySwap(option, idx, newItem, { drop = [] } = {}) {
   const items = option.items.map((it, i) => i === idx ? shapeItem(newItem) : it).filter((_, i) => !drop.includes(i));
   const o = option.items[idx]; const word = i => WORD[i.comp] || SHORT[i.name] || String(i.name).split(',')[0];
   const pick = role => items.find(i => i.role === role);
   let name;
+  // מתכון שף: השם המקורי נשאר, ומה שהוחלף מופיע בסוגריים ("… (סלמון במקום חזה עוף)"); ההוראות ייבנו מהפריטים
+  if (option.chef) { const base = option.chefBase || option.name; const sw = [...(option.chefSwaps || []).filter(x => x.from !== word(o)), { from: word(o), to: word(newItem) }]; return applyChefSwap({ ...option, chefBase: base, chefSwaps: sw }, items, o, newItem, drop); }
   if (option.title) name = fillTitle(option.title, items);
   else {
     // "חזה עוף, אורז וסלט" → "חזה עוף, בטטה וסלט"

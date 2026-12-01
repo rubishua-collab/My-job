@@ -6,6 +6,12 @@ import { israelDate, addDays } from '/shared/dates.js';
 import { targetFor, mealSlots, withTraining, waterGoalMl, CUP_ML, SLOT_ORDER, standardIds, cleanMealIds } from '/shared/nutrition.js';
 export { waterGoalMl, CUP_ML };
 import { profileOn, planFor, planPeriods } from '/shared/plans.js';
+import { CHEF_SEED } from '/shared/chef-seed.js';
+/** מתכוני השף: המאגר של האפליקציה + מה שהמלווה מצא לי ברשת */
+export const chefLib = () => [...CHEF_SEED, ...(D.state?.chefRecipes || [])];
+export const chefById = id => chefLib().find(r => r.id === id) || null;
+/** מזונות מהארוחות שסימנתי כ"קבועה" — כדי ללמוד מה אני אוהב */
+export const likedFoods = () => new Set((D.state?.fixedMeals || []).flatMap(m => (m.items || []).map(i => i.foodId)));
 
 export const D = { state: null, foods: null, meta: null, session: null };
 

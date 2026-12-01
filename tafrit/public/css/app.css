@@ -263,3 +263,18 @@ form.ac-open { padding-bottom: 70vh; }
 .rchips span { font-size: 13px; background: color-mix(in srgb, var(--track) 55%, transparent); border-radius: 8px; padding: 2px 8px; }
 .rpar { font-size: 13px; color: var(--brand); font-weight: 600; margin-top: 3px; }
 .rcp textarea { width: 100%; margin-top: 4px; }
+
+/* ---- מתכוני שף ---- */
+.chefhd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 2px 0 4px; }
+.chefbadge { display: inline-block; font-size: 13px; font-weight: 700; background: var(--accent-soft); color: #8a4300; border-radius: 999px; padding: 2px 10px; }
+:root[data-theme="dark"] .chefbadge { color: var(--accent); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .chefbadge { color: var(--accent); } }
+.chefsrc { margin: 2px 0 6px; overflow-wrap: anywhere; }
+.chefsrc a { color: var(--info); font-weight: 600; }
+.chefchg { background: color-mix(in srgb, var(--track) 40%, transparent); border-radius: 10px; padding: 6px 10px; margin: 6px 0; }
+.chefchg ul { margin: 4px 0 0; padding-inline-start: 20px; }
+.cheftip { margin-top: 8px; }
+.webfind { border: 1.5px dashed var(--brand); border-radius: 14px; padding: 10px 12px; margin: 10px 0; }
+.webfind .row { gap: 8px; }
+.cardacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.cardacts .btn { flex: 1 1 auto; }

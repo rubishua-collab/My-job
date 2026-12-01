@@ -7,6 +7,8 @@ import { FoodIndex, customFood, recipeFood, nutrients, manualFood } from '../sha
 import { israelDate, isISO, addDays } from '../shared/dates.js';
 import { computeTargets, targetFor, withTraining } from '../shared/nutrition.js';
 import { uniqueByDate } from '../shared/weights.js';
+import { validateRecipe, SCALE, ROLES } from '../shared/chef.js';
+import { CHEF_SEED } from '../shared/chef-seed.js';
 import { planPeriods, planFor, profileOn, pickPlanFields, PLAN_FIELDS } from '../shared/plans.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -131,6 +133,11 @@ export function entriesFor(uid, from, to) { return listDocs(uid, 'entries').filt
 export function addEntries(uid, list) {
   const foods = foodsFor(uid);
   if (!Array.isArray(list) || list.length > 40) throw err(400, 'רשימה לא תקינה');
+  // "פעם אחת": ארוחה מכרטיס (צ׳אט / הצעה) נרשמת ביומן רק פעם אחת — לחיצה כפולה או שליחה חוזרת לא מכפילות
+  for (const key of new Set(list.map(e => e.once).filter(Boolean))) {
+    const d = list.find(e => e.once === key).date;
+    if (entriesFor(uid, isISO(d) ? d : today(), isISO(d) ? d : today()).some(x => x.once === String(key).slice(0, 60))) throw err(409, 'הארוחה הזו כבר נרשמה ביומן');
+  }
   return tx(() => list.map(e => {
     const f = e.manual ? manualSnap(e.manual) : foods.get(e.foodId); if (!f) throw err(400, 'המזון לא נמצא במאגר');
     const date = isISO(e.date) ? e.date : today();
@@ -139,7 +146,7 @@ export function addEntries(uid, list) {
     return putDoc(uid, 'entries', newId('e'), {
       date, meal: String(e.meal || 'breakfast').slice(0, 20), foodId: e.manual ? newId('q:') : f.id, snapshot: SNAP(f), grams, unit: e.unit || 'g', qty: e.qty ?? null,
       status, plannedGrams: status === 'planned' ? grams : (e.plannedGrams ?? null), eatenGrams: status === 'eaten' ? grams : null,
-      source: e.source || 'manual', comp: e.comp || null, order: e.order ?? now(), ...(e.label ? { label: String(e.label).slice(0, 80) } : {}), ...(e.group ? { group: String(e.group).slice(0, 40) } : {}), ...(e.recipe ? { recipe: String(e.recipe).slice(0, 40) } : {}),
+      source: e.source || 'manual', comp: e.comp || null, order: e.order ?? now(), ...(e.label ? { label: String(e.label).slice(0, 80) } : {}), ...(e.group ? { group: String(e.group).slice(0, 40) } : {}), ...(e.recipe ? { recipe: String(e.recipe).slice(0, 40) } : {}), ...(e.once ? { once: String(e.once).slice(0, 60) } : {}),
     });
   }));
 }
@@ -189,6 +196,39 @@ export function setDay(uid, date, patch) {
   const next = { ...d, ...('cups' in patch ? { cups: Math.max(0, Math.min(60, Math.round(+patch.cups) || 0)) } : {}), ...('train' in patch ? { train: !!patch.train } : {}), ...('complete' in patch ? { complete: !!patch.complete } : {}), ...(Array.isArray(patch.locked) ? { locked: [...new Set(patch.locked)].slice(0, 8) } : {}), ...('note' in patch ? { note: String(patch.note || '').slice(0, 500) } : {}), ...(patch.recipes && typeof patch.recipes === 'object' ? { recipes: mergeRecipes(d.recipes, patch.recipes) } : {}) };
   return putDoc(uid, 'days', date, next);
 }
+
+// ---- מתכוני שף: המאגר של האפליקציה + מה שהמלווה מצא ברשת (לכל משתמש בנפרד, עם קישור למקור) ----
+export const chefLibrary = uid => [...CHEF_SEED, ...listDocs(uid, 'chef')];
+const txt = (x, n) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+const httpUrl = u => { try { const x = new URL(String(u)); return /^https?:$/.test(x.protocol) ? x.toString() : null; } catch { return null; } };
+/** שומר מתכון שף אחרי בדיקה: כל מצרך מפנה למזון במאגר, יש שלבים וחלבון ראשי, והמקור הוא קישור תקין */
+export function saveChef(uid, r) {
+  const foods = foodsFor(uid);
+  const clean = {
+    name: txt(r.name, 90), cuisine: txt(r.cuisine, 40) || null, flavor: txt(r.flavor, 300) || null,
+    slots: (r.slots || []).filter(x => ['breakfast', 'snack1', 'lunch', 'snack', 'dinner', 'night'].includes(x)).slice(0, 6),
+    method: txt(r.method, 20) || null, sauce: txt(r.sauce, 20) || null, proteinComp: txt(r.proteinComp, 30) || null, proteinKind: ['meat', 'fish', 'egg', 'dairy', 'plant'].includes(r.proteinKind) ? r.proteinKind : 'meat',
+    allergens: (r.allergens || []).map(a => txt(a, 20)).slice(0, 10), kosher: ['meat', 'dairy', 'parve', 'mixed'].includes(r.kosher) ? r.kosher : null,
+    prepMin: Math.max(0, Math.min(240, Math.round(+r.prepMin) || 0)), cookMin: Math.max(0, Math.min(480, Math.round(+r.cookMin) || 0)),
+    source: r.source?.type === 'web' ? { type: 'web', url: httpUrl(r.source.url), title: txt(r.source.title, 140), site: txt(r.source.site, 60), author: txt(r.source.author, 80) || null } : { type: 'app' },
+    changes: (r.changes || []).map(c => txt(c, 200)).filter(Boolean).slice(0, 8),
+    ingredients: (r.ingredients || []).slice(0, 25).map(i => ({ name: txt(i.name, 60), foodId: txt(i.foodId, 40), grams: Math.round(+i.grams * 10) / 10, scale: SCALE.includes(i.scale) ? i.scale : 'x', role: ROLES.includes(i.role) ? i.role : 'extra',
+      ...(+i.unitG > 0 ? { unit: txt(i.unit, 20) || 'יח׳', unitG: +i.unitG } : {}), ...(+i.raw > 0 ? { raw: Math.round(+i.raw * 100) / 100 } : {}), ...(['raw', 'cooked', 'dry'].includes(i.state) ? { state: i.state } : {}) })),
+    spices: txt(r.spices, 200) || null,
+    steps: (r.steps || []).slice(0, 14).map(s => ({ title: txt(s.title, 60), text: txt(s.text, 600), heat: txt(s.heat, 60) || null, time: txt(s.time, 40) || null, done: txt(s.done, 160) || null, par: txt(s.par, 160) || null })),
+    tip: txt(r.tip, 300) || null, request: txt(r.request, 200) || null,
+  };
+  if (clean.source.type === 'web' && !clean.source.url) throw err(400, 'קישור המקור לא תקין');
+  if (!clean.slots.length) clean.slots = ['lunch', 'dinner'];
+  const errs = validateRecipe(clean);
+  for (const i of clean.ingredients) if (i.foodId && !foods.get(i.foodId)) errs.push(`המזון ${i.foodId} (${i.name}) לא נמצא במאגר`);
+  if (errs.length) throw err(400, errs.join('; '));
+  // אותו מתכון מאותו מקור — מעדכנים את הקיים במקום לשכפל
+  const same = clean.source.type === 'web' ? listDocs(uid, 'chef').find(x => x.source?.url === clean.source.url && x.name === clean.name) : null;
+  const id = r.id && getDoc(uid, 'chef', r.id) ? r.id : same ? same.id : newId('ch');
+  return putDoc(uid, 'chef', id, clean);
+}
+export function deleteChef(uid, id) { if (!getDoc(uid, 'chef', id)) throw err(404, 'המתכון לא נמצא'); return deleteDoc(uid, 'chef', id); }
 
 // ---- מוצרים אישיים, מתכונים, מועדפים, ארוחות קבועות ----
 export function saveCustom(uid, c) {
@@ -281,10 +321,11 @@ export function state(uid) {
     entries: entriesFor(uid, from, addDays(t, 30)), days: days(uid, from, addDays(t, 30)),
     custom: listDocs(uid, 'custom'), recipes: listDocs(uid, 'recipes').map(r => ({ ...r, food: foodsFor(uid).get('r:' + r.id) })),
     favorites: listDocs(uid, 'favorites'), fixedMeals: listDocs(uid, 'fixedMeals'), checkins: Object.fromEntries(listDocs(uid, 'checkins').map(c => [c.id, c])),
+    chefRecipes: listDocs(uid, 'chef'),
     foodsMeta: { ...FOODS_META, world: WORLD_META },
   };
 }
-const COLS = ['profile', 'plans', 'weights', 'entries', 'days', 'targets', 'custom', 'recipes', 'favorites', 'fixedMeals', 'checkins'];
+const COLS = ['profile', 'plans', 'weights', 'entries', 'days', 'targets', 'custom', 'recipes', 'favorites', 'fixedMeals', 'checkins', 'chef'];
 export function exportAll(uid) {
   return { app: 'tafrit-yomi-robi', version: 2, exportedAt: new Date().toISOString(), data: Object.fromEntries(COLS.map(c => [c, listDocs(uid, c)])) };
 }

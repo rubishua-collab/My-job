@@ -14,13 +14,13 @@ export function loadFoods() {
 }
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
-export function simulateWeek(profile, weightKg, start = '2026-11-22', foods = loadFoods()) {
+export function simulateWeek(profile, weightKg, start = '2026-11-22', foods = loadFoods(), opts = {}) {
   const t = computeTargets(profile, weightKg); const target = { kcal: t.kcal, protein: t.protein };
   const history = []; const days = [];
   for (let i = 0; i < 7; i++) {
     const date = addDays(start, i);
     const recent = new Map(); for (const e of history.filter(e => e.date >= addDays(date, -6))) if (e.comp) recent.set(e.comp, (recent.get(e.comp) || 0) + 1);
-    const plan = planDay({ profile, target, foods, entries: [], history, date, locked: [], recent, maxPrep: +profile.prepMinutes || 0 });
+    const plan = planDay({ profile, target, foods, entries: [], history, date, locked: [], recent, maxPrep: +profile.prepMinutes || 0, ...(opts.chef ? { chef: opts.chef } : {}) });
     const meals = plan.map(p => ({ slot: p.slot, name: p.option.name, templateId: p.option.templateId, desc: p.option.desc, alts: p.alts, fam: p.option.fam || mainFamily(p.option.items), items: p.option.items, totals: p.option.totals, why: p.option.why }));
     for (const p of plan) p.option.items.forEach(it => history.push({ date, meal: p.slot, foodId: it.foodId, comp: it.comp, grams: it.grams, status: 'planned', recipe: p.option.templateId }));
     const tot = meals.reduce((a, m) => { a.kcal += m.totals.kcal; a.protein += m.totals.protein; return a; }, { kcal: 0, protein: 0 });
