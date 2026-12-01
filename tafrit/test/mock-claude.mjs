@@ -4,6 +4,40 @@
 import http from 'node:http';
 
 const RECIPES = {
+  butter: { url: 'https://www.example-chef.test/garlic-butter-chicken', site: 'Chef Test', recipe: {
+    name: 'עוף בחמאת שום ולימון עם פירה', cuisine: 'צרפתי', flavor: 'חזה עוף צרוב ברוטב חמאת שום ולימון, עם פירה.', source_title: 'Garlic Butter Chicken', source_site: 'Chef Test', chef_or_author: 'שף בדיקה',
+    servings_in_source: 2, ingredients_in_source: ['2 חזות עוף', '3 כפות חמאה', '4 שיני שום', 'לימון', 'פירה תפוחי אדמה עם חמאה'], batch_recipe: false, active_minutes: 20, wait_minutes: 0, changes: [],
+    prep_minutes: 10, cook_minutes: 20, method: 'pan', sauce: 'butter', protein_comp: 'chicken', protein_kind: 'meat', allergens: ['milk'], kosher: 'mixed',
+    ingredients: [
+      { name: 'חזה עוף', food_id: 'm805', grams: 130, state: 'cooked', scale: 'p', role: 'protein', raw_factor: 0.75 },
+      { name: 'חמאה', food_id: 'm4387', grams: 14, scale: 'f', role: 'fat' },
+      { name: 'שום', food_id: 'm3798', grams: 6, scale: 'x', role: 'sauce' },
+      { name: 'לימון', food_id: 'm3115', grams: 20, scale: 'x', role: 'sauce' },
+      { name: 'פירה תפוחי אדמה עם חמאה', food_id: 'm3508', grams: 150, scale: 'c', role: 'carb' },
+    ],
+    steps: [
+      { title: 'צורבים', text: 'צורבים [[0:raw]] חזה עוף בחצי מ-[[1]] חמאה.', heat: 'בינונית-גבוהה', time: '5 דק׳ לכל צד', done: 'לבן לגמרי' },
+      { title: 'רוטב', text: 'ממיסים את שאר החמאה עם [[2]] שום ומיץ מ-[[3]] לימון ויוצקים מעל.', time: '2 דק׳', done: 'רוטב מבריק' },
+      { title: 'מגישים', text: 'מגישים עם [[4]] פירה.', time: '1 דק׳', done: 'חם' },
+    ],
+    chef_tip: 'מורידים מהאש לפני שהחמאה משחימה מדי.',
+  } },
+  unknownFish: { url: 'https://www.example-chef.test/baked-white-fish', site: 'Chef Test', recipe: {
+    name: 'דג אפוי בעשבי תיבול ולימון', cuisine: 'ים תיכוני', flavor: 'פילה דג לבן אפוי עם שום, לימון ועשבים.', source_title: 'Baked White Fish', source_site: 'Chef Test', chef_or_author: 'שף בדיקה',
+    servings_in_source: 2, ingredients_in_source: ['2 פילה דג לבן', 'שום', 'לימון', 'שמן זית', 'תפוחי אדמה'], batch_recipe: false, active_minutes: 10, wait_minutes: 0, changes: [],
+    prep_minutes: 10, cook_minutes: 15, method: 'oven', sauce: 'lemon', protein_comp: 'cod', protein_kind: 'fish', allergens: ['fish'], kosher: 'parve',
+    ingredients: [
+      { name: 'פילה דג לבן', food_id: 'k16_158', grams: 120, scale: 'p', role: 'protein' },
+      { name: 'תפוחי אדמה אפויים', food_id: 'm3453', grams: 200, state: 'cooked', scale: 'c', role: 'carb', raw_factor: 0.85 },
+      { name: 'שמן זית', food_id: 'm4443', grams: 7, scale: 'f', role: 'fat' },
+      { name: 'לימון ושום', food_id: 'm3115', grams: 20, scale: 'x', role: 'sauce' },
+    ],
+    steps: [
+      { title: 'אופים', text: 'מניחים [[0]] דג עם [[3]] לימון ושום ו-[[2]] שמן זית ואופים.', heat: 'תנור 200°', time: '15 דק׳', done: 'מתפרק בקלות' },
+      { title: 'מגישים', text: 'מגישים עם [[1]] תפוחי אדמה.', time: '1 דק׳', done: 'חם' },
+    ],
+    chef_tip: 'לא לאפות יותר מדי — הדג ממשיך להתבשל מחוץ לתנור.',
+  } },
   discover: { url: 'https://www.marionskitchen.com/test-mongolian-beef', site: 'Marion’s Kitchen', recipe: {
     name: 'בקר מונגולי מבריק עם אורז וברוקולי', cuisine: 'סיני', flavor: 'רצועות בקר צרובות ברוטב סויה, ג׳ינג׳ר ושום מתקתק-מבריק, על אורז עם ברוקולי.',
     source_title: 'Mongolian Beef', source_site: 'Marion’s Kitchen', chef_or_author: 'מריון גרסבי', servings_in_source: 4, ingredients_in_source: ['500 ג׳ סטייק פלנק', '3 כפות סויה', 'ג׳ינג׳ר ושום', 'אורז מאודה'],
@@ -76,7 +110,7 @@ function reply(body) {
   const ask = textOf(ms[start].content);
   const turns = ms.slice(start + 1).filter(m => m.role === 'assistant').length;
   const lastResults = (ms[ms.length - 1].content || []).filter?.(b => b.type === 'tool_result') || [];
-  const pick = /גלה/.test(ask) ? RECIPES.discover : /אחר|דג/.test(ask) ? RECIPES.fish : RECIPES.chicken;
+  const pick = /דג לבן/.test(ask) ? RECIPES.unknownFish : /: עוף בחמאה/.test(ask) ? RECIPES.butter : /גלה/.test(ask) ? RECIPES.discover : /אחר|דג/.test(ask) ? RECIPES.fish : RECIPES.chicken;
   const slot = (ask.match(/slot=(\w+)/) || [])[1] || 'dinner';
   if (!/מתכון|שף|משהו אחר|גלה/.test(ask)) return msg([{ type: 'text', text: 'שלום! (תשובה מדומה)' }], 'end_turn');
   if (turns === 0) return msg([{ type: 'tool_use', id: id('toolu'), name: 'get_status', input: {} }], 'tool_use');
@@ -92,7 +126,7 @@ function reply(body) {
     { type: 'tool_use', id: id('toolu'), name: 'save_chef_meal', input: { slot, request_summary: ask.slice(0, 60), recipe: { ...pick.recipe, source_url: pick.url } } },
   ], 'tool_use');
   let r = {}; try { r = JSON.parse(lastResults[0]?.content || '{}'); } catch {}
-  return msg([{ type: 'text', text: r.saved ? `מצאתי ב-${pick.site} את "${pick.recipe.name}". המנה שלך: ${r.totals.kcal} קק״ל ו-${r.totals.protein} ג׳ חלבון — מתוך ${r.budget_for_meal.kcal} קק״ל שנשארו ל${r.slot_label}.` : `לא הצלחתי: ${r.reason || r.error}` }], 'end_turn');
+  return msg([{ type: 'text', text: r.pending ? `שמרתי את "${pick.recipe.name}", אבל לפני שאציג אותו ככשר: ${r.kosher_question.join(' ')}` : r.saved ? `מצאתי ב-${pick.site} את "${pick.recipe.name}". המנה שלך: ${r.totals.kcal} קק״ל ו-${r.totals.protein} ג׳ חלבון — מתוך ${r.budget_for_meal.kcal} קק״ל שנשארו ל${r.slot_label}.` : `לא הצלחתי: ${r.reason || r.error}` }], 'end_turn');
 }
 
 export function startMock(port) {

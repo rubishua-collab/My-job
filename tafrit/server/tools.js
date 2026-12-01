@@ -10,6 +10,7 @@ import { weeklyReview } from '../shared/adjust.js';
 import { SOURCES, sourcesFor } from '../shared/sources.js';
 import { newId, listDocs } from './db.js';
 import { isSuggestion } from '../shared/daybook.js';
+import { kosherize, kosherBadge } from '../shared/kosher.js';
 
 const r = x => Math.round(x);
 const SLOT_WORDS = [[/בוקר/, 'breakfast'], [/צהר/, 'lunch'], [/ערב/, 'dinner'], [/ביניים|נשנוש|חטיף/, 'snack'], [/לילה/, 'night']];
@@ -106,15 +107,20 @@ export function saveChefMeal(uid, input, cards, ctx = {}) {
   const entries = S.entriesFor(uid, d, d);
   const budget = budgetForSlot({ profile, target: tgt, entries, foods, slot: s });
   const fc = familyContext({ entries: S.entriesFor(uid, addDays(d, -6), d), foods, date: d, slot: s });
-  const res = chefOption({ ...recipe, id: 'tmp' }, { foods, slot: s, profile, ...fc }, budget);
+  // כשרות ברמת הארוחה: גרסה כשרה (הערכים מחושבים לפי ההחלפה), או "ממתין לבירור" כשחסר מידע
+  const k0 = kosherize({ ...recipe, id: 'tmp' }, foods);
+  if (k0.info.status === 'blocked') return { saved: false, kosher: 'לא כשר', reason: `יש במתכון מצרך שאין לו חלופה כשרה: ${k0.info.blocked.join(', ')}. בחר מתכון אחר.` };
+  const res = k0.info.status === 'pending' ? { option: null } : chefOption(k0.recipe, { foods, slot: s, profile: { ...profile, kosher: true }, ...fc }, budget);
   if (res.fail) return { saved: false, fits: false, reason: res.fail, budget_for_meal: { kcal: budget.kcal, protein: budget.protein }, mapping, hint: 'שנה את סוגי ההתאמה (scale) או בחר מתכון אחר שמתאים יותר לכמות שנשארה.' };
   let doc;
   try { doc = S.saveChef(uid, recipe); } catch (e) { return { saved: false, error: e.message, mapping }; }
-  const opt = chefOption(doc, { foods, slot: s, profile, ...fc }, budget).option;
+  const kd = kosherize(doc, foods);
+  if (kd.info.status === 'pending') return { saved: true, pending: true, kosher_question: kd.info.pending.map(q => q.ask), note: 'המתכון נשמר אבל ממתין לבירור כשרות ולא יוצג ככשר עד שהמשתמש ישלים: שאל אותו את השאלה הזו בקצרה (או שיענה בלשונית "מתכוני שף").' };
+  const opt = chefOption(kd.recipe, { foods, slot: s, profile: { ...profile, kosher: true }, ...fc }, budget).option;
   const card = mealCard(d, s, profile, opt);
   cards?.push(card);
   return { saved: true, card_id: card.id, slot: s, slot_label: slotLabel(profile, s), budget_for_meal: { kcal: budget.kcal, protein: budget.protein, carbs: budget.carbs, fat: budget.fat }, remaining_today: budget.remain,
-    totals: opt.totals, scaled_items: opt.items.map(i => `${i.name}: ${i.qty ? i.qty + ' × ' : ''}${i.grams} ג׳${i.st === 'cooked' ? ' (אחרי בישול)' : i.st === 'raw' || i.st === 'dry' ? ' (לפני בישול)' : ''}`), adjusted: opt.chef.scaled, mapping,
+    kosher: kosherBadge(kd.info), kosher_changes: kd.info.changes, needs_hechsher: kd.info.hechsher, totals: opt.totals, scaled_items: opt.items.map(i => `${i.name}: ${i.qty ? i.qty + ' × ' : ''}${i.grams} ג׳${i.st === 'cooked' ? ' (אחרי בישול)' : i.st === 'raw' || i.st === 'dry' ? ' (לפני בישול)' : ''}`), adjusted: opt.chef.scaled, mapping,
     note: 'המנה מוצגת למשתמש ככרטיס עם "הוסף לארוחה", "אכלתי", "שמור כקבועה" ו"איך מכינים?". בטקסט: למה בחרת בה בשבילו (במספרים מהכלי) ומה שינית — בקצרה.' };
 }
 export const normUrl = u => { try { const x = new URL(String(u)); if (!/^https?:$/.test(x.protocol)) return null; x.hash = ''; return x.toString().replace(/\/$/, ''); } catch { return null; } };
@@ -221,7 +227,11 @@ export const TOOL_DEFS = [
           grams: { type: 'number', description: 'גרמים למנה אחת, באותו מצב של המזון במאגר (מבושל/נא/יבש)' }, state: { type: 'string', enum: ['raw', 'cooked', 'dry'] },
           scale: { type: 'string', enum: ['p', 'pw', 'c', 'f', 'x'], description: 'p=חלבון ראשי; pw=זז עם החלבון (מרינדה, זיגוג); c=תוספת פחמימה; f=שמן/שומן; x=קבוע' },
           role: { type: 'string', enum: ['protein', 'carb', 'veg', 'fruit', 'fat', 'sauce', 'extra'] }, unit: { type: 'string' }, unit_grams: { type: 'number', description: 'למצרך שנספר ביחידות (ביצה 58, טורטייה 35, פיתה 100)' },
-          raw_factor: { type: 'number', description: 'משקל מבושל ÷ משקל לפני בישול (אורז 3, פסטה 2.3, עוף 0.75, דג 0.8)' } }, required: ['name', 'grams', 'scale', 'role'], additionalProperties: false } },
+          raw_factor: { type: 'number', description: 'משקל מבושל ÷ משקל לפני בישול (אורז 3, פסטה 2.3, עוף 0.75, דג 0.8)' },
+          fish_species: { type: 'string', description: 'לדג: המין המדויק כפי שבמקור (סלמון, בקלה…). אם המקור לא מציין — השאר ריק' },
+          unknown_sauce: { type: 'boolean', description: 'true לרוטב/תערובת שהרכבם לא ידוע (לא ברור אם בשרי, חלבי או פרווה)' },
+          kosher_cat: { type: 'string', enum: ['meat', 'dairy', 'parve'], description: 'אם ידוע בוודאות' },
+          hechsher: { type: 'string', description: 'איזו גרסה כשרה נדרשת (למשל "ציר עוף בהכשר", "רוטב צדפות צמחי בהכשר")' } }, required: ['name', 'grams', 'scale', 'role'], additionalProperties: false } },
         spices: { type: 'string' },
         steps: { type: 'array', description: 'שלבים בעברית מהפעולה הראשונה ועד ההגשה. בטקסט אפשר [[n]] לכמות של מצרך n ו-[[n:raw]] למשקל לפני בישול.', items: { type: 'object', properties: { title: { type: 'string' }, text: { type: 'string' }, heat: { type: 'string', description: 'עוצמת אש או חום תנור' }, time: { type: 'string' }, done: { type: 'string', description: 'איך יודעים שאפשר להמשיך' }, parallel: { type: 'string', description: 'מה אפשר לעשות במקביל' }, waiting: { type: 'boolean', description: 'שלב המתנה (השריה, מקרר) ולא עבודה' } }, required: ['title', 'text', 'time', 'done'], additionalProperties: false } },
         chef_tip: { type: 'string', description: 'טיפ שף ספציפי למנה' },

@@ -311,3 +311,15 @@ form.ac-open { padding-bottom: 70vh; }
 .cp-more > summary { cursor: pointer; padding: 10px 14px; font-size: 14px; font-weight: 600; color: var(--info); min-height: 44px; }
 .cp-more .sugg { border: 0; border-radius: 0; }
 .discover { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
+/* ---- כשרות בלשונית מתכוני שף ---- */
+.cp-kosher { font-size: 13px; font-weight: 700; }
+.chefmode { display: grid; grid-template-columns: 1fr 1fr; }
+.kfilter { margin: 8px 0 4px; }
+.kfilter .chip { min-height: 40px; }
+.chefpick.static { cursor: default; }
+.dayslot { margin: 14px 0 6px; font-size: 16px; }
+.pendlist { margin-top: 14px; border: 1.5px dashed var(--accent); border-radius: 14px; padding: 10px 12px; }
+.pendlist h4 { margin: 0 0 6px; }
+.pend + .pend { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.ring small.hech { color: var(--info); }
+.kline { margin: 4px 0; }

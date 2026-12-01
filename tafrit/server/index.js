@@ -168,6 +168,7 @@ route('POST', '/api/chef/search', async (req, res, { user, body }) => {
   }
   return chat(user, msg, { chef: true, slot });
 });
+route('PUT', '/api/chef/:id/resolve', (req, res, { user, body, params }) => S.resolveChef(user.id, params.id, body));
 route('DELETE', '/api/chef/:id', (req, res, { user, params }) => S.deleteChef(user.id, params.id));
 route('GET', '/api/export', (req, res, { user }) => S.exportAll(user.id));
 route('POST', '/api/import', (req, res, { user, body }) => S.importAll(user.id, body));

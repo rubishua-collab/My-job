@@ -8,10 +8,16 @@ export { waterGoalMl, CUP_ML };
 import { profileOn, planFor, planPeriods } from '/shared/plans.js';
 import { CHEF_SEED } from '/shared/chef-seed.js';
 import { CHEF_IMPORTS } from '/shared/chef-imports.js';
+import { kosherize } from '/shared/kosher.js';
 /** מתכוני השף: המאגר של האפליקציה + מה שהמלווה מצא לי ברשת */
-export const chefLib = () => [...CHEF_IMPORTS, ...CHEF_SEED, ...(D.state?.chefRecipes || [])];
-/** ספריית "👨‍🍳 מתכוני שף": רק מתכונים אמיתיים של שפים עם קישור למקור (מיובאים + מה שהמלווה גילה) */
-export const chefOnly = () => chefLib().filter(r => r.source?.type === 'web');
+// כל מתכון עובר בדיקת כשרות ברמת הארוחה (shared/kosher.js): גרסה כשרה כשצריך, "ממתין לבירור" כשחסר מידע, ולא כשר — לא מוצג
+const kmemo = new Map();
+const kosherOfR = r => { const key = `${r.id}|${r.updatedAt || ''}|${(r.ingredients || []).map(i => i.foodId).join(',')}`; if (!kmemo.has(key)) kmemo.set(key, kosherize(r, D.foods).recipe); return kmemo.get(key); };
+export const chefLib = () => [...CHEF_IMPORTS, ...CHEF_SEED, ...(D.state?.chefRecipes || [])].map(kosherOfR).filter(r => r.kosherInfo.status !== 'blocked');
+/** ספריית "👨‍🍳 מתכוני שף": מתכונים אמיתיים של שפים עם קישור (מיובאים + שהמלווה גילה), כשרים וברורים */
+export const chefOnly = () => chefLib().filter(r => r.source?.type === 'web' && r.kosherInfo.status !== 'pending');
+/** מתכונים שממתינים לבירור כשרות (סוג הדג / הרכב הרוטב) */
+export const chefPending = () => chefLib().filter(r => r.source?.type === 'web' && r.kosherInfo.status === 'pending');
 export const chefById = id => chefLib().find(r => r.id === id) || null;
 /** מזונות מהארוחות שסימנתי כ"קבועה" — כדי ללמוד מה אני אוהב */
 export const likedFoods = () => new Set((D.state?.fixedMeals || []).flatMap(m => (m.items || []).map(i => i.foodId)));

@@ -362,6 +362,39 @@ export function chefOptions(ctx, budget) {
   const slotKey = ctx.slot === 'night' ? 'snack' : ctx.slot;
   return chefCands({ ...ctx, pantry: null, noCook: false }, budget, filt, slotKey, null).sort((a, b) => b.score - a.score).map(finalize);
 }
+/**
+ * תפריט שף ליום שלם: שומר ארוחות שנאכלו, נשמרו או ננעלו, ומשלים רק את הפנויות — כל אחת לפי היתרה שנשארה לה.
+ * גיוון: לא אותו מתכון פעמיים, ביצים פעם ביום, ועוף/דג/בקר לפחות פעם ביום (אם עוד לא היה). filter: סינון כשרות (בשרי/חלבי/פרווה/דגים).
+ * alt: { slot: n } — "מנה אחרת" למשבצת. אם אין מתכון שף שמתאים — הצעה מהמאגר הרגיל (מסומנת).
+ */
+export function chefDay(ctx) {
+  const { profile, target, foods } = ctx;
+  const entries = ctx.entries || []; const locked = new Set(ctx.locked || []);
+  const weights = mealWeights(profile);
+  const fixed = new Set(entries.filter(e => locked.has(e.meal) || e.status === 'eaten' || isReserved(e)).map(e => e.meal));
+  const toFill = weights.filter(w => !fixed.has(w.id)).map(w => w.id);
+  const kept = entries.filter(e => fixed.has(e.meal));
+  const hist = ctx.history || entries;
+  const fc = ctx.date ? familyContext({ entries: hist.filter(e => e.date !== ctx.date || fixed.has(e.meal)), foods, date: ctx.date, slot: null }) : { dayFams: new Map(), weekFams: new Map() };
+  const dayFams = new Map(fc.dayFams); const used = new Set(); let dayEggs = eggCount(kept.map(e => ({ comp: e.comp, grams: e.grams, qty: e.qty })));
+  const plan = [];
+  for (const slot of toFill) {
+    const open = toFill.filter(s => !plan.some(p => p.slot === s));
+    const b = budgetForSlot({ profile, target, entries: [...kept, ...plan.flatMap(p => p.option.items.map(i => ({ meal: p.slot, foodId: i.foodId, grams: i.grams, status: 'planned' })))], foods, slot, openSlots: open });
+    const haveMain = [...dayFams.keys()].some(f => MAIN_GROUPS.includes(famGroup(f)));
+    const mainsLeft = open.filter(s => MAIN_SLOTS.includes(s));
+    let opts = chefOptions({ ...ctx, slot, dayFams, weekFams: fc.weekFams, dayT: used, dayEggs }, b).filter(o => kosherMatchCat(o.chef?.kosher, ctx.filter));
+    if (MAIN_SLOTS.includes(slot) && !haveMain) { const m = opts.filter(o => MAIN_GROUPS.includes(famGroup(o.fam))); if (m.length) opts = m; }
+    const n = opts.length ? (ctx.alt?.[slot] || 0) % opts.length : 0;
+    let option = opts[n] || null, fallback = false;
+    if (!option) { option = suggestMeals({ ...ctx, chef: null, slot, dayFams, weekFams: fc.weekFams, dayT: used, dayEggs, diverse: false }, b, 1)[0] || null; fallback = !!option; }
+    if (!option) continue;
+    plan.push({ slot, option, budget: b, fallback, count: opts.length, index: n });
+    used.add(option.templateId); if (option.fam) dayFams.set(option.fam, (dayFams.get(option.fam) || 0) + 1); dayEggs += eggCount(option.items);
+  }
+  return { keptSlots: weights.filter(w => fixed.has(w.id)).map(w => w.id), plan };
+}
+const kosherMatchCat = (k, f) => !f || f === 'all' || (f === 'fish' ? !!k?.fish : k?.cat === f);
 /** הצעה אחת ממתכון שף מסוים (מתכון שהמלווה מצא עכשיו): { option } או { fail } */
 export function chefOption(r, ctx, budget) {
   const filt = profileFilter(ctx.profile);
@@ -450,7 +483,7 @@ function shapeItem({ comp, foodId, name, foodName, role, grams, unit, qty, appro
 /** מה שהכרטיס צריך כדי להציג מתכון שף: מקור, מה שיניתי, טיפ, מטבח */
 export function chefMeta(r, items) {
   const u0 = (r.ingredients || []).find(g => g.scale === 'u'); const ui = u0 && items.find(i => i.foodId === u0.foodId);
-  return { id: r.id, cuisine: r.cuisine || null, chefName: r.chef || r.source?.author || null, source: r.source || { type: 'app' }, changes: r.changes || [], scaled: scaleNotes(items), tip: r.tip || null,
+  return { id: r.id, kosher: r.kosherInfo ? { cat: r.kosherInfo.cat, fish: r.kosherInfo.fish, status: r.kosherInfo.status, changes: r.kosherInfo.changes } : null, kosherOf: r.kosherOf || null, cuisine: r.cuisine || null, chefName: r.chef || r.source?.author || null, source: r.source || { type: 'app' }, changes: r.changes || [], scaled: scaleNotes(items), tip: r.tip || null,
     prepMin: +r.activeMin || +r.prepMin || 0, cookMin: +r.cookMin || 0, waitMin: +r.waitMin || 0, mode: r.mode || 'plate', serves: r.serves || null, discovered: !!r.discovered || r.source?.discovered || false,
     mine: items.filter(i => i.mine).map(i => `${i.name}: ${i.qty ? i.qty + ' ' + (i.unit || '') : i.grams + ' ג׳'}${i.why ? ' — ' + i.why : ''}`),
     units: r.uniform && ui ? unitsTxt(r.uniform, Math.max(1, Math.round(ui.grams / u0.grams))) + ` מתוך תבנית של ${r.uniform.yield}` : null };

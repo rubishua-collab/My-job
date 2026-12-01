@@ -26,7 +26,7 @@ function roundG(ing, g) {
  * budget: { kcal, protein, carbs?, fat? } — כמו budgetForSlot
  */
 export function fitChef(recipe, budget, foods) {
-  const ings = (recipe.ingredients || []).map(i => ({ ...i, food: foods.get(i.foodId) }));
+  const ings = (recipe.ingredients || []).filter(i => !i.removed).map(i => ({ ...i, food: foods.get(i.foodId) }));
   const missing = ings.filter(i => !i.food).map(i => i.name);
   if (missing.length) return { fail: `חסר במאגר: ${missing.join(', ')}` };
   const val = (i, f = 1) => nutrients(i.food, i.grams * f);
@@ -96,7 +96,7 @@ export function amountText(it, servings = 1) {
   return `${g} ג׳`;
 }
 export function fillSteps(steps, items, servings = 1, units = null) {
-  return (steps || []).map(s => ({ ...s, text: String(s.text || '').replace(/\[\[units\]\]/g, units || '').replace(/\[\[(\d+)(:raw)?\]\]/g, (m, n, raw) => { const it = items[+n]; if (!it) return ''; return raw ? `${roundRaw(it.grams * servings / (it.raw || 1))} ג׳` : amountText(it, servings); }) }));
+  return (steps || []).map(s => ({ ...s, text: String(s.text || '').replace(/\[\[units\]\]/g, units || '').replace(/\[\[(\d+)(:raw)?\]\]/g, (m, n, raw) => { const it = items[+n]; if (!it || it.removed) return ''; return raw ? `${roundRaw(it.grams * servings / (it.raw || 1))} ג׳` : amountText(it, servings); }) }));
 }
 
 /** בדיקת תקינות למתכון שמגיע מהמלווה (או מהמאגר) לפני שמירה */
@@ -122,7 +122,8 @@ export function chefBlocked(recipe, profile = {}, filt) {
   const al = new Set(profile.allergies || []);
   for (const a of recipe.allergens || []) if (al.has(a)) out.push('אלרגיה');
   if (recipe.proteinComp && filt && COMPONENTS[recipe.proteinComp] && (!filt.allowed(recipe.proteinComp) || !filt.auto(recipe.proteinComp))) out.push('לא מתאים לפרופיל האכילה');
-  if (profile.kosher && recipe.kosher === 'mixed') out.push('בשר וחלב');
+  if (recipe.kosherInfo && ['pending', 'blocked'].includes(recipe.kosherInfo.status)) out.push(recipe.kosherInfo.status === 'pending' ? 'ממתין לבירור כשרות' : 'לא כשר');
+  else if (profile.kosher && !recipe.kosherInfo && recipe.kosher === 'mixed') out.push('בשר וחלב');
   const avoid = (profile.avoid || []).map(s => String(s).trim()).filter(w => w.length > 1);
   const text = [recipe.name, ...(recipe.ingredients || []).map(i => i.name)].join(' ');
   if (avoid.some(w => text.includes(w))) out.push('מכיל משהו שביקשת להימנע ממנו');
@@ -137,6 +138,7 @@ export function chefView(recipe, items, { servings = 1, foods } = {}) {
   const pool = [...(items || [])];
   const aligned = [];
   for (const ing of recipe.ingredients || []) {
+    if (ing.removed) { aligned.push({ removed: true, name: ing.name, grams: 0, foodId: ing.foodId }); continue; }
     const k = pool.findIndex(x => x.foodId === ing.foodId);
     if (k < 0) return null;
     const it = pool.splice(k, 1)[0];
@@ -148,9 +150,9 @@ export function chefView(recipe, items, { servings = 1, foods } = {}) {
   const unitsN = recipe.uniform && uIt ? Math.max(1, Math.round(uIt.grams / u0.grams)) : null;
   return {
     title: recipe.name, flavor: recipe.flavor || null, servings, prepMin: +recipe.activeMin || +recipe.prepMin || 0, cookMin: +recipe.cookMin || 0, waitMin: +recipe.waitMin || 0, simple: false, chef: true,
-    chefName: recipe.chef || recipe.source?.author || null, mode: recipe.mode || 'plate', serves: recipe.serves || null, servesNote: recipe.servesNote || null, batch: recipe.batch || null, options: recipe.options || null, partNote: recipe.partNote || null,
+    chefName: recipe.chef || recipe.source?.author || null, kosher: recipe.kosherInfo || null, kosherOf: recipe.kosherOf || null, mode: recipe.mode || 'plate', serves: recipe.serves || null, servesNote: recipe.servesNote || null, batch: recipe.batch || null, options: recipe.options || null, partNote: recipe.partNote || null,
     units: recipe.uniform && unitsN ? `${unitsTxt(recipe.uniform, unitsN * servings)} מתוך תבנית של ${recipe.uniform.yield}` : null,
-    ingredients: aligned.map(it => { const g = recipe.ingredients.find(x => x.foodId === it.foodId && x.name === it.name) || {}; return { name: it.name, amount: amountText(it, servings), state: stateOf(it, it.food), mine: !!g.mine, note: [it.raw && it.raw !== 1 && stateOf(it, it.food) === 'אחרי בישול' ? `≈ ${rawGrams(it, servings)} ג׳ לפני הבישול` : null, g.mine ? g.why || null : null].filter(Boolean).join(' · ') || null }; }),
+    ingredients: aligned.filter(it => !it.removed).map(it => { const g = recipe.ingredients.find(x => x.foodId === it.foodId && x.name === it.name) || {}; return { name: it.name, amount: amountText(it, servings), state: stateOf(it, it.food), mine: !!g.mine, note: [it.raw && it.raw !== 1 && stateOf(it, it.food) === 'אחרי בישול' ? `≈ ${rawGrams(it, servings)} ג׳ לפני הבישול` : null, g.mine ? g.why || null : null].filter(Boolean).join(' · ') || null, hechsher: (recipe.kosherInfo?.hechsher || {})[it.name] || null }; }),
     spices: recipe.spices || null,
     steps: fillSteps(recipe.steps, aligned, servings, recipe.uniform && unitsN ? unitsTxt(recipe.uniform, unitsN * servings) : null).map(s => ({ title: s.title, text: s.text, heat: s.heat || null, time: s.time || null, done: s.done || null, par: s.par || null, wait: !!s.wait })),
     notes: [], tip: recipe.tip || null, source: recipe.source || { type: 'app' }, changes: recipe.changes || [],

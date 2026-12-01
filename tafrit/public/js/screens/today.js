@@ -1,11 +1,11 @@
 // "היום שלי": סיכום, שקילת בוקר, שלוש פעולות, הארוחות עם תכננתי / אכלתי / ערוך כמות
 import { route, go } from '../app.js';
-import { D, refresh, profile, baseProfile, planOn, today, food, foodOf, targetOn, slots, entriesOn, dayDoc, dayTotals, recentComps, waterGoalMl, CUP_ML, chefLib, chefById, likedFoods, chefOnly } from '../data.js';
+import { D, refresh, profile, baseProfile, planOn, today, food, foodOf, targetOn, slots, entriesOn, dayDoc, dayTotals, recentComps, waterGoalMl, CUP_ML, chefLib, chefById, likedFoods, chefOnly, chefPending } from '../data.js';
 import { TRAIN_BONUS, SLOT_ORDER } from '/shared/nutrition.js';
 import { save, del, get } from '../api.js';
 import { $, $$, esc, n0, n1, kg, toast, openSheet, meter, on, confirmSheet } from '../ui.js';
 import { nutrients, qtyText, unitsFor, STATE, isVegFruit } from '/shared/foods.js';
-import { chefOptions, suggestMeals, budgetForSlot, planDay, nextSlot, swapItem, swapCandidates, familyContext, PLANNER_SOURCES, SWAP_LABEL, sizeMeal, swapChoices, applySwap, substituteFood, famGroup, otherMeal, recipeContext, requiredGroups, mainBlockers, eatingProfileOf, dailyRuleGroups, DIETS } from '/shared/planner.js';
+import { chefDay, chefOptions, suggestMeals, budgetForSlot, planDay, nextSlot, swapItem, swapCandidates, familyContext, PLANNER_SOURCES, SWAP_LABEL, sizeMeal, swapChoices, applySwap, substituteFood, famGroup, otherMeal, recipeContext, requiredGroups, mainBlockers, eatingProfileOf, dailyRuleGroups, DIETS } from '/shared/planner.js';
 import { COMPONENTS, componentsInText } from '/shared/catalog.js';
 import { dayBudget, afterMeal, isSuggestion, isReserved } from '/shared/daybook.js';
 import { addDays, dmy, hebDay, israelMinutes, savedAt } from '/shared/dates.js';
@@ -16,6 +16,7 @@ import { openEatingProfile } from './eating.js';
 import { recipeFor, recipeHtml } from '../recipe-view.js';
 import { compOf } from '/shared/recipe.js';
 import { chefView } from '/shared/chef.js';
+import { kosherBadge, KOSHER_FILTERS, kosherMatch, FISH_CHOICES } from '/shared/kosher.js';
 
 let curDate = null;
 
@@ -352,7 +353,7 @@ export function suggestionHtml(o, key, ui = {}, { addLabel = 'הוסף לתכנ�
 export const chefTimeText = c => { const work = (c.prepMin || 0) + (c.cookMin || 0); return `⏱ ${work} דק׳${c.waitMin ? ` + ${c.waitMin >= 120 ? Math.round(c.waitMin / 60) + ' שעות' : c.waitMin + ' דק׳'} המתנה` : ''}`; };
 export function chefHeadHtml(o) {
   const c = o.chef; const src = c.source || {}; const web = src.type === 'web';
-  return `<div class="chefhd"><span class="chefbadge">${web ? `👨‍🍳 ${esc(c.chefName || 'מתכון שף')}` : '🍳 מתכון הבית'}${c.cuisine ? ` · ${esc(c.cuisine)}` : ''}</span><span class="tiny">${chefTimeText(c)}</span></div>
+  return `<div class="chefhd"><span class="chefbadge">${web ? `👨‍🍳 ${c.kosherOf ? `גרסה כשרה בהשראת ${esc(c.kosherOf)}` : esc(c.chefName || 'מתכון שף')}` : '🍳 מתכון הבית'}${c.cuisine ? ` · ${esc(c.cuisine)}` : ''}</span>${c.kosher ? `<span class="cp-kosher">${esc(kosherBadge(c.kosher))}</span>` : ''}<span class="tiny">${chefTimeText(c)}</span></div>
     <div class="chefsrc small">${web && src.url ? `מקור: <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.site || src.title || 'המתכון המקורי')}${src.author && src.author !== src.site ? ` · ${esc(src.author)}` : ''} ↗</a>` : 'מקור: מאגר תפריטי פרו (לא מהרשת)'}</div>
     ${c.units ? `<div class="small"><b>בצלחת שלי:</b> ${esc(c.units)}</div>` : ''}`;
 }
@@ -468,7 +469,7 @@ async function openSuggest(date, slot, done) {
   const opened = Date.now().toString(36);
   const cards = new Map(); // key → { opt, slot, seen } — "r0…" מהמאגר, "c-<id>" מתכוני שף
   const reg = { keys: [], idx: 0, seq: 0 };
-  const chef = { keys: [], busy: false, msg: '', q: '', fresh: new Set(), adding: false };
+  const chef = { keys: [], busy: false, msg: '', q: '', fresh: new Set(), adding: false, mode: 'one', filter: 'all', alt: {}, day: null };
   const s = openSheet({ title: `הצעות ל${label()}`, body: '<div id="sg"></div>' });
   const fmt = v => [['kcal', 'קק״ל'], ['protein', 'ג׳ חלבון'], ['carbs', 'ג׳ פחמימה'], ['fat', 'ג׳ שומן']].filter(([k]) => v[k] != null).map(([k, u]) => v[k] < -0.5 ? `<span class="over">חריגה ${n0(-v[k])} ${u}</span>` : `<b class="num">${n0(v[k])}</b> ${u}`).join(' · ');
   const afterLine = o => `<p class="after small" data-after>אם תאכל את הארוחה הזאת, יישארו לך היום: ${fmt(afterMeal(day, o.totals))}</p>`;
@@ -482,12 +483,36 @@ async function openSuggest(date, slot, done) {
     return `<div class="chefitem${chef.fresh.has(c.id) ? ' fresh' : ''}" data-opt="${key}">
       <button type="button" class="chefpick" data-pickchef="${key}" ${chef.adding ? 'disabled' : ''} aria-label="בחר ${esc(o.name)} ל${esc(label())}">
         <span class="cp-name">${chef.fresh.has(c.id) ? '<span class="newtag">חדש</span> ' : ''}${esc(o.name)}</span>
-        <span class="cp-chef">👨‍🍳 ${esc(c.chefName || '')}${c.cuisine ? ` · ${esc(c.cuisine)}` : ''}</span>
+        <span class="cp-chef">👨‍🍳 ${c.kosherOf ? `גרסה כשרה בהשראת ${esc(c.kosherOf)}` : esc(c.chefName || '')}${c.cuisine ? ` · ${esc(c.cuisine)}` : ''}</span>
+        ${c.kosher ? `<span class="cp-kosher">${esc(kosherBadge(c.kosher))}</span>` : ''}
         <span class="cp-meta"><span>${chefTimeText(c)}</span><span><b class="num">${n0(o.totals.kcal)}</b> קק״ל</span><span><b class="num">${n0(o.totals.protein)}</b> ג׳ חלבון</span></span>
         ${c.units ? `<span class="cp-units">בצלחת שלי: ${esc(c.units)}</span>` : ''}
-        <span class="cp-go">הקש כדי לבחור ←</span></button>
+        <span class="cp-go">הוסף לארוחה שלי ←</span></button>
       <details class="cp-more"><summary>פרטים ואיך מכינים</summary>${suggestionHtml(o, key, ui.get(key), { footer: '', swap: false })}</details></div>`;
   };
+  // מתכון שממתין לבירור: שאלה אחת (איזה דג / מה ברוטב), ורק אחרי תשובה הוא מוצג ככשר
+  const pendHtml = r => { const q = r.kosherInfo.pending[0];
+    return `<div class="pend" data-pend="${esc(r.id)}"><b>${esc(r.name)}</b> <span class="tiny muted">· ${esc(r.chef || r.source?.author || '')}</span><p class="small" style="margin:4px 0">${esc(q.ask)} — עד שנדע, המתכון לא מוצג ככשר.</p>
+      ${q.kind === 'fish' ? `<div class="row" style="gap:6px"><select class="in grow" aria-label="סוג הדג" data-pendsel>${FISH_CHOICES.map(([id, n]) => `<option value="${id}">${n}</option>`).join('')}</select><button type="button" class="btn sm" data-pendok="${esc(r.id)}|${q.k}">אשר</button></div>`
+        : `<div class="row" style="gap:6px">${[['meat', 'בשרי'], ['dairy', 'חלבי'], ['parve', 'פרווה']].map(([c, l]) => `<button type="button" class="btn sm soft" data-pendcat="${esc(r.id)}|${q.k}|${c}">${l}</button>`).join('')}</div>`}</div>`; };
+  // תפריט שף ליום שלם: ארוחות שנשמרו/נאכלו נשארות, הפנויות מושלמות
+  const dayHtml = () => {
+    const d = chef.day; if (!d) return '';
+    const lbl = id => slots(date).find(x => x.id === id)?.label || id;
+    const keptK = entriesOn(date).filter(e => d.keptSlots.includes(e.meal)).reduce((a, e) => a + nutrients(foodOf(e), e.grams).kcal, 0);
+    const sum = d.plan.reduce((a, x) => { a.k += x.option.totals.kcal; a.p += x.option.totals.protein; a.c += x.option.totals.carbs; a.f += x.option.totals.fat; return a; }, { k: 0, p: 0, c: 0, f: 0 });
+    return `${d.keptSlots.length ? `<div class="note">נשארות כמו שהן (נאכלו, נשמרו או ננעלו): ${d.keptSlots.map(x => esc(lbl(x))).join(', ')} — ${n0(keptK)} קק״ל.</div>` : ''}
+      ${d.plan.length ? d.plan.map(x => { const k = 'd-' + x.slot; cards.set(k, { opt: x.option, slot: x.slot, seen: new Set() }); const c = x.option.chef;
+        return `<h4 class="dayslot">${esc(lbl(x.slot))}</h4><div class="chefitem" data-opt="${k}"><div class="chefpick static">
+          <span class="cp-name">${esc(x.option.name)}</span>
+          ${c ? `<span class="cp-chef">👨‍🍳 ${c.kosherOf ? `גרסה כשרה בהשראת ${esc(c.kosherOf)}` : esc(c.chefName || '')}</span><span class="cp-kosher">${esc(kosherBadge(c.kosher))}</span>` : '<span class="cp-chef">מהמאגר הרגיל — אין מתכון שף שמתאים לארוחה הזו</span>'}
+          <span class="cp-meta">${c ? `<span>${chefTimeText(c)}</span>` : ''}<span><b class="num">${n0(x.option.totals.kcal)}</b> קק״ל</span><span><b class="num">${n0(x.option.totals.protein)}</b> ג׳ חלבון</span></span></div>
+          <div class="row" style="gap:6px;padding:0 12px 8px">${x.count > 1 ? `<button type="button" class="btn xs soft" data-dayalt="${x.slot}">🔄 מנה אחרת</button>` : ''}</div>
+          <details class="cp-more"><summary>פרטים ואיך מכינים</summary>${suggestionHtml(x.option, k, ui.get(k), { footer: '', swap: false })}</details></div>`; }).join('') : '<div class="empty-state">כל הארוחות של היום כבר נאכלו, נשמרו או ננעלו.</div>'}
+      ${d.plan.length ? `<div class="card tight" style="margin-top:10px">התפריט שהוצע: <b class="num">${n0(sum.k)}</b> קק״ל · ${n0(sum.p)} ג׳ חלבון · ${n0(sum.c)} ג׳ פחמימה · ${n0(sum.f)} ג׳ שומן<br><span class="small muted">נשאר לאכול היום: ${fmt(day.remain)}</span></div>
+      <button type="button" class="btn block" data-dayadd style="margin-top:10px" ${chef.adding ? 'disabled' : ''}>הוסף לארוחה שלי — כל התפריט (${d.plan.length} ארוחות)</button>` : ''}`;
+  };
+  const buildDay = () => { chef.day = chefDay({ profile: { ...p, kosher: true }, target: tgt, foods: D.foods, entries: entriesOn(date), history: D.state.entries, date, locked: dayDoc(date).locked || [], recent: recentComps(date), maxPrep: +p.prepMinutes || 0, chef: chefOnly(), likedFoods: likedFoods(), filter: chef.filter, alt: chef.alt }); };
   const draw = () => {
     const head = `<label class="field"><span>למשבצת</span><select class="in" id="sgslot">${slots(date).map(x => `<option value="${x.id}" ${x.id === slot ? 'selected' : ''}>${esc(x.label)} · ${x.time}</option>`).join('')}</select></label>
       <div class="note" id="sgbud">נשאר לאכול היום: ${fmt(day.remain)}.${day.hasReserved ? ` מתוכם משוריין לארוחות ששמרת: <b class="num">${n0(day.reserved.kcal)}</b> קק״ל.` : ''} לארוחה הזו: כ-<b class="num" data-bk>${n0(b.kcal)}</b> קק״ל ו-<b class="num" data-bp>${n0(b.protein)}</b> ג׳ חלבון${b.open.length > 1 ? ` (נשאר מקום גם ל${b.open.filter(x => x !== slot).map(x => slots(date).find(y => y.id === x)?.label).filter(Boolean).join(', ')})` : ''}.</div>${lastMainNote && tab === 'reg' ? `<div class="note ok" style="margin-top:8px">${esc(lastMainNote)}</div>` : ''}`;
@@ -500,9 +525,14 @@ async function openSuggest(date, slot, done) {
         ${key ? suggestionHtml(cards.get(key).opt, key, ui.get(key), { footer: `${afterLine(cards.get(key).opt)}${tabsHtml()}${addRow(key)}` }) : `<div class="sugg"><div class="empty-state">לא מצאתי הצעה שמתאימה. נסה בלי סינון או הוסף מוצרים.</div>${tabsHtml()}</div>`}
         <p class="tiny muted">"החלף חלבון" שומר את התוספות ומחשב כמות שנותנת חלבון דומה. "🔄 הצע מנה אחרת" מחליף את כל הארוחה במנה אחרת מהמאגר. מעבר בין הלשוניות לא משנה את היומן.</p>`;
     } else {
+      const pend = chefPending();
       panel = `${tabsHtml()}
-        <p class="small muted" style="margin:10px 0 6px">מתכונים של שפים שמתאימים ל${esc(label())}, לטעם שלך וליתרה — הכמויות והערכים למנה שלך. הקשה על מתכון בונה את הארוחה ומשבצת אותה כ"מתוכננת".</p>
-        <div class="cheflist">${chef.keys.length ? chef.keys.map(chefCard).join('') : '<div class="empty-state">אין כרגע מתכון שף בספרייה שמתאים ליתרה של הארוחה הזו. אפשר לגלות עוד למטה.</div>'}</div>
+        <div class="seg chefmode" role="group" aria-label="מה להציע" style="margin-top:10px"><button type="button" data-cmode="one" class="${chef.mode === 'one' ? 'on' : ''}" aria-pressed="${chef.mode === 'one'}">🍽️ מנה אחת</button><button type="button" data-cmode="day" class="${chef.mode === 'day' ? 'on' : ''}" aria-pressed="${chef.mode === 'day'}">📅 תפריט שף ליום שלם</button></div>
+        <div class="chips kfilter" role="group" aria-label="סינון לפי כשרות">${KOSHER_FILTERS.map(([k, l]) => `<button type="button" class="chip ${chef.filter === k ? 'on' : ''}" aria-pressed="${chef.filter === k}" data-kf="${k}">${l}</button>`).join('')}</div>
+        <p class="tiny muted" style="margin:4px 0 8px">כל המנות כאן כשרות: נבדק כל מצרך, כולל ציר, רוטב, מרינדה ותוספות. כשצריך — גרסה כשרה עם הערכים מחושבים מחדש.</p>
+        ${chef.mode === 'one' ? `<p class="small muted" style="margin:0 0 6px">מתכוני שף ל${esc(label())} שמתאימים לטעם וליתרה — הכמויות והערכים למנה שלך.</p>
+        <div class="cheflist">${chef.keys.length ? chef.keys.map(chefCard).join('') : '<div class="empty-state">אין כרגע מתכון שף שמתאים ליתרה ולסינון. אפשר לשנות סינון או לגלות עוד למטה.</div>'}</div>` : dayHtml()}
+        ${pend.length ? `<div class="pendlist"><h4>⏳ ממתינים לבירור כשרות</h4>${pend.map(pendHtml).join('')}</div>` : ''}
         <div class="discover"><form id="wf" class="row chefmore"><input class="in grow" id="wq" aria-label="משהו מסוים? (לא חובה)" value="${esc(chef.q)}" placeholder="משהו מסוים? (לא חובה)" ${chef.busy ? 'disabled' : ''}></form>
           <button type="button" class="btn block soft" data-discover ${chef.busy ? 'disabled' : ''}>${chef.busy ? '<span class="spin" aria-hidden="true"></span> מחפש ברשת…' : '🔎 גלה עוד מתכוני שף שמתאימים לי'}</button>
           <div class="small" role="status" aria-live="polite" style="margin-top:6px">${esc(chef.msg)}</div></div>`;
@@ -533,7 +563,7 @@ async function openSuggest(date, slot, done) {
   // רשימת השף: כל המתכונים מהספרייה (מיובאים + שהמלווה גילה) שמתאימים לארוחה וליתרה, מותאמים למנה שלי
   const buildChef = () => {
     for (const k of chef.keys) { cards.delete(k); ui.delete(k); }
-    const opts = chefOptions({ ...base, pantry: null, noCook: false, chef: chefOnly() }, b);
+    const opts = chefOptions({ ...base, profile: { ...p, kosher: true }, pantry: null, noCook: false, chef: chefOnly() }, b).filter(o => kosherMatch(o.chef.kosher, chef.filter));
     const ordered = [...opts.filter(o => chef.fresh.has(o.chef.id)), ...opts.filter(o => !chef.fresh.has(o.chef.id))];
     chef.keys = ordered.map(o => { const k = 'c-' + o.chef.id; cards.set(k, { opt: o, slot, seen: new Set() }); return k; });
   };
@@ -543,7 +573,7 @@ async function openSuggest(date, slot, done) {
     reg.keys = []; reg.idx = 0;
     const opts = suggestMeals({ ...base, diverse: true }, b, 3);
     for (const o of opts) { const k = 'r' + (reg.seq++); cards.set(k, { opt: o, slot, seen: new Set() }); reg.keys.push(k); }
-    buildChef();
+    buildChef(); if (chef.mode === 'day') buildDay();
     draw();
   };
   const nextReg = () => {
@@ -597,6 +627,22 @@ async function openSuggest(date, slot, done) {
     tab = 'chef'; draw(); $('#tab-chef', s.el)?.focus();
   });
   on(s.el, '[data-pickchef]', 'click', (e, bt) => pickChef(bt.dataset.pickchef));
+  on(s.el, '[data-cmode]', 'click', (e, bt) => { chef.mode = bt.dataset.cmode; if (chef.mode === 'day') buildDay(); draw(); s.el.querySelector(`[data-cmode="${chef.mode}"]`)?.focus(); });
+  on(s.el, '[data-kf]', 'click', (e, bt) => { chef.filter = bt.dataset.kf; ctxNow(); buildChef(); if (chef.mode === 'day') buildDay(); draw(); s.el.querySelector(`[data-kf="${chef.filter}"]`)?.focus(); });
+  on(s.el, '[data-dayalt]', 'click', (e, bt) => { const sl = bt.dataset.dayalt; chef.alt[sl] = (chef.alt[sl] || 0) + 1; buildDay(); draw(); s.el.querySelector(`[data-dayalt="${sl}"]`)?.focus(); });
+  // "הוסף לארוחה שלי — כל התפריט": כל ארוחה פעם אחת; הצעות פתוחות באותן משבצות מתחלפות
+  on(s.el, '[data-dayadd]', 'click', async (e, bt) => {
+    if (chef.adding || !chef.day?.plan.length) return; chef.adding = true; bt.disabled = true;
+    try {
+      for (const x of chef.day.plan) {
+        for (const en of entriesOn(date).filter(en => en.meal === x.slot && en.status !== 'eaten' && isSuggestion(en))) await del('/api/entries/' + en.id);
+        await addOption(date, x.slot, x.option, { replace: false, once: `day:${opened}:${x.slot}` });
+      }
+      s.close(); toast(`תפריט השף נוסף: ${chef.day.plan.length} ארוחות כמתוכננות`); done();
+    } catch (err) { chef.adding = false; toast(err.message); draw(); }
+  });
+  on(s.el, '[data-pendok]', 'click', async (e, bt) => { const [id, k] = bt.dataset.pendok.split('|'); const foodId = bt.closest('[data-pend]').querySelector('[data-pendsel]').value; await save('PUT', `/api/chef/${id}/resolve`, { k: +k, foodId }); await refresh(); ctxNow(); buildChef(); if (chef.mode === 'day') buildDay(); chef.msg = 'תודה — המתכון נבדק ונוסף לרשימה.'; draw(); });
+  on(s.el, '[data-pendcat]', 'click', async (e, bt) => { const [id, k, cat] = bt.dataset.pendcat.split('|'); await save('PUT', `/api/chef/${id}/resolve`, { k: +k, cat }); await refresh(); ctxNow(); buildChef(); draw(); });
   on(s.el, '[data-discover]', 'click', () => discover());
   on(s.el, '[data-addopt]', 'click', async (e, bt) => { const c = cards.get(bt.dataset.addopt); bt.disabled = true; await addOption(date, slot, c.opt); s.close(); toast(`נוסף ל${label()}. סמן "אכלתי" אחרי הארוחה`); done(); });
   run();

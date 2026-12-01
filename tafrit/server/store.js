@@ -10,6 +10,7 @@ import { uniqueByDate } from '../shared/weights.js';
 import { validateRecipe, SCALE, ROLES } from '../shared/chef.js';
 import { CHEF_SEED } from '../shared/chef-seed.js';
 import { CHEF_IMPORTS } from '../shared/chef-imports.js';
+import { kosherize } from '../shared/kosher.js';
 import { planPeriods, planFor, profileOn, pickPlanFields, PLAN_FIELDS } from '../shared/plans.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -202,7 +203,17 @@ export function setDay(uid, date, patch) {
 const normU = u => String(u || '').replace(/^https?:\/\/(www\.)?/, '').replace(/[#?].*$/, '').replace(/\/$/, '').toLowerCase();
 /** מתכון שכבר קיים בספרייה לפי הקישור (מיובא או שנמצא קודם) — משתמשים ברשומה הקיימת */
 export const chefByUrl = (uid, url) => chefLibrary(uid).find(r => r.source?.type === 'web' && normU(r.source.url) === normU(url)) || null;
-export const chefLibrary = uid => [...CHEF_IMPORTS, ...CHEF_SEED, ...listDocs(uid, 'chef')];
+export const chefLibrary = uid => { const foods = foodsFor(uid); return [...CHEF_IMPORTS, ...CHEF_SEED, ...listDocs(uid, 'chef')].map(r => kosherize(r, foods).recipe).filter(r => r.kosherInfo.status !== 'blocked'); };
+/** בירור כשרות למתכון שהמלווה מצא: סוג הדג (מזון מהמאגר) או סוג הרוטב (בשרי/חלבי/פרווה) */
+export function resolveChef(uid, id, { k, foodId, cat }) {
+  const r = getDoc(uid, 'chef', id); if (!r) throw err(404, 'המתכון לא נמצא');
+  const i = r.ingredients?.[+k]; if (!i) throw err(400, 'מצרך לא קיים');
+  const next = { ...i };
+  if (foodId) { const f = foodsFor(uid).get(foodId); if (!f) throw err(400, 'המזון לא נמצא'); next.foodId = f.id; next.fish_species = f.n; next.name = `${String(i.name).replace(/\s*\(.*\)$/, '')} (${f.n.split(/[,(]/)[0].trim()})`; }
+  if (cat) { if (!['meat', 'dairy', 'parve'].includes(cat)) throw err(400, 'סוג לא תקין'); next.kosher_cat = cat; delete next.unknown_sauce; }
+  const ingredients = r.ingredients.map((x, n) => n === +k ? next : x);
+  return putDoc(uid, 'chef', id, { ...r, ingredients });
+}
 const txt = (x, n) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const httpUrl = u => { try { const x = new URL(String(u)); return /^https?:$/.test(x.protocol) ? x.toString() : null; } catch { return null; } };
 /** שומר מתכון שף אחרי בדיקה: כל מצרך מפנה למזון במאגר, יש שלבים וחלבון ראשי, והמקור הוא קישור תקין */
@@ -217,7 +228,7 @@ export function saveChef(uid, r) {
     source: r.source?.type === 'web' ? { type: 'web', url: httpUrl(r.source.url), title: txt(r.source.title, 140), site: txt(r.source.site, 60), author: txt(r.source.author, 80) || null } : { type: 'app' },
     changes: (r.changes || []).map(c => txt(c, 200)).filter(Boolean).slice(0, 8),
     ingredients: (r.ingredients || []).slice(0, 25).map(i => ({ name: txt(i.name, 60), foodId: txt(i.foodId, 40), grams: Math.round(+i.grams * 10) / 10, scale: SCALE.includes(i.scale) ? i.scale : 'x', role: ROLES.includes(i.role) ? i.role : 'extra',
-      ...(+i.unitG > 0 ? { unit: txt(i.unit, 20) || 'יח׳', unitG: +i.unitG } : {}), ...(+i.raw > 0 ? { raw: Math.round(+i.raw * 100) / 100 } : {}), ...(['raw', 'cooked', 'dry'].includes(i.state) ? { state: i.state } : {}) })),
+      ...(+i.unitG > 0 ? { unit: txt(i.unit, 20) || 'יח׳', unitG: +i.unitG } : {}), ...(+i.raw > 0 ? { raw: Math.round(+i.raw * 100) / 100 } : {}), ...(['raw', 'cooked', 'dry'].includes(i.state) ? { state: i.state } : {}), ...(i.fish_species ? { fish_species: txt(i.fish_species, 60) } : {}), ...(i.unknown_sauce ? { unknown_sauce: true } : {}), ...(['meat', 'dairy', 'parve'].includes(i.kosher_cat) ? { kosher_cat: i.kosher_cat } : {}), ...(i.hechsher ? { hechsher: txt(i.hechsher, 80) } : {}) })),
     spices: txt(r.spices, 200) || null,
     steps: (r.steps || []).slice(0, 14).map(s => ({ title: txt(s.title, 60), text: txt(s.text, 600), heat: txt(s.heat, 60) || null, time: txt(s.time, 40) || null, done: txt(s.done, 160) || null, par: txt(s.par, 160) || null })),
     tip: txt(r.tip, 300) || null, request: txt(r.request, 200) || null,
