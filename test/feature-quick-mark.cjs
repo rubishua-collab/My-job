@@ -42,7 +42,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
   await step('תגובה איטית: חיווי ״שומר…״ בשורה, ואחרי השמירה השורה והסיכומים מתעדכנים מיד; נשארים באותו מקום ברשימה', async () => {
     slow = 1500;
-    await row('גיל מור').scrollIntoViewIfNeeded(); const y0 = await p.evaluate(() => scrollY);
+    await row('גיל מור').scrollIntoViewIfNeeded(); const y0 = (await row('גיל מור').boundingBox()).y; // הכרטיס במסך
     await btn('גיל מור', 'נאסף').click();
     await p.waitForTimeout(250);
     assert.ok(await row('גיל מור').locator('.mkst').isVisible(), 'חיווי שמירה בשורה');
@@ -50,7 +50,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     await p.waitForFunction(() => [...document.querySelectorAll('.li[data-row]')].some(r => r.textContent.includes('גיל מור') && r.classList.contains('got')), null, { timeout: 5000 });
     assert.strictEqual(await pressed('גיל מור'), 'נאסף');
     assert.strictEqual(await uiGot(), '300'); assert.strictEqual(await uiColl('טל'), '300');
-    assert.ok(Math.abs(await p.evaluate(() => scrollY) - y0) < 40, 'אותו מיקום ברשימה');
+    assert.ok(Math.abs((await row('גיל מור').boundingBox()).y - y0) < 40, 'הכרטיס נשאר באותו גובה במסך');
     assert.ok(p.url().includes(W), 'אותו יום');
   });
   await step('כמה לקוחות ברצף מהר (תגובה איטית, עדכונים חיים באמצע): כולם מסומנים ״נאסף״ במסך ובשרת, הסכום נכון', async () => {
