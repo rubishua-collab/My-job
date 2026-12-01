@@ -42,7 +42,14 @@ async function acquireLeadership() {
   await c.connect();
   for (let announced = false; ; announced = true) {
     const r = await c.query(`SELECT pg_try_advisory_lock(hashtext('orbet_ingest_leader')) ok`);
-    if (r.rows[0].ok) { c.on('error', () => process.exit(1)); return c; }
+    if (r.rows[0].ok) {
+      // אם החיבור שמחזיק את הנעילה נקטע — יוצאים, כדי שלא יפעלו שני מופעים; מנהל השירותים מפעיל מחדש
+      const lost = (why) => { log(`[leader] החיבור למסד שמחזיק את נעילת המנהיג נקטע (${why}) — יציאה והפעלה מחדש`); process.exit(1); };
+      c.on('error', (e) => lost(e.message)); c.on('end', () => lost('end'));
+      // דופק לחיבור כדי שלא ייסגר כשהוא שקט
+      setInterval(() => c.query('SELECT 1').catch((e) => lost(e.message)), 30000);
+      return c;
+    }
     if (!announced) log('מופע קליטה אחר פעיל — ממתין כגיבוי');
     await new Promise((res) => setTimeout(res, 2000));
   }
@@ -105,4 +112,5 @@ export async function startIngest() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   startIngest().catch((e) => { console.error(e); process.exit(1); });
   process.on('SIGTERM', () => process.exit(0));
+  process.on('unhandledRejection', (e) => console.error('[unhandled]', e?.message || e));
 }

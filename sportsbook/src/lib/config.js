@@ -37,7 +37,8 @@ export const config = {
 
 // הגדרות חיבור למסד — TLS עם אימות תעודת RDS כשנדרש (NODE_EXTRA_CA_CERTS מצביע על חבילת ה-CA של RDS)
 export function pgOptions(extra = {}) {
-  const o = { ...extra };
+  // keepAlive: חיבורים ארוכים (נעילת מנהיג, LISTEN) לא נסגרים כשהם שקטים
+  const o = { keepAlive: true, keepAliveInitialDelayMillis: 10000, ...extra };
   if (config.databaseUrl) o.connectionString = config.databaseUrl;
   if (env.PGSSLMODE === 'require' || env.PGSSLMODE === 'verify-full') o.ssl = { rejectUnauthorized: true };
   return o;
