@@ -56,3 +56,30 @@ tr.tl-event td { background: rgba(255,196,77,.08); }
 tr.tl-request td, tr.tl-accepted td { background: rgba(37,224,176,.06); }
 tr.tl-correction td { background: rgba(255,77,94,.08); }
 @media (max-width: 700px) { .big-answer { font-size: 17px; } .a-layout { padding: 8px; } }
+
+/* ================= מראה ״לוח ניהול קלאסי״: סרגל עליון כהה, תפריט אופקי עם נקודות, כותרות כתומות בטבלאות ================= */
+.a-top { background: #1e2125; backdrop-filter: none; border-bottom: 1px solid #000; }
+.a-top .who b, .a-top .who .bal { color: var(--green); }
+.a-nav { background: #2b3038; border: 0; border-radius: 0; }
+.a-nav a { border-radius: 0; font-weight: 400; font-size: 16px; }
+.a-nav a.on { background: none; box-shadow: none; color: var(--accent); }
+.page-h h1 { font-weight: 400; display: flex; align-items: center; gap: 10px; }
+.page-h h1::before { content: ''; width: 30px; height: 24px; border: 2px solid var(--accent); border-radius: 4px; flex: none; }
+.tbl-wrap { border-radius: 2px; border-color: #50565f; background: rgba(42, 46, 53, .97); }
+th { color: var(--text); }
+td { border-bottom-color: #3d4249; }
+tbody tr:nth-child(even) td { background: rgba(255, 255, 255, .025); }
+td.neg { color: var(--accent); } td.pos { color: var(--up); }
+tr.total td { background: #2f343b; font-weight: 700; }
+.toggle { border-radius: 999px; }
+.toggle.on { border-color: #4a5059; color: var(--up); background: #22262c; }
+.crumbs a { color: var(--accent); }
+@media (min-width: 1000px) {
+  .a-layout { grid-template-columns: 1fr; gap: 0; padding: 0 0 30px; max-width: none; }
+  .a-layout > main { max-width: 1600px; width: 100%; margin: 0 auto; padding: 16px; }
+  .a-nav { position: sticky; top: 52px; z-index: 40; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; padding: 4px 12px; gap: 0;
+    background: linear-gradient(180deg, #39414d, #2b3038); border-bottom: 2px solid #50565f; }
+  .a-nav a { min-height: 50px; padding: 0 14px; }
+  .a-nav a + a::before { content: '•'; color: var(--dim); margin-inline-end: 14px; }
+  .a-nav .sep { display: none; }
+}

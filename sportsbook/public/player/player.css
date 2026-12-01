@@ -6,7 +6,7 @@
 .balance-chip small { color: var(--muted); font-weight: 600; font-size: 11px; display: block; line-height: 1; }
 .feed-banner { background: rgba(255, 176, 32, .14); border-bottom: 1px solid rgba(255, 176, 32, .5); color: #ffe6b5; padding: 8px 14px; font-size: 14px; font-weight: 600; text-align: center; }
 .layout { max-width: 1440px; margin: 0 auto; padding: 12px 12px 170px; display: block; }
-.sidenav, .slip-col { display: none; }
+.side { display: none; }
 main { min-width: 0; }
 
 /* ניווט תחתון — ביד אחת */
@@ -161,26 +161,6 @@ main { min-width: 0; }
 .restricted .card { max-width: 460px; width: 100%; }
 .legal h2 { margin-top: 18px; } .legal p, .legal li { color: #d3dcf3; }
 
-/* מחשב: שלוש עמודות — ניווט, תוכן, טופס */
-@media (min-width: 1000px) {
-  .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr) 340px; gap: 16px; padding: 16px 16px 40px; align-items: start; }
-  .sidenav { display: block; position: sticky; top: 76px; }
-  .sidenav a { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 14px; border-radius: 12px; color: var(--text); font-weight: 700; }
-  .sidenav a.on { background: var(--card2); color: var(--accent); box-shadow: inset 0 0 0 1px var(--line2); }
-  .sidenav svg { width: 20px; height: 20px; }
-  .slip-col { display: block; position: sticky; top: 76px; max-height: calc(100vh - 90px); overflow: auto; }
-  .bottomnav, .slipbar { display: none; }
-  .selbar { position: sticky; bottom: 12px; inset-inline: auto; }
-  .sport-tabs { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
-  .countries.cols { columns: 3; column-gap: 18px; padding: 10px 14px; }
-  .countries.cols .country, .countries.cols .country .lgs { display: contents; }
-  .countries.cols .country > button { display: none; }
-  .countries.cols .lg { min-height: 42px; border-bottom: 1px solid var(--line); break-inside: avoid; padding: 4px 6px; }
-  .match { grid-template-columns: minmax(240px, 1fr) minmax(320px, 1.4fr); align-items: center; }
-  .mk-row .mk-name { display: none; }
-  .lg-title .cols { display: flex; gap: 6px; }
-  .market .odds-grid.many { grid-template-columns: repeat(4, 1fr); }
-}
 @media (max-width: 380px) { .odd .val { font-size: 15px; } .m-team { font-size: 15px; } .sport-tabs { grid-template-columns: repeat(2, 1fr); } }
 
 .bell { position: relative; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--card2); border: 1px solid var(--line2); font-size: 18px; margin-inline-start: auto; }
@@ -190,3 +170,143 @@ main { min-width: 0; }
 .steps li { padding: 6px 10px; border-radius: 999px; background: var(--bg2); border: 1px solid var(--line2); font-size: 13px; color: var(--muted); }
 .steps li.done { color: var(--up); border-color: rgba(62,224,143,.5); }
 .steps li.cur { color: #fff; background: var(--card3); border-color: var(--accent); font-weight: 800; }
+
+/* ================= מראה ״לוח הימורים קלאסי״: סרגל עליון, תפריט צד, פסים כתומים, טבלאות יחסים ================= */
+.topbar { background: #1e2125; backdrop-filter: none; border-bottom: 1px solid #000; }
+.topbar-in { max-width: 1500px; padding: 0 8px; padding-top: env(safe-area-inset-top); gap: 0; min-height: 52px; align-items: stretch; }
+.tb-cell { display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; color: var(--text); font-size: 15px; border-inline-start: 1px solid #34383e; white-space: nowrap; }
+.tb-cell svg { width: 20px; height: 20px; color: var(--muted); }
+.tb-user { background: #2c3036; }
+.tb-bal .bal-v { color: var(--green); font-weight: 700; font-variant-numeric: tabular-nums; }
+.tb-out, .tb-out svg { color: var(--accent); }
+.tb-gap { flex: 1; }
+.bell { width: auto; height: auto; border-radius: 0; background: none; border: 0; border-inline-start: 1px solid #34383e; margin: 0; font-size: 17px; }
+.d-only { display: none; }
+.m-only { display: inline-flex; align-self: center; margin-inline-end: auto; }
+.topbar-in .logo svg { height: 26px; width: 124px; }
+.tb-bal { margin-inline-start: 0; }
+.feed-banner { border-radius: 0; }
+.demo-ribbon { font-size: 12px; }
+
+/* דף הבית — לשוניות ענפים ופסים */
+.search input { border-radius: 4px; background: #2a2e35; border-color: #50565f; min-height: 44px; }
+.sport-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 12px 0 0; }
+.sport-tabs button { flex: 0 0 auto; min-height: 42px; padding: 0 16px; border-radius: 4px 4px 0 0; background: #2a2e35; border: 1px solid #50565f; border-bottom: 0; color: var(--text); font-weight: 500; font-size: 15px; }
+.sport-tabs button.on { background: #383d45; border-color: #6a7079; color: var(--green); }
+.sport-tabs button svg { width: 18px; height: 18px; color: var(--accent); }
+.sport { border-radius: 0 4px 4px 4px; margin-bottom: 16px; background: rgba(42, 46, 53, .97); }
+.sport-head { background: #25292f; border-bottom: 1px solid #000; padding: 12px 16px; }
+.sport-head .ico { background: none; color: var(--accent); width: 34px; height: 34px; }
+.sport-head .ico svg { width: 30px; height: 30px; }
+.sport-head h2 { font-weight: 400; font-size: 22px; }
+.dates { width: 100%; gap: 14px; }
+.dates a, .dates button { background: none; border: 0; padding: 4px 0; min-height: 32px; color: var(--up); font-weight: 400; font-size: 15px; }
+.dates .today { color: var(--up); }
+.dates .fav { color: var(--accent); }
+.sec-label { background: var(--accent); color: #fff; font-weight: 500; font-size: 15px; text-align: center; padding: 6px 14px; }
+.countries { padding: 6px 10px 12px; }
+.country > button { border-bottom-color: #3d4249; font-weight: 500; }
+.lg { border-bottom: 1px solid #3d4249; min-height: 44px; gap: 10px; }
+.lg .nm { color: #dfe2e6; font-size: 14px; }
+.lg .nm .c { color: inherit; }
+.lg.feat .nm { color: var(--green); }
+.lg input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+.selbar .btn { border-radius: 4px; }
+
+/* רשימת משחקים — נייד */
+.lg-block.card { padding: 0; }
+.lg-title { background: #25292f; border-bottom: 1px solid #000; font-weight: 500; font-size: 15px; padding: 10px 12px; }
+.lg-title .lg-cnt { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: 15px; }
+.lg-title .lg-cnt svg { width: 20px; height: 20px; color: var(--accent); }
+.lg-title .cols { display: none; }
+.match { border-bottom: 1px solid #3d4249; }
+.m-team .sc { color: var(--text); }
+.m-time .live-min { color: var(--up); }
+.star { color: var(--accent); }
+.star.on { color: var(--accent); }
+.odd { border-radius: 4px; background: #343941; border-color: #4a5059; }
+.odd .val { color: #fff; font-weight: 500; }
+.odd.sel { background: var(--accent); border-color: var(--accent); }
+.odd.sel .val, .odd.sel .lbl { color: #fff; }
+.odd.locked { background: repeating-linear-gradient(-45deg, #2a2e35, #2a2e35 6px, #25292f 6px, #25292f 12px); }
+.more { border-radius: 4px; }
+.mtabs button { border-radius: 4px; background: #2a2e35; font-weight: 500; }
+.mtabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip.live { color: #fff; }
+
+/* עמוד משחק, טופס, חשבון */
+.scoreboard { background: linear-gradient(180deg, #2f343b, #25292f); }
+.sb-score { color: #fff; }
+.market-h { background: #25292f; font-weight: 500; }
+.market { border-radius: 4px; }
+.sel-item, .sum, .quick button { border-radius: 4px; background: #31363e; }
+.sum .big { color: var(--green); }
+.sum .profit { color: var(--accent); }
+.slip-sheet { background: #22262c; border-radius: 8px 8px 0 0; }
+.bottomnav { background: #1e2125; }
+.bottomnav a.on { color: var(--accent); }
+.bottomnav a.slipbtn .bubble { background: var(--accent); color: #fff; border-radius: 6px; border-color: #1e2125; box-shadow: none; }
+.slipbar { background: #2f343b; border-radius: 4px; border-color: #50565f; }
+.login { background: linear-gradient(180deg, rgba(20, 24, 30, .3), rgba(20, 24, 30, .3)), transparent; }
+.login .box { background: rgba(37, 41, 47, .96); border-radius: 6px; border-color: #50565f; }
+.login .tag { color: var(--muted); }
+.pitch { display: none; }
+.steps li.cur { border-color: var(--accent); }
+.menu-list a::after { color: var(--accent); }
+.badge-n { background: var(--accent); }
+
+/* מחשב: תוכן מימין, תפריט צד וטופס משמאל — כמו לוח הימורים קלאסי */
+@media (min-width: 1000px) {
+  .d-only { display: inline-flex; }
+  .m-only { display: none; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 20px 16px 40px; align-items: start; max-width: 1500px; }
+  .side { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 72px; max-height: calc(100vh - 86px); }
+  .sidenav { background: #25292f; border: 2px solid #4a5059; }
+  .sidenav a { display: block; text-align: center; padding: 13px 10px; color: var(--text); font-size: 18px; border-bottom: 1px solid #3a3f46; }
+  .sidenav a:last-child { border-bottom: 0; }
+  .sidenav a.on { color: var(--green); }
+  .sidenav a:hover { background: #2e3239; }
+  .sidenav .side-logo { background: #33373e; padding: 12px; }
+  .sidenav .side-logo svg { width: 230px; height: 48px; }
+  .slip-col { display: block; background: #25292f; border: 2px solid #4a5059; padding: 12px; overflow: auto; min-height: 120px; }
+  .bottomnav, .slipbar { display: none; }
+  .selbar { position: sticky; bottom: 12px; inset-inline: auto; }
+  .sport-tabs { margin-top: 14px; }
+  .dates { width: auto; margin-inline-start: auto; }
+  .countries.cols { columns: 3; column-gap: 26px; padding: 12px 18px; }
+  .countries.cols .country, .countries.cols .country .lgs { display: contents; }
+  .countries.cols .country > button { display: none; }
+  .countries.cols .lg { min-height: 34px; padding: 3px 4px; break-inside: avoid; }
+
+  /* טבלת יחסים */
+  .lg-block.tbl { background: rgba(42, 46, 53, .97); border: 1px solid #50565f; border-radius: 4px; margin-bottom: 16px; overflow: hidden;
+    --grid: 84px minmax(200px, 1.25fr) repeat(var(--cols), minmax(92px, 1fr)) 46px; }
+  .thead { display: grid; grid-template-columns: var(--grid); background: #2a2e35; border-bottom: 1px solid #000; }
+  .thead > div { padding: 8px 6px; text-align: center; font-size: 14px; color: var(--accent); border-inline-start: 1px solid #3d4249; display: grid; place-items: center; }
+  .thead .th3 { color: var(--accent); font-size: 13px; border-top: 1px solid #3d4249; }
+  .thead .th2.tteams { justify-items: center; }
+  .trow { display: grid; grid-template-columns: var(--grid); gap: 0; padding: 0; align-items: stretch; border-bottom: 1px solid #1f2227; }
+  .trow:nth-child(odd) { background: rgba(255, 255, 255, .025); }
+  .trow .tcell { border-inline-start: 1px solid #3d4249; padding: 6px 4px; display: flex; flex-direction: column; justify-content: space-around; gap: 2px; min-width: 0; }
+  .trow .ttime { align-items: center; justify-content: center; font-size: 13px; color: var(--muted); }
+  .trow .ttime .star { width: 32px; height: 32px; }
+  .trow .ttime .live-min { color: var(--up); font-weight: 700; }
+  .trow .tteams { padding: 6px 12px; cursor: pointer; }
+  .trow .tt { display: flex; gap: 10px; align-items: center; min-height: 30px; font-size: 15px; }
+  .trow .tt .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trow .tt .tsc { min-width: 16px; text-align: center; font-weight: 700; }
+  .trow .tt.draw { color: var(--muted); }
+  .trow .tteams:hover .t { color: var(--green); }
+  .todd.odd { min-height: 30px; flex-direction: row; justify-content: space-between; gap: 6px; background: none; border: 0; border-radius: 3px; padding: 0 8px; font-weight: 400; }
+  .todd.odd:hover { background: #3a3f47; }
+  .todd .tl { color: var(--muted); font-size: 13px; direction: ltr; }
+  .todd .tv { color: #fff; font-size: 15px; font-variant-numeric: tabular-nums; direction: ltr; margin-inline-start: auto; }
+  .todd.sel { background: var(--accent); } .todd.sel .tl { color: #fff; }
+  .todd.up .tv { color: var(--up); } .todd.down .tv { color: var(--down); }
+  .todd.locked { min-height: 30px; display: flex; align-items: center; justify-content: center; gap: 6px; background: none; border: 0; color: var(--dim); font-size: 12px; }
+  .trow .tmore { align-items: center; justify-content: center; }
+  .trow .tmore .more { min-width: 34px; min-height: 30px; padding: 0 4px; font-size: 12px; background: none; border: 0; color: var(--muted); }
+  .trow.flash { animation: flash 2.4s ease-out; }
+  .market .odds-grid.many { grid-template-columns: repeat(4, 1fr); }
+  .match:not(.trow) { grid-template-columns: minmax(240px, 1fr) minmax(320px, 1.4fr); align-items: center; }
+}

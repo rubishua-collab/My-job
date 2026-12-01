@@ -26,13 +26,13 @@ async function attachMain(rows) {
   if (!rows.length) return rows;
   const ids = rows.map((r) => r.id);
   const mk = (await pool.query(
-    `SELECT mk.* FROM markets mk WHERE mk.match_id = ANY($1) AND mk.grp='main' AND mk.status <> 'deactivated' ORDER BY mk.sort, mk.id`, [ids])).rows;
+    `SELECT mk.* FROM markets mk WHERE mk.match_id = ANY($1) AND mk.grp IN ('main','half') AND mk.status <> 'deactivated' ORDER BY mk.sort, mk.id`, [ids])).rows;
   const outs = mk.length ? (await pool.query('SELECT * FROM outcomes WHERE market_id = ANY($1) ORDER BY id', [mk.map((m) => m.id)])).rows : [];
   const counts = (await pool.query(`SELECT match_id, count(*)::int n FROM markets WHERE match_id = ANY($1) AND status IN ('active','suspended') GROUP BY match_id`, [ids])).rows;
   for (const r of rows) {
     const bettable = r.mapping_status === 'matched';
     r.markets = mk.filter((m) => m.match_id === r.id).map((m) => ({
-      id: m.id, key: m.key, name_he: m.name_he, status: bettable ? m.status : 'suspended', is_live: m.is_live,
+      id: m.id, key: m.key, name_he: m.name_he, grp: m.grp, status: bettable ? m.status : 'suspended', is_live: m.is_live,
       holds: ['bet_stop', 'score', 'feed', 'provider', 'manual'].filter((h) => m['hold_' + h]).concat(bettable ? [] : ['mapping']),
       outcomes: outs.filter((o) => o.market_id === m.id).map((o) => ({ id: o.id, key: o.key, name_he: o.name_he, odds: o.odds, prev: o.prev_odds, v: o.odds_version, active: o.active })),
     }));

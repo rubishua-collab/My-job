@@ -44,9 +44,8 @@ export function toast(html, kind = '', ms = 3800) {
   setTimeout(() => el.remove(), ms);
 }
 
-export const LOGO = `<svg viewBox="0 0 168 36" aria-label="ORBET" role="img" direction="ltr"><defs><linearGradient id="lg" x1="0" x2="1"><stop offset="0" stop-color="#3ff0c2"/><stop offset="1" stop-color="#14b892"/></linearGradient><linearGradient id="lg2" x1="0" x2="1"><stop offset="0" stop-color="#ffd36e"/><stop offset="1" stop-color="#f39c2b"/></linearGradient></defs>
-<g transform="translate(2 3)"><circle cx="15" cy="15" r="12" fill="none" stroke="url(#lg)" stroke-width="5"/><ellipse cx="15" cy="15" rx="18" ry="6.5" fill="none" stroke="url(#lg2)" stroke-width="2.2" transform="rotate(-24 15 15)"/><circle cx="31" cy="8" r="3.2" fill="#ffc44d"/></g>
-<text x="42" y="26" text-anchor="start" direction="ltr" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="23" fill="#eaf0ff" letter-spacing="1">ORBET</text></svg>`;
+export const LOGO = `<svg viewBox="0 0 168 36" aria-label="ORBET" role="img" direction="ltr"><g transform="translate(2 3) skewX(-10)"><circle cx="17" cy="15" r="12" fill="none" stroke="#ffffff" stroke-width="4.5"/><ellipse cx="17" cy="15" rx="18" ry="6.5" fill="none" stroke="#e8734a" stroke-width="2.4" transform="rotate(-24 17 15)"/><circle cx="33" cy="8" r="3.2" fill="#8be04e"/></g>
+<text x="42" y="26" text-anchor="start" direction="ltr" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-style="italic" font-size="24" letter-spacing="1"><tspan fill="#ffffff">OR</tspan><tspan fill="#e8734a">BET</tspan></text></svg>`;
 
 // ---- WebSocket חי: התחברות מחדש, סנכרון שעון, מדידת זמן הצגה ----
 export class LiveSocket {

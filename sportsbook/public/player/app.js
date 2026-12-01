@@ -8,6 +8,9 @@ const app = $('#app');
 const isDesktop = () => matchMedia('(min-width: 1000px)').matches;
 
 const ICON = {
+  wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/></svg>',
+  logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
   live: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4M3.5 3.5a12 12 0 0 0 0 17M20.5 3.5a12 12 0 0 1 0 17"/></svg>',
   star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>',
@@ -83,21 +86,30 @@ function renderLogin(err = '') {
 // ================= מעטפת =================
 function renderShell() {
   const nav = [['#/', 'בית', ICON.home], ['#/live', 'ליין רץ', ICON.live], ['#/favorites', 'מועדפים', ICON.star], ['#/tickets', 'הטפסים שלי', ICON.ticket]];
+  const u = S.me.user;
   app.innerHTML = `
     ${S.cfg.mode === 'demo' ? '<div class="demo-ribbon">סביבת הדגמה · יתרות בדיקה · אין כסף אמיתי</div>' : ''}
     <header class="topbar"><div class="topbar-in">
-      <a href="#/" class="logo" aria-label="דף הבית">${LOGO}</a>
-      <a href="#/inbox" class="bell" id="bell" aria-label="הודעות"></a>
-      <a href="#/account" class="balance-chip" id="bal" aria-label="החשבון שלי"></a>
+      <a href="#/" class="logo m-only" aria-label="דף הבית">${LOGO}</a>
+      <a href="#/account" class="tb-cell tb-user d-only">${ICON.user}<span>${esc(u.username)}</span></a>
+      <a href="#/account" class="tb-cell tb-bal" id="bal" aria-label="החשבון שלי"></a>
+      <a href="#/inbox" class="tb-cell bell" id="bell" aria-label="הודעות"></a>
+      <span class="tb-gap"></span>
+      <a href="#/legal/rules" class="tb-cell d-only">חוקים</a>
+      <span class="tb-cell d-only num" id="clock"></span>
+      <a href="#" class="tb-cell tb-out d-only" id="tbOut">${ICON.logout}<span>התנתק</span></a>
     </div><div id="feedBanner"></div></header>
     <div class="layout">
-      <nav class="sidenav card flat" aria-label="ניווט ראשי">
-        ${nav.map(([h, t, i]) => `<a href="${h}" data-nav="${h}">${i}<span>${t}</span></a>`).join('')}
-        <a href="#/account" data-nav="#/account">${ICON.user}<span>החשבון שלי</span></a>
-        <a href="#/rg" data-nav="#/rg">${ICON.shield}<span>משחק אחראי</span></a>
-      </nav>
       <main id="main"></main>
-      <aside class="slip-col card" id="slipCol" aria-label="טופס הימור"></aside>
+      <aside class="side" aria-label="ניווט וטופס">
+        <nav class="sidenav" aria-label="ניווט ראשי">
+          <a href="#/" class="side-logo" aria-label="דף הבית">${LOGO}</a>
+          ${nav.map(([h, t]) => `<a href="${h}" data-nav="${h}">${t}</a>`).join('')}
+          <a href="#/account" data-nav="#/account">החשבון שלי</a>
+          <a href="#/rg" data-nav="#/rg">משחק אחראי</a>
+        </nav>
+        <div class="slip-col" id="slipCol" aria-label="טופס הימור"></div>
+      </aside>
     </div>
     <div id="slipbar"></div>
     <nav class="bottomnav" aria-label="ניווט">
@@ -109,13 +121,16 @@ function renderShell() {
     </nav>
     <div id="sheet"></div><div id="overlay"></div>`;
   $('#slipBtn').onclick = (e) => { e.preventDefault(); openSlip(); };
+  $('#tbOut').onclick = (e) => { e.preventDefault(); logout(); };
+  const tick = () => { const c = $('#clock'); if (c) c.textContent = new Date().toLocaleString('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(',', ''); };
+  tick(); clearInterval(S.clockT); S.clockT = setInterval(tick, 15000);
   renderBalance(); renderSlip(); renderRestriction();
   api('/api/notifications').then((d) => { S.unread = d.unread; renderBell(); }).catch(() => {});
 }
 
 function renderBalance() {
   const el = $('#bal'); if (!el) return;
-  el.innerHTML = `<span><small>יתרה זמינה</small>${money(S.me.user.balance)}</span><span class="av">${esc((S.me.user.display_name || S.me.user.username).slice(0, 1))}</span>`;
+  el.innerHTML = `${ICON.wallet}<span class="bal-v">${money(S.me.user.balance)}</span>`;
 }
 
 function renderFeedBanner() {
@@ -185,7 +200,7 @@ function leagueRow(l, sport) {
   const id = `lg${l.id}`;
   return `<label class="lg ${l.featured ? 'feat' : ''}" for="${id}">
     <input type="checkbox" id="${id}" data-league="${l.id}" ${S.sel.has(l.id) ? 'checked' : ''}>
-    ${flag(l.country_code)}<span class="nm"><span class="c">${esc(l.country_he)}</span> · ${esc(l.name_he)}</span>
+    ${flag(l.country_code)}<span class="nm"><span class="c">${esc(l.country_he)}</span> - ${esc(l.name_he)}</span>
     ${l.results_only ? '<span class="chip info badge">תוצאות בלבד</span>' : ''}
     ${l.upcoming ? `<span class="tiny dim">${l.upcoming}</span>` : ''}
   </label>`;
@@ -333,13 +348,77 @@ function matchRow(m) {
   </div>`;
 }
 
+// טבלת יחסים במחשב: עמודה לכל שוק ראשי, הבחירות זו מתחת לזו (בית / חוץ / תיקו)
+const SLOT_HE = { '1x2': 'תוצאה 1X2', ou: 'מעל / מתחת', next_goal: 'השער הבא', ht_1x2: '1X2', ml: 'מנצחת', spread: 'הנדיקפ', total: 'סה״כ' };
+const slotOf = (mk) => String(mk.key).split(':')[0];
+function leagueSlots(ms) {
+  const order = []; for (const m of ms) for (const mk of mainMarkets(m)) { const k = slotOf(mk); if (!order.includes(k)) order.push(k); }
+  const full = order.filter((k) => !k.startsWith('ht_')).slice(0, 3), half = order.filter((k) => k.startsWith('ht_')).slice(0, 1);
+  return { full, half, all: [...full, ...half] };
+}
+function orderOutcomes(mk) {
+  const rank = { 1: 0, over: 0, yes: 0, 2: 1, under: 1, no: 1, X: 2, none: 2 };
+  return [...mk.outcomes].sort((a, b) => (rank[a.key] ?? 9) - (rank[b.key] ?? 9));
+}
+function cellLbl(mk, o) {
+  const k = slotOf(mk), line = String(mk.key).split(':')[1];
+  if (k === 'ou' || k === 'total') return `${o.key === 'over' ? 'o' : 'u'} ${line}`;
+  if (k === 'spread') { const v = Number(line) * (o.key === '1' ? 1 : -1); return `${v > 0 ? '+' : ''}${v}`; }
+  return '';
+}
+function tableOdd(m, mk, o) {
+  const locked = mk.status !== 'active' || !o.active || m.results_only;
+  const lbl = cellLbl(mk, o);
+  if (locked) { const why = (mk.holds || []).map((h) => HOLD_HE[h]).filter(Boolean)[0] || 'מושהה'; return `<button class="todd locked" disabled title="${esc(why)}" aria-label="${esc(o.name_he)} — מושהה">${lbl ? `<span class="tl">${esc(lbl)}</span>` : ''}<span class="tv">🔒</span></button>`; }
+  const sel = S.slip.items.some((x) => x.outcome_id === o.id);
+  const tr = S.trend.get(o.id); const trend = tr && tr.until > Date.now() ? tr.dir : '';
+  return `<button class="todd odd ${sel ? 'sel' : ''} ${trend}" data-o="${o.id}" data-mk="${mk.id}" data-m="${m.id}" aria-pressed="${sel}" aria-label="${esc(o.name_he)} ${fmtOdds(o.odds)}">${lbl ? `<span class="tl">${esc(lbl)}</span>` : ''}<span class="tv">${trend ? `<span class="trend">${trend === 'up' ? '▲' : '▼'}</span>` : ''}${fmtOdds(o.odds)}</span></button>`;
+}
+function matchRowTable(m, slots) {
+  const mks = mainMarkets(m);
+  const has3 = mks.some((mk) => mk.outcomes.length === 3);
+  const live = m.status === 'live';
+  const cells = slots.all.map((k) => {
+    const mk = mks.find((x) => slotOf(x) === k);
+    if (!mk) return '<div class="tcell"></div>';
+    return `<div class="tcell" title="${esc(mk.name_he || '')}">${orderOutcomes(mk).map((o) => tableOdd(m, mk, o)).join('')}</div>`;
+  }).join('');
+  const shown = mks.filter((mk) => slots.all.includes(slotOf(mk))).length;
+  return `<div class="match trow" data-mid="${m.id}" data-table="1">
+    <div class="tcell ttime">
+      <button class="star ${S.fav.match.has(m.id) ? 'on' : ''}" data-fav="${m.id}" aria-label="מועדפים" aria-pressed="${S.fav.match.has(m.id)}">${S.fav.match.has(m.id) ? ICON.starOn : ICON.star}</button>
+      ${live ? `<span class="live-min">${esc(m.sport === 'soccer' ? (m.clock?.phase === 'HT' ? 'מחצית' : `${m.clock?.minute ?? ''}'`) : clockText(m))}</span>` : `<span>${fmtDate(m.start_at)}</span><span>${fmtTime(m.start_at)}</span>`}
+    </div>
+    <div class="tcell tteams" data-open="${m.id}" role="link" tabindex="0" aria-label="פתיחת ${esc(m.home_he)} נגד ${esc(m.away_he)}">
+      <div class="tt">${live || m.status === 'ended' ? `<span class="tsc num">${m.sport === 'tennis' ? ((m.score?.sets || []).filter((x) => x[0] > x[1]).length) : (m.score?.home ?? 0)}</span>` : ''}<span class="t">${esc(m.home_he)}</span></div>
+      <div class="tt">${live || m.status === 'ended' ? `<span class="tsc num">${m.sport === 'tennis' ? ((m.score?.sets || []).filter((x) => x[1] > x[0]).length) : (m.score?.away ?? 0)}</span>` : ''}<span class="t">${esc(m.away_he)}</span></div>
+      ${has3 ? '<div class="tt draw"><span class="t">תיקו</span></div>' : ''}
+      ${m.results_only ? '<span class="chip info tiny">תוצאות בלבד</span>' : ''}${m.mapping_status !== 'matched' ? '<span class="chip warn tiny">ממתין לאימות נתונים</span>' : ''}
+    </div>
+    ${cells}
+    <div class="tcell tmore"><button class="more" data-open="${m.id}" aria-label="כל השווקים">+${Math.max(0, (m.market_count || 0) - shown)}</button></div>
+  </div>`;
+}
+
 function groupByLeague(list) {
   const groups = new Map();
   for (const m of list) { const k = m.league_id; if (!groups.has(k)) groups.set(k, { m, list: [] }); groups.get(k).list.push(m); }
-  return [...groups.values()].map(({ m, list: ms }) => `<section class="card lg-block">
-    <div class="lg-title">${flag(m.country_code)}<span>${esc(m.country_he)} · ${esc(m.league_he)}</span>
+  const desk = isDesktop();
+  return [...groups.values()].map(({ m, list: ms }) => {
+    const slots = desk ? leagueSlots(ms) : null;
+    const cols = slots ? slots.all.length : 0;
+    return `<section class="lg-block ${desk ? 'tbl' : 'card'}" style="--cols:${cols}">
+    <div class="lg-title">${flag(m.country_code)}<span>${esc(m.country_he)} - ${esc(m.league_he)}</span>
+      <span class="lg-cnt">${ICON.refresh}${ms.length}</span>
       <button class="star ${S.fav.league.has(m.league_id) ? 'on' : ''}" data-favl="${m.league_id}" aria-label="ליגה במועדפים">${S.fav.league.has(m.league_id) ? ICON.starOn : ICON.star}</button></div>
-    ${ms.map(matchRow).join('')}</section>`).join('');
+    ${desk ? `<div class="thead">
+      <div class="th2 ttime" style="grid-row:span 2">זמן אירוע</div><div class="th2 tteams" style="grid-row:span 2">אירוע</div>
+      ${slots.full.length ? `<div class="th1" style="grid-column:span ${slots.full.length}">משחק מלא</div>` : ''}${slots.half.length ? `<div class="th1" style="grid-column:span ${slots.half.length}">מחצית ראשונה</div>` : ''}
+      <div class="th2 tmore" style="grid-row:span 2"></div>
+      ${slots.all.map((k) => `<div class="th3">${esc(SLOT_HE[k] || k)}</div>`).join('')}
+    </div>` : ''}
+    ${ms.map((x) => desk ? matchRowTable(x, slots) : matchRow(x)).join('')}</section>`;
+  }).join('');
 }
 
 function marketTabs(list) {
@@ -469,7 +548,8 @@ function patchMatchDom(id) {
   const main = $('#main');
   if (main.dataset.view === 'match' && S.detail?.id === id) { main._redraw?.(); return; }
   for (const el of $$(`.match[data-mid="${id}"]`)) {
-    const tmp = document.createElement('div'); tmp.innerHTML = matchRow(m);
+    const tmp = document.createElement('div');
+    tmp.innerHTML = el.dataset.table ? matchRowTable(m, leagueSlots([...el.parentElement.querySelectorAll('.match[data-mid]')].map((x) => S.matches.get(Number(x.dataset.mid))).filter(Boolean))) : matchRow(m);
     const nu = tmp.firstElementChild;
     if (el._flash > Date.now()) nu.classList.add('flash'); nu._flash = el._flash;
     el.replaceWith(nu);
@@ -493,7 +573,7 @@ function onLive(msg) {
       patchMatchDom(msg.id);
       if (msg.status === 'live' && !$$(`.match[data-mid="${msg.id}"]`).length && $('#main').dataset.view === 'live') $('#main')._redraw?.();
     } else if (msg.status === 'live' && $('#main').dataset.view === 'live') {
-      api(`/api/match/${msg.id}`).then((d) => { S.matches.set(d.id, { ...d, markets: d.markets.filter((x) => x.grp === 'main') }); $('#main')._redraw?.(); }).catch(() => {});
+      api(`/api/match/${msg.id}`).then((d) => { S.matches.set(d.id, { ...d, markets: d.markets.filter((x) => x.grp === 'main' || x.grp === 'half') }); $('#main')._redraw?.(); }).catch(() => {});
     }
   } else if (msg.t === 'markets') {
     const targets = [S.matches.get(msg.match_id), S.detail?.id === msg.match_id ? S.detail : null].filter(Boolean);
