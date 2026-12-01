@@ -49,6 +49,9 @@ const openDay = async (p, d) => { await p.goto(BASE + (d === T ? '/#/today' : '/
 const cardsOf = async sh => (await sh.locator('h3').allInnerTexts()).map((label, i) => ({ label, i }));
 const cardName = (sh, i) => sh.locator('.sugg').nth(i).locator('[data-name]').innerText();
 
+// חלון ההצעות מציג הצעה אחת בכל פעם: אוספים את ההצעות הרגילות בלחיצות על "🔄 הצע מנה אחרת"
+const regNames = async (sg, n = 3) => { const out = []; for (let i = 0; i < n; i++) { if (i) await sg.locator('[data-tab="reg"]').click(); out.push((await sg.locator('#sgpanel [data-name]').innerText()).trim()); } return out; };
+
 try {
   const tok = await user('robi@test.local', ROBI, 118);
   const p = await page(tok);
@@ -99,7 +102,7 @@ try {
   const p2 = await page(tok2);
   await p2.goto(BASE + '/#/today'); await p2.getByText('היום שלי').first().waitFor();
   await p2.locator('[data-meal="dinner"] [data-mact="suggest"]').click(); await p2.locator('.sheet-wrap h2', { hasText: 'הצעות ל' }).waitFor();
-  const sg = p2.locator('.sheet-wrap').last(); const sn = await sg.locator('.sugg [data-name]').allInnerTexts();
+  const sg = p2.locator('.sheet-wrap').last(); await sg.locator('#sgpanel [data-name]').waitFor(); const sn = await regNames(sg, 3);
   assert.match(await sg.innerText(), /עוד לא היה היום עוף או דג/);
   assert.ok(sn.length >= 2 && sn.every(n => ['עוף', 'דג'].includes(grp(n))), sn.join(' | '));
   await shot(p2, 'r03-last-main');

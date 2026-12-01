@@ -163,7 +163,7 @@ route('POST', '/api/chef/search', async (req, res, { user, body }) => {
     const cards = []; const r = T.suggestMeal(user.id, { slot }, cards);
     return { mode: 'basic', notice: aiEnabled() ? 'חיפוש ברשת דורש אישור שליחה לספק AI (עוד ← החשבון שלי). בינתיים — מתכוני שף מהמאגר של האפליקציה.' : 'החיפוש ברשת לא זמין כרגע. אלה מתכוני שף מהמאגר של האפליקציה.', text: r.error || '', cards };
   }
-  return chat(user, msg, { chef: true });
+  return chat(user, msg, { chef: true, slot });
 });
 route('DELETE', '/api/chef/:id', (req, res, { user, params }) => S.deleteChef(user.id, params.id));
 route('GET', '/api/export', (req, res, { user }) => S.exportAll(user.id));

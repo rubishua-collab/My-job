@@ -144,7 +144,8 @@ try {
   const afterTxt = await card.locator('[data-after]').innerText();
   assert.match(afterTxt, /^אם תאכל את הארוחה הזאת, יישארו לך היום:/);
   assert.ok(Math.abs(ck - 875) <= 875 * 0.15, `ארוחת ערב ${ck} קק״ל מול 875`);
-  await click(card.locator('[data-other]'));
+  await click(sheet(p).locator('[data-tab="reg"]')); // "🔄 הצע מנה אחרת" — לשונית המאגר הרגיל
+  await click(sheet(p).locator('[data-tab="chef"]')); await click(sheet(p).locator('[data-tab="reg"]')); // מעבר בין הלשוניות — לעיון בלבד
   assert.equal((await st(p)).entries.length, nBefore, 'תצוגה מקדימה והצע חלופה לא רושמות');
   await shot(p, 'd05-next-dinner');
   ok(`"הצע לי את הארוחה הבאה" → ארוחת ערב, תקציב 875 קק״ל / 60 ג׳ חלבון; הצעה ${ck} קק״ל; "${afterTxt}"; לא נרשם כלום`);

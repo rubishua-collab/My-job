@@ -26,6 +26,7 @@ const SYSTEM = `אתה "מלווה התזונה שלי" באפליקציה "תפ
 - מתכוני שף: כשמבקשים מתכון, "ברמת שף", מנה מסוימת או "בא לי משהו…" — קודם get_status (מטרה פעילה, יעדים, מה נאכל, ארוחות פתוחות, זמן הכנה, העדפות ומגבלות, הארוחות הקבועות שהמשתמש אוהב). אחר כך web_search בעברית ובאנגלית, ותן עדיפות למתכונים של שפים מוכרים, מסעדות, בתי ספר לבישול ואתרי קולינריה עם מטבח מבחן (למשל Serious Eats, Bon Appétit, NYT Cooking, BBC Good Food, America's Test Kitchen, Food52, Epicurious, ספרי ואתרי שפים ישראלים). הימנע מחוות תוכן, פינטרסט ורשתות חברתיות. בשאילתות חיפוש כתוב רק את המנה והסגנון — אף פעם לא פרטים על המשתמש.
 - פתח את עמוד המתכון עם web_fetch ובדוק את המרכיבים ושיטת ההכנה לפני שאתה מציע. בחר מנה שבאמת מתחשק להכין: משהו שעושה אותה מיוחדת (צריבה, רוטב, תיבול, מרקמים, הגשה) ושאפשר לבצע בבית בזמן שיש למשתמש. השראה: ישראלי, לבנטיני, איטלקי, צרפתי, יפני, תאילנדי, מקסיקני, מרוקאי — גם לבוקר ולביניים.
 - התאם את המתכון: לפרופיל (כשרות, אלרגיות, הימנעויות, סוג תזונה), לזמן ההכנה, ולמנה אחת. שמור על הטעם — תקן שמן ותוספות, לא את מה שעושה את המנה. ואז קרא ל-save_chef_meal עם כל המצרכים שנאכלים (כולל שמן ורטבים), שלבים בעברית כמו בספר בישול (פעולה, זמן, איך יודעים שאפשר להמשיך) וטיפ שף ספציפי. אם הכלי מחזיר fits=false — בחר מתכון אחר; אל תקטין מנה עד שהיא לא משביעה.
+- המנה חייבת להתאים לסוג הארוחה שהתבקשה: בבוקר — מנת בוקר (ביצים, גבינות, לביבות, טוסטים, יוגורט ושיבולת שועל); בביניים — מנה קלה ומהירה; בצהריים ובערב — מנה עיקרית. כשהבקשה מגיעה עם slot=…, זו הארוחה.
 - בכל יום לפחות ארוחה אחת עם עוף, דג או בקר; גוון בין מקורות החלבון ואל תציע ביצים פעמיים באותו יום (ראה מה כבר יש ב-get_status). "תציע משהו אחר" = מנה שונה בטעם או בשיטת ההכנה מזו שהצעת.
 - אם החיפוש ברשת לא זמין או לא מצאת מתכון מתאים — קרא ל-suggest_meal (יש בו מתכוני שף ממאגר האפליקציה) ואמור שהמקור הוא המאגר.
 - אחרי save_chef_meal: 2–4 משפטים — למה המנה מתאימה לו עכשיו (קלוריות וחלבון מהכלי מול מה שנשאר), ומה שינית מהמקור. הכרטיס כבר מציג את המצרכים, הקישור והשלבים.
@@ -47,7 +48,7 @@ function collectFetched(content, set) {
 }
 
 /** שיחה אחת: הודעת משתמש → תשובה + כרטיסים. היסטוריית הצ׳אט נשמרת ב-DB. */
-export async function chat(user, message, { chef = false } = {}) {
+export async function chat(user, message, { chef = false, slot = null } = {}) {
   const uid = user.id;
   const text = String(message || '').trim().slice(0, 2000);
   if (!text) throw Object.assign(new Error('הודעה ריקה'), { status: 400 });
@@ -89,7 +90,7 @@ export async function chat(user, message, { chef = false } = {}) {
       if (res.stop_reason !== 'tool_use' || !uses.length) { finalText = texts; break; }
       const results = uses.map(u => {
         let out; let isErr = false;
-        try { out = runTool(uid, u.name, u.input || {}, cards, { fetched }); } catch (e) { out = { error: e.message }; isErr = true; }
+        try { out = runTool(uid, u.name, u.input || {}, cards, { fetched, slot }); } catch (e) { out = { error: e.message }; isErr = true; }
         return { type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out), ...(isErr ? { is_error: true } : {}) };
       });
       messages.push({ role: 'user', content: results });

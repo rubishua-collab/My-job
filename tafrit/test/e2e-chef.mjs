@@ -121,20 +121,18 @@ try {
   assert.match(dr.t, /ג׳ינג׳ר/); assert.ok(dr.src && dr.tip && dr.n >= 4);
   ok('מסך היום: ארוחת הערב מהצ׳אט מציגה את מתכון השף, הקישור והטיפ גם אחרי רענון');
 
-  // 6. "✨ הצע" לצהריים: מתכוני שף מהמאגר (מסומנים כמקור "מאגר"), וחיפוש ברשת מתוך החלון
+  // 6. "✨ הצע" לצהריים: לשונית "מתכוני שף" מפעילה חיפוש ברשת, והמנה נוספת לצהריים
   await click(p.locator('[data-meal="lunch"] [data-mact="suggest"]'));
-  const sh = p.locator('.sheet-wrap').last(); await sh.locator('.sugg').first().waitFor();
-  const lib = await sh.locator('.sugg .chefbadge').count();
-  assert.ok(lib >= 1, 'יש מתכון שף בהצעות');
-  assert.match(await sh.locator('.sugg .chefsrc').first().textContent(), /מאגר תפריטי פרו|מקור:/);
-  await sh.locator('#wq').fill('משהו עם דג, לא יותר מ-45 דקות'); await click(sh.locator('#wf button'));
-  await p.waitForFunction(() => document.querySelector('.sheet-wrap:last-child [data-opt="w0"] .chefsrc a'), null, { timeout: 30000 });
-  assert.equal(await sh.locator('[data-opt="w0"] .chefsrc a').getAttribute('href'), 'https://www.bbcgoodfood.com/test-lemon-cod-traybake');
+  const sh = p.locator('.sheet-wrap').last(); await sh.locator('.sugg .dish').first().waitFor();
+  assert.equal(await sh.locator('.sugg .chefbadge').count(), 0, 'בלשונית הרגילה — רק המאגר הרגיל');
+  await click(sh.locator('[data-tab="chef"]'));
+  await sh.locator('#sgpanel .chefsrc a').waitFor({ timeout: 30000 });
+  assert.match(await sh.locator('#sgpanel .chefsrc a').getAttribute('href'), /^https:\/\//);
   await shot(p, '2-suggest-web');
-  await click(sh.locator('[data-opt="w0"] [data-addopt]')); await p.waitForFunction(() => !document.querySelector('.sheet-wrap'));
+  await click(sh.locator('[data-addopt]')); await p.waitForFunction(() => !document.querySelector('.sheet-wrap'));
   const lunch = (await st(p)).entries.filter(e => e.date === T && e.meal === 'lunch');
   assert.ok(lunch.length && lunch.every(e => e.recipe?.startsWith('chef:')), 'מתכון הרשת נוסף לצהריים');
-  ok(`"✨ הצע": ${lib} מתכוני שף מהמאגר + חיפוש ברשת מתוך החלון, והמנה נוספה לצהריים`);
+  ok('"✨ הצע": לשונית "מתכוני שף" חיפשה ברשת, והמנה נוספה לצהריים');
 
   // 7. "בנה לי יום שלם": משאיר מה שנבחר/נאכל, משלים פנויות, עם מתכוני שף וכללי חלבון
   await click(p.locator('[data-act="day"]')); const ds = p.locator('.sheet-wrap').last(); await ds.locator('h3').first().waitFor();

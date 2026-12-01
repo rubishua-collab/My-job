@@ -48,6 +48,9 @@ const openDay = async p => { await p.goto(BASE + '/#/today'); await p.getByText(
 const cardOf = async (sh, label) => sh.locator('.sugg').nth(await sh.locator('h3').evaluateAll((hs, l) => hs.findIndex(h => h.innerText.includes(l)), label));
 const click = async l => { await l.evaluate(e => e.scrollIntoView({ block: 'center' })); await l.click(); };
 
+// חלון ההצעות מציג הצעה אחת בכל פעם: אוספים את ההצעות הרגילות בלחיצות על "🔄 הצע מנה אחרת"
+const regNames = async (sg, n = 3) => { const out = []; for (let i = 0; i < n; i++) { if (i) await sg.locator('[data-tab="reg"]').click(); out.push((await sg.locator('#sgpanel [data-name]').innerText()).trim()); } return out; };
+
 try {
   // ---- 1. יום שלם לאוכל-כול ----
   const tok = await user('omni2@test.local', OMNI, 118);
@@ -101,11 +104,11 @@ try {
   const p3 = await page(tok3);
   await p3.goto(BASE + '/#/today'); await p3.getByText('היום שלי').first().waitFor();
   await p3.click('[data-act="next"]'); await p3.locator('.sheet-wrap h2', { hasText: 'הצעות ל' }).waitFor();
-  let sg = p3.locator('.sheet-wrap').last(); const nx = await sg.locator('.sugg [data-name]').allInnerTexts();
+  let sg = p3.locator('.sheet-wrap').last(); await sg.locator('#sgpanel [data-name]').waitFor(); const nx = await regNames(sg, 3);
   assert.ok(nx.every(n => !EGG.test(n)), 'בלי ביצים: ' + nx.join(' | '));
   await sg.locator('.sh button').first().click(); await noSheet(p3);
   await p3.locator('[data-meal="lunch"] [data-mact="suggest"]').click(); await p3.locator('.sheet-wrap h2', { hasText: 'הצעות ל' }).waitFor();
-  sg = p3.locator('.sheet-wrap').last(); const ln = await sg.locator('.sugg [data-name]').allInnerTexts();
+  sg = p3.locator('.sheet-wrap').last(); await sg.locator('#sgpanel [data-name]').waitFor(); const ln = await regNames(sg, 3);
   assert.ok(ln.every(n => !EGG.test(n)) && ln.some(n => POULTRY.test(n)) && ln.some(n => FISH.test(n)) && ln.some(n => BEEF.test(n)), ln.join(' | '));
   // החלפת חלבון גם מכאן
   const c0 = sg.locator('.sugg').first(); await click(c0.locator('[data-sw]').first());

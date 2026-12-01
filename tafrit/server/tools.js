@@ -80,7 +80,8 @@ export function saveChefMeal(uid, input, cards, ctx = {}) {
     mapping.push({ n, name: i.name, food_id: f?.id || null, food: f?.n || 'לא נמצא — נסה food_query אחר או search_food', per100g: f ? { kcal: f.k, protein: f.p, carbs: f.c, fat: f.f } : null, state: f?.st || null });
     return { name: i.name, foodId: f?.id || '', grams: +i.grams, scale: i.scale, role: i.role, ...(+i.unit_grams > 0 ? { unit: i.unit || 'יח׳', unitG: +i.unit_grams } : {}), ...(+i.raw_factor > 0 ? { raw: +i.raw_factor } : {}), ...(i.state ? { state: i.state } : {}) };
   });
-  const s = resolveSlot(profile, input.slot) || nextSlot(profile, S.entriesFor(uid, d, d), israelMinutes()) || 'dinner';
+  // מתוך חלון "הצעות לארוחה": הארוחה שממנה נפתח החלון קובעת (לא המודל)
+  const s = (ctx.slot && resolveSlot(profile, ctx.slot)) || resolveSlot(profile, input.slot) || nextSlot(profile, S.entriesFor(uid, d, d), israelMinutes()) || 'dinner';
   const recipe = {
     name: rc.name, cuisine: rc.cuisine, flavor: rc.flavor, slots: [s, ...(rc.slots || [])], method: rc.method, sauce: rc.sauce, proteinComp: rc.protein_comp, proteinKind: rc.protein_kind,
     allergens: rc.allergens || [], kosher: rc.kosher, prepMin: rc.prep_minutes, cookMin: rc.cook_minutes,
