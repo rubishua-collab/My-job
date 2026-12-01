@@ -34,6 +34,9 @@ export async function register(ctx) {
     return { token: tok, url: linkOf(req, tok) };
   });
 
+  ctx.collPermFor = (c) => permFor(c, cleanColl(c) + ' (דף הגבייה)');
+  // עדכוני המנהל לגובה (coll-notify.js): של התאריך שבדף + כל מה שעוד לא סומן ״ראיתי״
+  const mevFor = (k, date) => { try { return db.prepare('SELECT * FROM mev WHERE ck=? AND (date=? OR seen=0) ORDER BY id DESC LIMIT 60').all(k, date).map(ctx.mevRow); } catch { return []; } };
   const byTok = (tok) => {
     const L = getDoc('clinks', String(tok || '')); if (!L || L.deleted || !L.data || L.data.off) throw err(404, 'הקישור לא תקף. בקש מהמשרד קישור חדש.');
     if (L.data.perm) {
@@ -64,7 +67,14 @@ export async function register(ctx) {
     .flatMap(d => (d.data.expenses || []).filter(x => x && (x.n || x.a) && collKey(cleanColl(x.c)) === k)).map(pubX).sort((x, y) => String(x.t).localeCompare(String(y.t)));
   r.get('/api/public/coll/:token', (req, res, { params }) => {
     const { L, W, k, date, perm } = byTok(params.token);
-    return { c: L.data.c, date, perm: !!perm, published: !!W, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(pub) : [], exp: myExp(date, k) };
+    return { mev: mevFor(k, date), c: L.data.c, date, perm: !!perm, published: !!W, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(pub) : [], exp: myExp(date, k) };
+  });
+  // ״ראיתי״ של הגובה על עדכון של המנהל — רק עדכון שלו; המנהל רואה מיד ״הגובה ראה בשעה …״
+  r.post('/api/public/coll/:token/mev/:id/seen', (req, res, { params }) => {
+    const { k } = byTok(params.token); const x = db.prepare('SELECT * FROM mev WHERE id=?').get(+params.id);
+    if (!x || x.ck !== k) throw err(404, 'העדכון לא נמצא');
+    if (!x.seen) { db.prepare('UPDATE mev SET seen=1, seen_at=? WHERE id=?').run(now(), x.id); try { ctx.bus.emit('change', { col: 'mev', id: String(x.id), ck: k, work: x.work }); } catch { /* */ } }
+    return { ok: true };
   });
   // ״הוסף את הגבייה שלי למסך הבית״ מכל קישור של הגובה — מחזיר את הקישור הקבוע שלו
   r.post('/api/public/coll/:token/home', (req, res, { params }) => { const { L } = byTok(params.token); const tok = L.data.perm ? params.token : permFor(L.data.c, L.data.c + ' (דף הגבייה)'); return { url: permOf(req, tok) }; });
@@ -82,7 +92,8 @@ export async function register(ctx) {
     res.write('retry: 3000\n\n');
     // קישור קבוע: כל שינוי ברשימת האיסוף של היום, ומעבר יום בחצות
     const todays = (id) => { const d = getDoc('accounts', id); return !!(d && d.data && d.data.kind === 'work' && d.data.date === todayIL()); };
-    const on = (e) => { if (e && (perm ? (e.col === 'day' || (e.col === 'accounts' && todays(e.id)) || (e.col === 'cev' && e.work && todays(e.work))) : ((e.col === 'accounts' && e.id === work) || (e.col === 'cev' && e.work === work)))) res.write('data: ' + JSON.stringify({ col: e.col, v: e.version || 0 }) + '\n\n'); };
+    const ck = collKey(L.data.c);
+    const on = (e) => { if (e && e.col === 'mev') { if (e.ck === ck) res.write('data: ' + JSON.stringify({ col: 'mev', id: e.id }) + '\n\n'); return; } if (e && (perm ? (e.col === 'day' || (e.col === 'accounts' && todays(e.id)) || (e.col === 'cev' && e.work && todays(e.work))) : ((e.col === 'accounts' && e.id === work) || (e.col === 'cev' && e.work === work)))) res.write('data: ' + JSON.stringify({ col: e.col, v: e.version || 0 }) + '\n\n'); };
     const ping = setInterval(() => res.write(': ping\n\n'), 25000);
     ctx.bus.on('change', on); req.on('close', () => { ctx.bus.off('change', on); clearInterval(ping); });
   });

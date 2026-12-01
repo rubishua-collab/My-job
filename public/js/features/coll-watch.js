@@ -29,6 +29,7 @@ const CSS = `#cev-toasts{position:fixed;top:calc(8px + env(safe-area-inset-top,0
 .cev-x{font-size:14px}.cev-v{font-size:13px;color:var(--muted)}.cev-b{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .cev-hist .cev-i{background:var(--field)}
 .cev-rp{grid-column:1/-1;display:flex;flex-direction:column;gap:4px;margin-top:6px;min-width:0}.cev-rpi{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:#fff7e6;border:1px solid #f0c674;border-radius:8px;padding:5px 8px}
+.mev-st{grid-column:1/-1;margin-top:4px;color:var(--muted)}
 .cev-i.hl{outline:3px solid var(--gold,#b8913f);outline-offset:1px}
 .cev-push{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}.cev-pbody{display:flex;flex-direction:column;gap:6px;margin-top:6px}.cev-ph{align-items:center;gap:6px;flex-wrap:nowrap}.cev-ph b{flex:1}
 .cev-push .cev-pb{display:flex;gap:6px;flex-wrap:wrap}.cev-push ul{margin:0;padding-inline-start:18px;font-size:14px}.cev-push ol{margin:4px 0;padding-inline-start:20px;font-size:14px}
@@ -73,7 +74,7 @@ window.addEventListener('offline', () => { if (fin()) goneOff(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { stopT(); offBar(false); } else if (fin()) { if (App.live && App.live.readyState === 1 && navigator.onLine !== false) backOn(); else goneOff(); pull(true); } });
 // החיבור חזר: אם ערוץ העדכונים החיים עדיין פתוח (לא נותק בפועל) — אין אירוע ״התחבר״, אז מסירים את ההודעה ומשלימים כאן
 window.addEventListener('online', () => { if (!fin()) return; setTimeout(() => { if (App.live && App.live.readyState === 1) { offBar(false); if (wasOff) { wasOff = false; pull(true); } } }, 1500); });
-setTimeout(() => onLive((e) => { if (e.col === 'cev') pull(false); }), 0); // אחרי שהאפליקציה סיימה להיטען (app.js)
+setTimeout(() => onLive((e) => { if (e.col === 'cev') pull(false); if (e.col === 'mev') refreshPanels(); }), 0); // אחרי שהאפליקציה סיימה להיטען (app.js)
 // התראת דחיפה הגיעה כשהתוכנה פתוחה — משלימים מיד; לחיצה על התראה — פותחים את העדכון המדויק
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
   const m = e.data || {};
@@ -110,11 +111,12 @@ accountPanel('work', () => '', (ctx) => {
   let box = ctx.view.querySelector('#cev-card');
   if (!box) { box = document.createElement('div'); box.className = 'card cev-card no-print'; box.id = 'cev-card'; box.innerHTML = '<div class="cev-main"></div><div class="cev-push" id="cev-push"></div>'; const k = ctx.view.querySelector('.kpis'); (k || ctx.view.firstElementChild).insertAdjacentElement(k ? 'beforebegin' : 'afterend', box); pushBox(box.querySelector('#cev-push')); }
   const main = box.querySelector('.cev-main');
-  const st0 = ctx.cev || (ctx.cev = { all: false }); if (!main.innerHTML && st0.html) main.innerHTML = st0.html; if (st0.L) rowMarks(ctx.view, st0.L); // אחרי ציור מחדש — אותו תוכן מיד (בלי שהלוח יתכווץ ויגדל ויזיז את הרשימה)
+  const st0 = ctx.cev || (ctx.cev = { all: false }); if (!main.innerHTML && st0.html) main.innerHTML = st0.html; if (st0.L) rowMarks(ctx.view, st0.L); if (st0.M) mevMarks(ctx.view, st0.M); // אחרי ציור מחדש — אותו תוכן מיד (בלי שהלוח יתכווץ ויגדל ויזיז את הרשימה)
   const st = ctx.cev || (ctx.cev = { all: false });
   const load = async () => {
     if (!box.isConnected) { panels.delete(load); return; }
     let r; try { r = await get('/api/cev?work=' + encodeURIComponent(id) + '&limit=200'); } catch { return; }
+    get('/api/mev?work=' + encodeURIComponent(id)).then(M => { st.M = M; mevMarks(ctx.view, M); }).catch(() => {});
     const L = r.items || [], shown = st.all ? L : L.filter((x, i) => !x.seen || i < 8);
     main.innerHTML = `<div class="row sp"><h2>עדכוני גובים <span class="cev-n${r.unseen ? '' : ' z'}" aria-label="${r.unseen} עדכונים שטרם נבדקו">${r.unseen}</span></h2><span class="small muted">${r.unseen ? 'טרם נבדקו' : 'הכול נבדק'}</span></div>
       ${L.length ? `<div class="cev-list">${shown.map(itemHTML).join('')}</div>${L.length > shown.length ? `<button class="btn plain sm" type="button" data-call>הצג את כל ${L.length} העדכונים</button>` : ''}` : '<div class="small muted">אין עדיין עדכונים מדפי הגבייה של הגובים ברשימה הזו.</div>'}`;
@@ -134,6 +136,18 @@ accountPanel('work', () => '', (ctx) => {
   panels.add(load); load();
 });
 
+// עדכונים ששלחתי לגובה על השורה: ״טרם סומן כנראה״ / ״הגובה ראה בשעה …״ (נפרד מ״בדקתי״ שלי)
+function mevMarks(view, M) {
+  view.querySelectorAll('.mev-st').forEach(x => x.remove());
+  // רק עדכון על השורה עצמה (שינוי פרטים / הוספה או הסרה בודדת) — לא פרסום של רשימה שלמה (״נוסף לך איסוף״ לכל השורות)
+  const last = new Map(); (M || []).forEach(x => (x.items || []).forEach(it => { if (it.kind === 'added' && (x.items || []).length > 1) return; const key = it.key + '|' + x.c; if (!last.has(key)) last.set(key, x); })); // האחרון קודם
+  last.forEach((x, kc) => {
+    const k = kc.split('|')[0]; const row = view.querySelector(`.li[data-key="${window.CSS.escape(k)}"]`); if (!row) return;
+    const el = document.createElement('div'); el.className = 'mev-st no-print small'; el.setAttribute('role', 'status');
+    el.innerHTML = `<span class="pill ${x.seen ? 'ok' : 'warn'}">עדכון ל${esc(x.c)} · ${esc(x.hh)}</span> ${x.seen ? `הגובה ראה בשעה ${esc(x.seenHH)}` : 'טרם סומן כנראה'}`;
+    const ref = row.querySelector(':scope > .st, :scope > .delent'); if (ref) row.insertBefore(el, ref); else row.appendChild(el);
+  });
+}
 // ״ממתין לבדיקה״ על השורה של הלקוח: כל שינוי גבייה / סכום של גובה שעוד לא סומן ״בדקתי״ — עם ״בדקתי״ לשינוי הזה בלבד.
 // שינוי שעה לא דורש בדיקה; עריכה של המנהל עצמו לא נרשמת כאן בכלל.
 function rowMarks(view, L) {

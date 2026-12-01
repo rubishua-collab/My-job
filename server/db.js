@@ -110,6 +110,8 @@ export function touchSaved(col, id, user) {
   bus.emit('change', { col, id, version: cur.version, by: user?.name || '' });
   return d;
 }
+// מאזינים לשמירה (אחרי הכתיבה, באותה טרנזקציה): מקבלים את הנתונים לפני ואחרי — למשל עדכונים לגובים על שינוי בדף שלהם
+export const putHooks = [];
 export function putDoc(col, id, data, { user, baseVersion, action = 'עדכון', note, item } = {}) {
   const cur = qGet.get(col, id);
   if (cur && baseVersion != null && cur.version !== baseVersion) {
@@ -126,6 +128,7 @@ export function putDoc(col, id, data, { user, baseVersion, action = 'עדכון'
       .run(col, id, json, 1, t, t, user?.name || null);
   }
   logAudit({ user, action: cur ? action : 'יצירה', col, doc_id: id, item, before: cur ? cur.data : null, after: json, note });
+  if (putHooks.length) { const before = cur && !cur.deleted ? JSON.parse(cur.data) : null; for (const h of putHooks) { try { h(col, id, before, data, user); } catch (e) { console.error('putHook', e); } } }
   const d = getDoc(col, id); bus.emit('change', { col, id, version: d.version, by: user?.name || '' }); return d;
 }
 export function deleteDoc(col, id, { user, note } = {}) {

@@ -3,6 +3,7 @@
 // מימוש לפי התקן בלי ספריות חיצוניות: הצפנת התוכן RFC 8291 (aes128gcm) וזיהוי השרת VAPID (RFC 8292, ES256).
 // מפתחות VAPID נוצרים פעם אחת ונשמרים במסד (kv 'vapid'). מכשיר שהמנוי שלו בוטל (404/410) נמחק אוטומטית.
 import crypto from 'node:crypto';
+import { collKey as collKeyOf } from '../../public/js/calc.js';
 
 const b64u = (b) => Buffer.from(b).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 const unb64u = (s) => Buffer.from(String(s || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64');
@@ -68,13 +69,13 @@ export async function register(ctx) {
         });
         status = res.status; error = res.ok ? '' : (await res.text().catch(() => '')).slice(0, 200);
         if (res.ok) break;
-        if (status === 404 || status === 410) { db.prepare('DELETE FROM push_subs WHERE endpoint=?').run(s.endpoint); return { ok: false, status, error: 'המנוי בוטל במכשיר — יש להפעיל שוב את ההתראות', gone: true }; }
+        if (status === 404 || status === 410) { db.prepare(`DELETE FROM ${s._t === 'cpush' ? 'cpush' : 'push_subs'} WHERE endpoint=?`).run(s.endpoint); return { ok: false, status, error: 'המנוי בוטל במכשיר — יש להפעיל שוב את ההתראות', gone: true }; }
         if (status !== 429 && status < 500) break; // שגיאה קבועה (למשל מפתח לא תקין) — לא מנסים שוב
       } catch (e) { status = 0; error = e.name === 'TimeoutError' ? 'אין תשובה משירות ההתראות' : String(e.message || e).slice(0, 200); }
       await new Promise(f => setTimeout(f, 1500 * (i + 1)));
     }
     const ok = status >= 200 && status < 300;
-    try { mark.run(Date.now(), ok ? 1 : 0, status, error, s.endpoint); } catch { /* */ }
+    try { if (s._t === 'cpush') db.prepare('UPDATE cpush SET last_at=?, last_ok=?, last_status=?, last_err=? WHERE endpoint=?').run(Date.now(), ok ? 1 : 0, status, error, s.endpoint); else mark.run(Date.now(), ok ? 1 : 0, status, error, s.endpoint); } catch { /* */ }
     return { ok, status, error };
   }
   const financeSubs = () => db.prepare(`SELECT p.* FROM push_subs p JOIN users u ON u.id = p.user_id WHERE (u.disabled IS NULL OR u.disabled = 0) AND u.role IN ('owner','manager')`).all();
@@ -92,6 +93,26 @@ export async function register(ctx) {
     if (!x || (x.seen && x.kind !== 'time') || x.kind === 'approve' || x.kind === 'reject') return; // רק פעולות של גובים (לא האישורים שלי)
     const list = financeSubs(); if (!list.length) return;
     sendAll(evMsg(x), list).catch(() => { /* */ });
+  });
+
+  // ---- התראות לגובים (מהקישור האישי שלהם, בלי כניסה) ----
+  db.exec(`CREATE TABLE IF NOT EXISTS cpush(endpoint TEXT PRIMARY KEY, ck TEXT NOT NULL, c TEXT, p256dh TEXT NOT NULL, auth TEXT NOT NULL, ua TEXT, at INTEGER, last_at INTEGER, last_ok INTEGER, last_status INTEGER, last_err TEXT)`);
+  ctx.pushToCollector = (ck, msg) => { const list = db.prepare('SELECT * FROM cpush WHERE ck=?').all(ck).map(x => ({ ...x, _t: 'cpush' })); return list.length ? sendAll(msg, list) : Promise.resolve([]); };
+  const collOfTok = (tok) => { const L = ctx.getDoc('clinks', String(tok || '')); if (!L || L.deleted || !L.data || L.data.off) throw err(404, 'הקישור לא תקף'); return { c: L.data.c, ck: collKeyOf(L.data.c) }; };
+  r.get('/api/public/push/key', () => ({ key: vPub }));
+  r.post('/api/public/coll/:token/push/sub', (req, res, { params, body }) => {
+    const { c, ck } = collOfTok(params.token); const s = body.sub || {}, k = s.keys || {};
+    if (!okEndpoint(s.endpoint)) throw err(400, 'כתובת ההתראות של המכשיר לא מוכרת');
+    if (unb64u(k.p256dh).length !== 65 || unb64u(k.auth).length < 16) throw err(400, 'מפתחות ההתראות של המכשיר לא תקינים');
+    db.prepare(`INSERT INTO cpush(endpoint,ck,c,p256dh,auth,ua,at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET ck=excluded.ck, c=excluded.c, p256dh=excluded.p256dh, auth=excluded.auth, ua=excluded.ua, at=excluded.at`).run(s.endpoint, ck, c, k.p256dh, k.auth, String(body.ua || '').slice(0, 200), Date.now());
+    return { ok: true };
+  });
+  r.get('/api/public/coll/:token/push/status', (req, res, { params, q }) => { const { ck } = collOfTok(params.token); const me = db.prepare('SELECT * FROM cpush WHERE endpoint=? AND ck=?').get(q.get('endpoint') || '', ck); return { key: vPub, here: !!me, last: me && me.last_at ? { ok: !!me.last_ok, status: me.last_status } : null }; });
+  r.post('/api/public/coll/:token/push/test', async (req, res, { params, body }) => {
+    const { ck } = collOfTok(params.token); const list = db.prepare('SELECT * FROM cpush WHERE ck=? AND endpoint=?').all(ck, String(body.endpoint || '')).map(x => ({ ...x, _t: 'cpush' }));
+    if (!list.length) throw err(400, 'ההתראות לא מופעלות במכשיר הזה');
+    const out = await sendAll({ title: 'חשבון בוקר', body: 'ההתראות פועלות — כל עדכון בדף הגבייה שלך יגיע לכאן', url: '/coll.html?k=' + encodeURIComponent(params.token), tag: 'ctest' + Date.now() }, list);
+    return { sent: out.filter(x => x.ok).length };
   });
 
   // ---- API למסך המנהל ----

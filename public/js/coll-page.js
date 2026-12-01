@@ -16,7 +16,7 @@ if (ALL) { const m = document.querySelector('meta[name="apple-mobile-web-app-tit
 const tok = ALL ? '' : (QS.get('k') || decodeURIComponent((location.hash || '').slice(1)));
 const QK = 'clq:' + (ALL ? 'all:' + ALL : tok);
 const NOC = 'ללא גובה';
-const S = { perm: false, home: QS.get('add') === '1', c: '', date: '', es: [], x: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '', xf: false, xd: { a: '', n: '' }, xerr: '', xmsg: '', pend: new Map(), xpend: new Map(), xe: null, xr: null };
+const S = { perm: false, home: QS.get('add') === '1', c: '', date: '', es: [], x: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '', xf: false, xd: { a: '', n: '' }, xerr: '', xmsg: '', pend: new Map(), xpend: new Map(), xe: null, xr: null, mev: [], bell: false, np: { msg: '' } };
 const hhNow = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -97,16 +97,67 @@ function render() {
   if (ALL) return renderAll();
   const T = totals(), list = sorted(), y = window.scrollY;
   const ae = document.activeElement, fid = ae && (ae.id === 'cp-xa' || ae.id === 'cp-xn') ? ae.id : '', sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
-  root.innerHTML = `<div class="cp-hd">${S.perm ? '<div class="cp-my">הגבייה שלי</div>' : ''}<h1>${esc(S.c)}</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
-    ${homeHTML()}
+  const ank = anchorGet(); // שמירת מקום הגלילה (העדכון מופיע מעל הרשימה — השורות לא זזות)
+  root.innerHTML = `<div class="cp-hd">${bellHTML()}${S.perm ? '<div class="cp-my">הגבייה שלי</div>' : ''}<h1>${esc(S.c)}</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
+    ${mevHTML()}
+    ${homeHTML()}${notifyHTML()}
     <div class="cp-sum"><div><span>סה״כ לגבייה</span><b id="cp-s-exp">${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b id="cp-s-got">${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b id="cp-s-left">${fmt(T.left)} ₪</b></div></div>
     ${xpHTML(T)}
     ${S.stale ? `<div class="note err cp-stale" role="alert">אין חיבור לעדכון דף הגבייה. הדף המוצג הוא של ${esc(dmy(S.date))} — אי אפשר לרשום עליו גבייה. נסה שוב כשיש קליטה.</div>` : ''}
     <div class="cp-list">${list.map(rowHTML).join('') || (S.perm && !S.published ? `<div class="empty cp-empty cp-unpub">טרם פורסם דף גבייה להיום<br><span class="small">${esc(wday(S.date))} ${esc(dmy(S.date))}</span></div>` : '<div class="empty cp-empty">עדיין לא שובצו לך גביות להיום</div>')}</div>
     <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ במלואו (לחיצה נוספת מבטלת). ״נגבה חלקית״ — כשהתקבל פחות מהמתוכנן. לחיצה על השעה — תיקון השעה. לחיצה על הסכום — בקשה לשינוי הסכום (המשרד מאשר).</p>`;
-  window.scrollTo(0, y);
+  if (!anchorSet(ank)) window.scrollTo(0, y);
   if (fid) { const i = document.getElementById(fid); if (i) { i.focus(); try { i.setSelectionRange(sel[0], sel[1]); } catch { /* */ } } }
   if (S.edit) { const i = $('#cp-in'); if (i) { i.focus(); try { i.setSelectionRange(0, i.value.length); } catch { /* */ } } }
+}
+// מקום הגלילה: השורה הראשונה שגלויה וגובהה במסך — אחרי הציור היא חוזרת בדיוק לשם
+function anchorGet() { if (window.scrollY < 4) return null; const r = [...document.querySelectorAll('.cp-row[data-k]')].find(x => x.getBoundingClientRect().bottom > 4); return r ? { k: r.dataset.k, top: r.getBoundingClientRect().top } : null; }
+function anchorSet(A) { if (!A) return false; const r = document.querySelector(`.cp-row[data-k="${window.CSS.escape(A.k)}"]`); if (!r) return false; const d = r.getBoundingClientRect().top - A.top; if (Math.abs(d) > 0.5) window.scrollBy(0, d); return true; }
+// ---- עדכונים מהמנהל: פעמון עם מונה, פס בולט לכל עדכון שלא סומן ״ראיתי״, ״הצג שינוי״ ----
+const unseenMev = () => (S.mev || []).filter(x => !x.seen);
+function bellHTML() { if (ALL) return ''; const n = unseenMev().length; return `<button type="button" class="cp-bell${n ? ' on' : ''}" data-bell aria-expanded="${S.bell}" aria-label="עדכונים מהמנהל${n ? ' — ' + n + ' חדשים' : ''}">🔔${n ? `<span class="cp-bn">${n}</span>` : ''}</button>`; }
+function mevHTML() {
+  if (ALL) return '';
+  const U = unseenMev(), all = S.mev || [];
+  const ban = U.map(x => `<div class="cp-mev${String(x.id) === String(QS.get('mev') || '') ? ' cp-hl' : ''}" role="alert" data-mev="${x.id}"><div class="cp-mt"><span class="num">${esc(dmy(x.date))} · ${esc(x.hh)}</span> · עדכון מהמנהל</div><div class="cp-mx">${esc(x.text)}</div><div class="row"><button type="button" class="btn sm" data-mshow="${x.id}">הצג שינוי</button><button type="button" class="btn ghost sm" data-mseen="${x.id}">ראיתי</button></div></div>`).join('');
+  const list = S.bell ? `<section class="cp-bellp" aria-label="כל העדכונים"><b>כל העדכונים מהמנהל</b>${all.length ? all.map(x => `<div class="cp-bi${x.seen ? '' : ' new'}"><span class="num">${esc(dmy(x.date))} · ${esc(x.hh)}</span><span>${esc(x.text)}</span><span class="small">${x.seen ? 'ראיתי · ' + esc(x.seenHH) : 'חדש'}</span></div>`).join('') : '<div class="small">אין עדכונים</div>'}</section>` : '';
+  return ban + list;
+}
+// ״הפעל התראות בטלפון״: התראה לטלפון על כל שינוי של המנהל בדף — גם כשהדף סגור
+const pushOk = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+function notifyHTML() {
+  if (ALL) return '';
+  const ios = isIOS(), sa = standalone(), perm = 'Notification' in window ? Notification.permission : 'unsupported', on = S.np.on;
+  const st = on ? '<span class="cp-ok">התראות פעילות ✓</span>' : perm === 'denied' ? '<span class="cp-no">ההתראות חסומות במכשיר — אפשר בהגדרות ← התראות</span>' : ios && !sa ? '<span>באייפון: קודם ״הוסף את הגבייה שלי למסך הבית״ ופתח מהסמל</span>' : !pushOk() ? '<span class="cp-no">המכשיר לא תומך בהתראות</span>' : '<span>נדרשת הרשאה</span>';
+  return `<div class="cp-np"><button type="button" class="btn ghost cp-homeb" data-npush ${on ? 'disabled' : ''}>🔔 ${on ? 'התראות בטלפון פעילות' : 'הפעל התראות בטלפון'}</button><div class="small cp-nps" role="status">${st}${S.np.msg ? ' · ' + esc(S.np.msg) : ''}</div></div>`;
+}
+const keyBytes = (k) => { const b = atob(k.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((k.length + 3) % 4)); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+async function enablePush() {
+  const p = 'Notification' in window ? Notification.requestPermission() : Promise.resolve('denied'); // באייפון — מיד בלחיצה
+  if (isIOS() && !standalone()) { S.home = true; S.np.msg = 'באייפון ההתראות עובדות רק מהסמל במסך הבית — הוסף אותו לפי השלבים ופתח ממנו'; return goHome(); }
+  if (!pushOk()) { S.np.msg = 'המכשיר לא תומך בהתראות'; return render(); }
+  try {
+    const perm = await p; if (perm !== 'granted') { S.np.msg = perm === 'denied' ? 'ההרשאה נחסמה' : 'לא אושרה הרשאה'; return render(); }
+    const reg = await navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready);
+    const { key } = await (await fetch('/api/public/push/key')).json();
+    let sub = await reg.pushManager.getSubscription(); if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+    const r = await fetch('/api/public/coll/' + encodeURIComponent(tok) + '/push/sub', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sub: sub.toJSON(), ua: navigator.userAgent }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'שגיאה');
+    S.np.on = true; S.np.msg = 'כל עדכון של המנהל בדף שלך יגיע לטלפון';
+  } catch (e) { S.np.msg = 'ההפעלה נכשלה: ' + (e.message || e); }
+  render();
+}
+async function pushState() { if (ALL || !pushOk() || Notification.permission !== 'granted') return; try { const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription(); if (!sub) return; const r = await (await fetch('/api/public/coll/' + encodeURIComponent(tok) + '/push/status?endpoint=' + encodeURIComponent(sub.endpoint))).json(); if (r.here && !S.np.on) { S.np.on = true; render(); } } catch { /* */ } }
+function mevShow(id) {
+  const x = (S.mev || []).find(m => String(m.id) === String(id)); if (!x) return;
+  const k = (x.keys || []).find(k => ent(k)); const row = k && document.querySelector(`.cp-row[data-k="${window.CSS.escape(k)}"]`);
+  if (!row) { S.bell = true; render(); return; } // הלקוח הוסר — הפירוט בפס ובהיסטוריה
+  row.scrollIntoView({ block: 'center' }); row.classList.add('cp-hl'); setTimeout(() => row.classList.remove('cp-hl'), 4000);
+}
+async function mevSeen(id) {
+  const x = (S.mev || []).find(m => String(m.id) === String(id)); if (!x) return;
+  x.seen = true; x.seenHH = hhNow(); render();
+  try { await fetch('/api/public/coll/' + encodeURIComponent(tok) + '/mev/' + id + '/seen', { method: 'POST' }); } catch { x.seen = false; status('wait', 'אין חיבור — ״ראיתי״ לא נשמר, נסה שוב'); render(); }
 }
 // ---- ״איסוף כללי״: סיכום היום, ובלוק לכל גובה (הלקוחות לפי שעה, ההוצאות שלו ונטו למסירה) ----
 function groups() {
@@ -341,6 +392,7 @@ async function load(silent) {
   catch { offlineMark(); return; }
   if (!r.ok) { S.state = 'err'; S.err = (j && j.error) || 'הקישור לא תקף'; return render(); }
   const dayChanged = S.date && S.date !== j.date; if (dayChanged) { S.edit = null; S.hist = null; S.xf = false; }
+  S.mev = j.mev || [];
   S.state = 'on'; S.perm = !!j.perm; S.published = j.published !== false; S.offline = S.stale = false; S.c = j.c; S.date = j.date; permHead(); S.es = j.entries; S.x = j.exp || []; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
   document.title = (S.perm ? 'הגבייה שלי · ' : 'דף הגבייה · ') + j.c;
   S.q = loadQ(); S.q.forEach(applyLocal); // פעולות שעוד לא נשמרו — מוצגות מיד
@@ -369,6 +421,10 @@ function commitEdit() {
   else { const t = v ? normTime(v) : ''; if (v && !t) { E.v = v; E.err = 'כתוב שעה בפורמט 24 שעות, למשל 09:30'; return render(); } S.edit = null; if (t !== (e.t || '')) push({ key: E.key, op: 'time', v: t }); else render(); }
 }
 document.addEventListener('click', (ev) => {
+  if (ev.target.closest('[data-bell]')) { S.bell = !S.bell; render(); return; }
+  const ms = ev.target.closest('[data-mshow]'); if (ms) { mevShow(ms.dataset.mshow); return; }
+  const mn = ev.target.closest('[data-mseen]'); if (mn) { mevSeen(mn.dataset.mseen); return; }
+  if (ev.target.closest('[data-npush]')) { enablePush(); return; }
   if (ev.target.closest('[data-home]')) { goHome(); return; }
   if (ev.target.closest('[data-homex]')) { S.home = false; render(); return; }
   if (ev.target.closest('[data-install]') && installEv) { installEv.prompt(); installEv.userChoice.finally(() => { installEv = null; S.home = false; render(); }); }
@@ -426,4 +482,6 @@ atMidnight();
 window.addEventListener('pageshow', (e) => { if (e.persisted) load(true); });
 window.addEventListener('focus', () => { if ((S.perm || ALL === 'today') && S.date && S.date !== todayClient()) load(true); });
 window.addEventListener('online', () => { if (S.stale || S.offline) load(true); });
-load().then(live);
+// לחיצה על התראה כשהדף כבר פתוח — טוענים ומציגים את העדכון
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { const m = e.data || {}; if ((m.type === 'cev-open' || m.type === 'cev-push') && !ALL) { if (m.url && /coll\.html/.test(m.url) && m.url !== location.href) { location.href = m.url; return; } load(true); } });
+load().then(() => { live(); pushState(); if (QS.get('mev')) { window.scrollTo(0, 0); const b = document.querySelector(`[data-mev="${window.CSS.escape(QS.get('mev'))}"]`); if (b) b.classList.add('cp-hl'); } });
