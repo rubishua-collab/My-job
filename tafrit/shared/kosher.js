@@ -15,7 +15,7 @@ const KOSHER_FISH = ['סלמון', 'בקלה', 'קוד', 'מרלוזה', 'אמנ
 const FISH_WORDS = ['דג', 'fish', 'רוטב דגים', ...KOSHER_FISH];
 // לא כשר — חלופה כשרה אם יש, אחרת חוסם
 const TREIF = [
-  { words: ['רוטב צדפות', 'oyster sauce', 'sauce, oyster'], swap: { name: 'רוטב בטעם צדפות על בסיס פטריות (בהכשר)', hechsher: 'רוטב "בטעם צדפות" צמחי עם הכשר — לא רוטב צדפות אמיתי' } },
+  { words: ['רוטב צדפות', 'oyster sauce', 'sauce, oyster'], swap: { name: 'רוטב פטריות אסייתי (צמחי, בהכשר)', hechsher: 'רק בהכשר: רוטב צמחי על בסיס פטריות', why: 'רוטב פטריות אסייתי צמחי בהכשר במקום הרוטב הלא כשר שבמקור' }, text: [['רוטב צדפות', 'רוטב פטריות אסייתי'], ['רוטב הצדפות', 'רוטב הפטריות'], ['oyster sauce', 'רוטב פטריות אסייתי']] },
   { words: ['חזיר', 'בייקון', 'לארד', 'pork', 'bacon', 'ham', 'lard', 'prosciutto', 'pancetta', 'chorizo'] },
   { words: ['שרימפס', 'חסילון', 'קלמרי', 'דיונון', 'תמנון', 'סרטן', 'לובסטר', 'צדפ', 'מולים', 'shrimp', 'prawn', 'squid', 'calamari', 'octopus', 'crab', 'lobster', 'scallop', 'mussel', 'clam', 'oyster'] },
   { words: ['שפמנון', 'צלופח', 'כריש', 'דג חרב', 'catfish', 'eel', 'shark', 'swordfish', 'monkfish', 'sturgeon'] },
@@ -51,7 +51,7 @@ export function classify(ing, food) {
   const meat = !dairy && !species && has(s, MEAT.map(norm)) && !has(s, NOT_MEAT.map(norm));
   const fish = !meat && has(s, FISH_WORDS.map(norm)) && !has(s, ['דגנ', 'דגים מעושנים']) || /רוטב דגים|fish sauce|sauce, fish/.test(s);
   const unknownFish = fish && !/רוטב דגים|fish sauce|sauce, fish/.test(s) && !has(s, KOSHER_FISH.map(norm)) && !ing.fish_species;
-  return { cat: meat ? 'meat' : dairy ? 'dairy' : 'parve', fish, treif: treif ? { swap: treif.swap || null } : null, unknownFish, s };
+  return { cat: meat ? 'meat' : dairy ? 'dairy' : 'parve', fish, treif: treif ? { swap: treif.swap || null, text: treif.text || null } : null, unknownFish, s };
 }
 const hechsherFor = (c, ing) => {
   const out = [];
@@ -75,7 +75,7 @@ export function kosherize(recipe, foods) {
   // 1) לא כשר
   cls.forEach((c, k) => {
     if (!c.treif) return;
-    if (c.treif.swap) { changes.push(`${ings[k].name} → ${c.treif.swap.name}`); ings[k] = { ...ings[k], name: c.treif.swap.name, hechsher: c.treif.swap.hechsher }; cls[k] = { ...c, treif: null, cat: 'parve', fish: false, s: norm(c.treif.swap.name) }; }
+    if (c.treif.swap) { changes.push(c.treif.swap.why || `${ings[k].name} → ${c.treif.swap.name}`); ings[k] = { ...ings[k], name: c.treif.swap.name, hechsher: c.treif.swap.hechsher }; cls[k] = { ...c, treif: null, cat: 'parve', fish: false, s: norm(c.treif.swap.name) }; stepText.push(...(c.treif.text || [])); }
     else blocked.push(ings[k].name);
   });
   // 2) דג שסוגו לא ידוע / רוטב שהרכבו לא ידוע — ממתין לבירור
@@ -117,7 +117,7 @@ export function kosherize(recipe, foods) {
   const repl = t => { const x = String(t || ''); return rx ? x.replace(rx, m => map.get(m)).replace(/\s{2,}/g, ' ') : x; };
   const chefName = recipe.chef || recipe.source?.author;
   return {
-    recipe: { ...recipe, ingredients: ings, kosherInfo: info, kosherOf: chefName || null,
+    recipe: { ...recipe, ingredients: ings, kosherInfo: info, kosherOf: chefName || null, flavor: recipe.flavor ? repl(recipe.flavor) : recipe.flavor, desc: recipe.desc ? repl(recipe.desc) : recipe.desc,
       batch: (recipe.batch || []).map(repl), steps: (recipe.steps || []).map(s => ({ ...s, title: repl(s.title), text: repl(s.text) })), changes: [...uniqChanges.map(c => 'גרסה כשרה: ' + c), ...(recipe.changes || [])] },
     info,
   };

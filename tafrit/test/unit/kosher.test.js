@@ -26,11 +26,12 @@ test('עוף בחמאה → שמן זית ופירה בשמן זית, השלבי
   const b = { kcal: 600, protein: 45 };
   assert.notDeepEqual(fitChef(butterChicken, b, idx).totals, fitChef(recipe, b, idx).totals);
 });
-test('טיקה מסאלה: בלי מוצרי חלב; בשר עם רוטב דגים → רוטב סויה ורוטב צדפות צמחי', () => {
+test('טיקה מסאלה: בלי מוצרי חלב; בשר עם רוטב דגים → רוטב סויה ורוטב פטריות אסייתי כשר', () => {
   const t = kosherize(R('kapur-chicken-tikka-masala'), idx).recipe;
   assert.ok(!t.ingredients.some(i => ['m4387', 'y97', 'u171304'].includes(i.foodId)));
   const m = kosherize(R('marion-thai-basil-chicken'), idx);
-  assert.ok(!m.recipe.ingredients.some(i => i.foodId === 'u174531') && m.recipe.ingredients.some(i => /בטעם צדפות/.test(i.name)));
+  assert.ok(!m.recipe.ingredients.some(i => i.foodId === 'u174531') && m.recipe.ingredients.some(i => /^רוטב פטריות אסייתי \(צמחי, בהכשר\)$/.test(i.name)));
+  assert.ok(!JSON.stringify(m.recipe).includes("צדפ"), "רק השם הכשר — בלי רוטב צדפות בתיאור, בכמויות או בשלבים");
   assert.equal(new Set(m.recipe.ingredients.map(i => i.foodId)).size, m.recipe.ingredients.length, 'בלי מזון כפול');
 });
 test('דג ממין לא ידוע → ממתין לבירור; פורל הוא דג ולא בשר', () => {

@@ -231,7 +231,7 @@ export const TOOL_DEFS = [
           fish_species: { type: 'string', description: 'לדג: המין המדויק כפי שבמקור (סלמון, בקלה…). אם המקור לא מציין — השאר ריק' },
           unknown_sauce: { type: 'boolean', description: 'true לרוטב/תערובת שהרכבם לא ידוע (לא ברור אם בשרי, חלבי או פרווה)' },
           kosher_cat: { type: 'string', enum: ['meat', 'dairy', 'parve'], description: 'אם ידוע בוודאות' },
-          hechsher: { type: 'string', description: 'איזו גרסה כשרה נדרשת (למשל "ציר עוף בהכשר", "רוטב צדפות צמחי בהכשר")' } }, required: ['name', 'grams', 'scale', 'role'], additionalProperties: false } },
+          hechsher: { type: 'string', description: 'איזו גרסה כשרה נדרשת (למשל "ציר עוף בהכשר", "רוטב פטריות אסייתי בהכשר")' } }, required: ['name', 'grams', 'scale', 'role'], additionalProperties: false } },
         spices: { type: 'string' },
         steps: { type: 'array', description: 'שלבים בעברית מהפעולה הראשונה ועד ההגשה. בטקסט אפשר [[n]] לכמות של מצרך n ו-[[n:raw]] למשקל לפני בישול.', items: { type: 'object', properties: { title: { type: 'string' }, text: { type: 'string' }, heat: { type: 'string', description: 'עוצמת אש או חום תנור' }, time: { type: 'string' }, done: { type: 'string', description: 'איך יודעים שאפשר להמשיך' }, parallel: { type: 'string', description: 'מה אפשר לעשות במקביל' }, waiting: { type: 'boolean', description: 'שלב המתנה (השריה, מקרר) ולא עבודה' } }, required: ['title', 'text', 'time', 'done'], additionalProperties: false } },
         chef_tip: { type: 'string', description: 'טיפ שף ספציפי למנה' },

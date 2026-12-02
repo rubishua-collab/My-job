@@ -81,7 +81,7 @@ try {
   assert.ok(meatTags.length && meatTags.every(t => /^🥩 בשרי$/.test(t.trim())), 'סינון בשרי');
   const shaking = sheet(p).locator('.chefitem', { hasText: 'שייקינג ביף' });
   if (await shaking.count()) { await click(shaking.locator('.cp-more > summary')); await click(shaking.locator('details.recipe > summary'));
-    const txt = await shaking.locator('details.recipe').textContent(); assert.ok(!/רוטב דגים \d/.test(txt) && /רוטב סויה/.test(txt) && /בטעם צדפות על בסיס פטריות/.test(txt), 'בקר בלי רוטב דגים ובלי רוטב צדפות אמיתי'); }
+    const txt = await shaking.locator('details.recipe').textContent(); assert.ok(!/רוטב דגים \d/.test(txt) && /רוטב סויה/.test(txt) && /רוטב פטריות אסייתי \(צמחי, בהכשר\)/.test(txt) && !/צדפ/.test(txt), 'בקר בלי רוטב דגים ובלי רוטב צדפות אמיתי'); }
   ok(`סיווג כשרות לכל מנה (${tags.length}), דג מסומן בנפרד, סינון "דגים" (${fishTags.length}) ו"בשרי" (${meatTags.length}); בקר עם רוטב דגים קיבל רוטב סויה`);
 
   // 1. מתכון עוף עם חמאה → גרסה כשרה: שמן זית במקום חמאה, פירה בלי חמאה, השלבים והערכים מחושבים מחדש
