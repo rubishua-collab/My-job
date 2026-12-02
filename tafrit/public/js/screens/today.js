@@ -5,6 +5,7 @@ import { TRAIN_BONUS, SLOT_ORDER } from '/shared/nutrition.js';
 import { save, del, get } from '../api.js';
 import { $, $$, esc, n0, n1, kg, toast, openSheet, meter, on, confirmSheet } from '../ui.js';
 import { nutrients, qtyText, unitsFor, STATE, isVegFruit } from '/shared/foods.js';
+import { prepInfo } from '/shared/yields.js';
 import { chefDay, chefOptions, suggestMeals, budgetForSlot, planDay, nextSlot, swapItem, swapCandidates, familyContext, PLANNER_SOURCES, SWAP_LABEL, sizeMeal, swapChoices, applySwap, substituteFood, famGroup, otherMeal, recipeContext, requiredGroups, mainBlockers, eatingProfileOf, dailyRuleGroups, DIETS } from '/shared/planner.js';
 import { COMPONENTS, componentsInText } from '/shared/catalog.js';
 import { dayBudget, afterMeal, isSuggestion, isReserved } from '/shared/daybook.js';
@@ -95,10 +96,13 @@ function chefRecipeOr(tid, items, servings) {
   const g = recipeFor(items, { servings, homeRecipes: D.state.recipes || [] });
   return { ...g, source: rc.source, chefChanged: rc.name };
 }
+// כמה לשקול לפני הבישול (הנחיה בלבד — הערכים נשארים לפי המשקל המוכן)
+const prepOf = (f, grams, name = '') => prepInfo(f, grams, name);
+const prepHtml = (p, cls = 'prep') => p ? `<small class="${cls} ${p.kind}" data-prep>${esc(p.text)}</small>` : '';
 function itemRow(e) {
   const f = foodOf(e); const n = nutrients(f, e.grams);
   const planned = e.status === 'eaten' && e.plannedGrams && Math.abs(e.plannedGrams - e.grams) > 0.5 ? ` · תוכנן ${n0(e.plannedGrams)} ג׳` : '';
-  return `<li class="item" data-entry="${e.id}"><div class="nm"><b>${esc(e.label || COMPONENTS[e.comp]?.name || f.n)}</b><small>${esc(qtyText(f, e.grams, e.unit, e.qty))}${f.st ? ' · ' + esc(STATE[f.st].short) : ''}${planned}</small></div>
+  return `<li class="item" data-entry="${e.id}"><div class="nm"><b>${esc(e.label || COMPONENTS[e.comp]?.name || f.n)}</b><small>${esc(qtyText(f, e.grams, e.unit, e.qty))}${f.st ? ' · ' + esc(STATE[f.st].short) : ''}${planned}</small>${prepHtml(prepOf(f, e.grams, `${e.label || ''} ${COMPONENTS[e.comp]?.name || ''}`))}</div>
     <div class="kc"><b class="num">${n0(n.kcal)}</b> קק״ל<br><span class="num">${n1(n.protein)}</span> ג׳ חלבון</div><span class="st ${e.status === 'eaten' ? 'eaten' : isSuggestion(e) ? 'planned sugg' : 'planned saved'}">${e.status === 'eaten' ? 'אכלתי' : isSuggestion(e) ? 'הצעה' : 'שמור להמשך'}</span></li>`;
 }
 
@@ -208,7 +212,7 @@ function openEaten(date, slot, done) {
   const s = openSheet({ title: 'אכלתי — כמה בפועל?', body: `<p class="small muted">אם אכלת פחות או יותר ממה שתכננת, תקן כאן. נספר רק מה שתאשר.</p>
     <ul class="list">${es.map(x => { const f = foodOf(x); return `<li class="li"><div class="m"><b>${esc(COMPONENTS[x.comp]?.name || f.n)}</b><small>תוכנן: ${esc(qtyText(f, x.plannedGrams || x.grams, x.unit, x.qty))}</small></div><input class="in" style="width:96px" data-eg="${x.id}" inputmode="decimal" value="${n0(x.status === 'eaten' ? x.grams : (x.plannedGrams || x.grams))}" aria-label="גרמים שנאכלו"><span class="small">ג׳</span></li>`; }).join('')}</ul><div id="eatp" class="note ok"></div>`,
     foot: '<button class="btn" data-ok>אישור — אכלתי</button>' });
-  const upd = () => { let k = 0, p = 0; $$('[data-eg]', s.el).forEach(i => { const x = es.find(y => y.id === i.dataset.eg); const n = nutrients(foodOf(x), +i.value.replace(',', '.') || 0); k += n.kcal; p += n.protein; }); $('#eatp', s.el).innerHTML = `ייספר: <b>${n0(k)}</b> קק״ל · <b>${n1(p)}</b> ג׳ חלבון`; };
+  const upd = () => { let k = 0, p = 0; $$('[data-eg]', s.el).forEach(i => { const x = es.find(y => y.id === i.dataset.eg); const g = +i.value.replace(',', '.') || 0; const n = nutrients(foodOf(x), g); k += n.kcal; p += n.protein; const pe = $(`[data-prepfor="${x.id}"]`, s.el); if (pe) pe.innerHTML = prepHtml(prepOf(foodOf(x), g, `${x.label || ''} ${COMPONENTS[x.comp]?.name || ''}`)); }); $('#eatp', s.el).innerHTML = `ייספר: <b>${n0(k)}</b> קק״ל · <b>${n1(p)}</b> ג׳ חלבון`; };
   s.el.addEventListener('input', upd); upd();
   on(s.el, '[data-ok]', 'click', async () => {
     for (const i of $$('[data-eg]', s.el)) { const g = +i.value.replace(',', '.'); if (g > 0) await save('PUT', '/api/entries/' + i.dataset.eg, { status: 'eaten', eatenGrams: g }); else await del('/api/entries/' + i.dataset.eg); }
@@ -217,8 +221,8 @@ function openEaten(date, slot, done) {
 }
 function openEditAmounts(date, slot, done) {
   const es = entriesOn(date).filter(x => x.meal === slot);
-  const s = openSheet({ title: 'ערוך כמות', body: `<ul class="list">${es.map(x => { const f = foodOf(x); return `<li class="li"><div class="m"><b>${esc(COMPONENTS[x.comp]?.name || f.n)}</b><small>${x.status === 'eaten' ? 'נאכל' : 'מתוכנן'} · ${esc(qtyText(f, x.grams, x.unit, x.qty))}</small></div><input class="in" style="width:96px" data-g="${x.id}" inputmode="decimal" aria-label="גרמים" value="${n0(x.grams)}"><span class="small">ג׳</span></li>`; }).join('')}</ul><div id="edp" class="note"></div>`, foot: '<button class="btn" data-ok>שמור כמויות</button>' });
-  const upd = () => { let k = 0, p = 0; $$('[data-g]', s.el).forEach(i => { const x = es.find(y => y.id === i.dataset.g); const n = nutrients(foodOf(x), +i.value.replace(',', '.') || 0); k += n.kcal; p += n.protein; }); $('#edp', s.el).innerHTML = `סה״כ בארוחה: <b>${n0(k)}</b> קק״ל · <b>${n1(p)}</b> ג׳ חלבון`; };
+  const s = openSheet({ title: 'ערוך כמות', body: `<ul class="list">${es.map(x => { const f = foodOf(x); return `<li class="li"><div class="m"><b>${esc(x.label || COMPONENTS[x.comp]?.name || f.n)}</b><small>${x.status === 'eaten' ? 'נאכל' : 'מתוכנן'} ·${esc(qtyText(f, x.grams, x.unit, x.qty))}</small><span data-prepfor="${x.id}">${prepHtml(prepOf(f, x.grams, `${x.label || ''} ${COMPONENTS[x.comp]?.name || ''}`))}</span></div><input class="in" style="width:96px" data-g="${x.id}" inputmode="decimal" aria-label="גרמים" value="${n0(x.grams)}"><span class="small">ג׳</span></li>`; }).join('')}</ul><div id="edp" class="note"></div>`, foot: '<button class="btn" data-ok>שמור כמויות</button>' });
+  const upd = () => { let k = 0, p = 0; $$('[data-g]', s.el).forEach(i => { const x = es.find(y => y.id === i.dataset.g); const g = +i.value.replace(',', '.') || 0; const n = nutrients(foodOf(x), g); k += n.kcal; p += n.protein; const pe = $(`[data-prepfor="${x.id}"]`, s.el); if (pe) pe.innerHTML = prepHtml(prepOf(foodOf(x), g, `${x.label || ''} ${COMPONENTS[x.comp]?.name || ''}`)); }); $('#edp', s.el).innerHTML = `סה״כ בארוחה: <b>${n0(k)}</b> קק״ל · <b>${n1(p)}</b> ג׳ חלבון`; };
   s.el.addEventListener('input', upd); upd();
   on(s.el, '[data-ok]', 'click', async () => {
     for (const i of $$('[data-g]', s.el)) { const x = es.find(y => y.id === i.dataset.g); const g = +i.value.replace(',', '.'); if (g > 0 && Math.abs(g - x.grams) > 0.05) await save('PUT', '/api/entries/' + x.id, { grams: g, unit: 'g', qty: null }); }
@@ -230,7 +234,7 @@ function openItem(e, done) {
   const f = foodOf(e); const n = nutrients(f, e.grams);
   const s = openSheet({ title: COMPONENTS[e.comp]?.name || f.n, body: `<div class="small muted">${esc(f.n)}</div>
     <dl class="kv" style="margin-top:10px"><dt>כמות</dt><dd>${esc(qtyText(f, e.grams, e.unit, e.qty))}</dd>${e.plannedGrams ? `<dt>תוכנן</dt><dd>${n0(e.plannedGrams)} ג׳</dd>` : ''}${e.status === 'eaten' ? `<dt>נאכל</dt><dd>${n0(e.grams)} ג׳</dd>` : ''}<dt>קלוריות</dt><dd>${n0(n.kcal)}</dd><dt>חלבון</dt><dd>${n1(n.protein)} ג׳</dd><dt>פחמימות</dt><dd>${n1(n.carbs)} ג׳</dd><dt>שומן</dt><dd>${n1(n.fat)} ג׳</dd><dt>מצב</dt><dd>${e.status === 'eaten' ? 'אכלתי' : 'תכננתי'}</dd></dl>
-    ${f.st ? `<p class="small">${esc(STATE[f.st].label)}</p>` : ''}<p class="saved">נשמר: ${esc(savedAt(e.updatedAt))} · <a href="#" data-hist>היסטוריה</a></p><div id="hist"></div>`,
+    ${f.st ? `<p class="small">${esc(STATE[f.st].label)}</p>` : ''}${prepHtml(prepOf(f, e.grams, `${e.label || ''} ${COMPONENTS[e.comp]?.name || ''}`), 'prep block')}<p class="saved">נשמר: ${esc(savedAt(e.updatedAt))} · <a href="#" data-hist>היסטוריה</a></p><div id="hist"></div>`,
     foot: `<button class="btn ${e.status === 'eaten' ? 'plain' : ''}" data-st="${e.status === 'eaten' ? 'planned' : 'eaten'}">${e.status === 'eaten' ? 'תכננתי' : 'אכלתי'}</button><button class="btn plain" data-edit>ערוך כמות</button><button class="btn plain" data-swap>החלף</button><button class="iconbtn" data-del aria-label="מחק">🗑</button>` });
   on(s.el, '[data-st]', 'click', async (ev, b) => { if (b.dataset.st === 'eaten') { s.close(); return openEaten(e.date, e.meal, done); } await save('PUT', '/api/entries/' + e.id, { status: 'planned' }); await refresh(); s.close(); done(); });
   on(s.el, '[data-edit]', 'click', () => { s.close(); openFoodDetail(f, { entry: e, onDone: done }); });
@@ -329,7 +333,7 @@ async function changeMealCount(date, delta) {
 const amtText = i => { const f = D.foods.get(i.foodId); if (f && i.qty && i.unit && !unitsFor(f).some(u => u.key === i.unit)) return `${i.qty} ${i.unit} (${n0(i.grams)} ג׳)`; const a = f && i.qty ? qtyText(f, i.grams, i.unit, i.qty) : `${n0(i.grams)} גרם${i.approx ? ` (${i.approx})` : ''}`; return a; };
 const stText = i => !i.st || !STATE[i.st] ? '' : i.st === 'cooked' ? `${/אפוי|בתנור/.test(i.name) ? 'אפוי' : 'מבושל'} — משקל אחרי הכנה` : i.st === 'raw' || i.st === 'dry' ? `${STATE[i.st].short} — משקל לפני בישול` : STATE[i.st].short;
 const macroLine = x => `${n0(x.kcal)} קק״ל · ח ${n1(x.protein)} · פ ${n1(x.carbs)} · ש ${n1(x.fat)}`;
-const amtLine = i => `${esc(amtText(i))}${stText(i) ? ` · ${esc(stText(i))}` : ''}`;
+const amtLine = i => { const f = D.foods.get(i.foodId); const p = f ? prepOf(f, i.grams, i.name) : null; return `${esc(amtText(i))}${stText(i) ? ` · ${esc(stText(i))}` : ''}${p ? `<br>${prepHtml(p)}` : ''}`; };
 const GROUP_TAG = { poultry: '🍗 עוף', fish: '🐟 דג', beef: '🥩 בקר רזה', egg: '🥚 ביצים', dairy: '🥛 חלבי', plant: '🌱 צמחי' };
 const ALT_LABEL = { poultry: '🍗 מנת עוף', fish: '🐟 מנת דג', beef: '🥩 מנת בקר' };
 

@@ -83,7 +83,7 @@ try {
   // 2. "איך מכינים?" בכרטיס: מצרכים עם לפני/אחרי בישול, שלבים עם זמן וסימן, טיפ שף
   await click(card.locator('details.recipe > summary'));
   const rec = await card.locator('details.recipe').evaluate(d => ({ ing: [...d.querySelectorAll('.ring li')].map(x => x.textContent), steps: [...d.querySelectorAll('.rsteps > li')].map(x => x.textContent), tip: d.querySelector('.cheftip')?.textContent }));
-  assert.ok(rec.ing.some(x => /חזה עוף/.test(x) && /אחרי בישול/.test(x) && /לפני הבישול/.test(x)), 'לפני/אחרי בישול: ' + rec.ing.join(' | '));
+  assert.ok(rec.ing.some(x => /חזה עוף/.test(x) && /אחרי בישול/.test(x) && /שקול כ־[0-9–]+ גרם חזה עוף נא לפני ה(בישול|צלייה)/.test(x)), 'לפני/אחרי בישול: ' + rec.ing.join(' | '));
   assert.ok(rec.steps.length >= 4 && rec.steps.every(x => /⏱/.test(x) && /מוכן כש/.test(x)), 'שלבים עם זמן וסימן');
   assert.ok(rec.steps.some(x => /ג׳ אורז יבש/.test(x)), 'כמות לפני בישול בתוך השלב');
   assert.match(rec.tip || '', /טיפ שף/);

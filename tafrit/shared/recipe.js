@@ -4,6 +4,7 @@
 import { COMPONENTS, TEMPLATES } from './catalog.js';
 import { qtyText, fmtQty } from './foods.js';
 import { fillTitle } from './planner.js';
+import { prepInfo } from './yields.js';
 
 const COMP_BY_FOOD = new Map(Object.entries(COMPONENTS).map(([k, c]) => [c.id, k]));
 export const compOf = it => (it.comp && COMPONENTS[it.comp] ? it.comp : COMP_BY_FOOD.get(it.foodId)) || null;
@@ -80,7 +81,8 @@ export function buildRecipe(items, { templateId = null, servings = 1, foodOf = (
 
   // ---- שלבים: מה מתחילים קודם, מה במקביל ----
   const steps = [];
-  const carb = list.find(i => i.comp && COMPONENTS[i.comp].role === 'carb');
+  const carbs = list.filter(i => i.comp && COMPONENTS[i.comp].role === 'carb');
+  const carb = carbs.find(i => !COMPONENTS[i.comp].nocook && COOK[i.comp]) || carbs[0];
   const prot = list.filter(i => i.comp && COMPONENTS[i.comp].role === 'protein');
   const mainP = prot.find(i => !COMPONENTS[i.comp].nocook) || null;
   const coldP = prot.filter(i => COMPONENTS[i.comp].nocook);
@@ -91,7 +93,7 @@ export function buildRecipe(items, { templateId = null, servings = 1, foodOf = (
   const home = list.filter(i => String(i.foodId).startsWith('r:'));
   const oil = oilItem ? `${amt(oilItem, servings)} שמן זית` : null;
   const panOil = oil ? `מחממים במחבת ${oil}` : 'מחממים מחבת נון-סטיק בלי להוסיף שמן (אין שמן ברשימת המצרכים)';
-  const cooking = list.some(i => i.comp && !COMPONENTS[i.comp].nocook && COMPONENTS[i.comp].role !== 'fat');
+  const cooking = list.some(i => i.comp && !COMPONENTS[i.comp].nocook && COMPONENTS[i.comp].role !== 'fat') || unknown.some(i => prepOf(i, 1)?.kind === 'cook');
 
   // מתכון פשוט: רק הרכבה (יוגורט ופרי, קוטג׳ ולחם, כריך)
   if (!cooking && !home.length) {
@@ -121,7 +123,7 @@ export function buildRecipe(items, { templateId = null, servings = 1, foodOf = (
   // 5. טרי: סלט וירקות חתוכים, פרי, חלבון קר
   if (freshVeg.length) steps.push(freshStep(freshVeg, by, servings));
   for (const p of coldP) steps.push(step(`מכינים את ${COMPONENTS[p.comp].name}`, `${amt(p, servings)}${p.comp === 'tuna' ? ' — מסננים היטב מהמים ומפוררים במזלג' : ' — כמו שהוא, מהמקרר'}.`, { time: '1–2 דק׳' }));
-  for (const i of unknown) steps.push(step(`מוסיפים ${nameOf(i)}`, `${amt(i, servings)} — ${i.food.st === 'cooked' ? 'מחממים במיקרוגל 1–2 דקות אם הוא מוכן מראש' : 'כמו שהוא'}.`, { time: '1–2 דק׳' }));
+  for (const i of unknown) steps.push(unknownStep(i, servings, panOil));
 
   // 6. רטבים
   const sauce = sauceStep(by, servings, tid);
@@ -156,17 +158,18 @@ function amt(i, servings) {
   if (i.food && (i.food.u || i.food.pp) && (i.unit || !i.food.u)) return qtyText(i.food, g, i.unit, q);
   return q && i.unit && i.unit !== 'g' ? `${fmtQty(q)} ${i.unit} (${Math.round(g)} ג׳)` : `${Math.round(g)} ג׳`;
 }
+// כמה לשקול לפני הבישול — אותו חישוב כמו בכרטיס הארוחה (shared/yields.js)
+function prepOf(i, s) { const c = i.comp ? COOK[i.comp] : null; return prepInfo(i.food, i.grams * s, `${nameOf(i)} ${COMPONENTS[i.comp]?.name || ''}`, { state: c?.[0] || undefined }); }
+/** "195–220 ג׳ סטייק נא" לשלבים, או הכמות המוכנה כשאין הערכה */
+const preTxt = (i, s, a) => { const p = prepOf(i, s); return p?.kind === 'cook' ? `${p.amount} ג׳ ${p.noun}` : a; };
 function ingredientOf(i, servings) {
   const c = i.comp ? COOK[i.comp] : null; const st = c ? c[0] : i.food.st || null;
   const state = st === 'cooked' ? 'אחרי בישול' : st === 'raw' || st === 'dry' ? 'לפני בישול' : null;
-  let note = null;
-  if (c && st === 'cooked' && c[2] && c[1] !== 1) {
-    const before = i.grams * servings / c[1]; note = `≈ ${roundG(before)} ג׳ ${c[2]} לפני הבישול`;
-  } else if (state === 'לפני בישול' && c && c[1] !== 1) note = `אחרי הבישול ≈ ${roundG(i.grams * servings * c[1])} ג׳`;
-  if (i.comp === 'chickpeas') note = (note ? note + '; ' : '') + 'אפשר גם מקופסה, מסוננים ושטופים';
-  return { name: nameOf(i), amount: amt(i, servings), state, note };
+  const p = prepOf(i, servings);
+  const prep = p?.kind === 'cook' ? p.text.replace(/^להכנה — /, '') : p?.kind === 'none' ? 'משקל לפני הבישול: אין הערכה זמינה' : p?.kind === 'raw' ? p.text : null;
+  const note = i.comp === 'chickpeas' ? 'אפשר גם מקופסה, מסוננים ושטופים' : null;
+  return { name: nameOf(i), amount: amt(i, servings), state, note, prep, prepKind: p?.kind || null };
 }
-const roundG = g => g >= 100 ? Math.round(g / 10) * 10 : Math.round(g / 5) * 5 || Math.round(g);
 
 function ovenTemp(list, tid, by) {
   if (['chickenLemon', 'thighOven', 'turkeyPatties', 'seaBassSmashed', 'salmonTeriyaki', 'fishLemon', 'fishTahini'].includes(tid)) {
@@ -179,25 +182,45 @@ function ovenTemp(list, tid, by) {
   return null;
 }
 
+// מצרך בלי רכיב מוכר שמבשלים (למשל סטייק סקירט שנוסף בשם): שלב שקילה + הכנה לפי סוג המזון
+const DONE_BY = {
+  beef: ['אש גבוהה מאוד / גריל', '3–4 דק׳ לכל צד (נתח דק) + 5 דק׳ מנוחה', 'שחום מבחוץ; בפנים לפי הטעם — מנוחה לפני פריסה נגד הסיבים'],
+  ground: ['אש בינונית-גבוהה', '8–10 דק׳', 'אין ורוד והנוזלים התאדו'],
+  poultry: ['אש בינונית-גבוהה', '6–8 דק׳ לכל צד', 'לבן לגמרי בפנים והמיץ שקוף'],
+  fish: ['אש בינונית-גבוהה / תנור 200°', '8–12 דק׳', 'הבשר אטום ונפרד בקלות במזלג'],
+  grain: ['רתיחה ואז אש קטנה', 'לפי האריזה', 'רך והמים נספגו'],
+  veg: ['אש בינונית-גבוהה', '6–10 דק׳', 'רך עם קצוות שחומים'],
+};
+const KIND_OF = { skirt: 'beef', flank: 'beef', ribeye: 'beef', steak: 'beef', groundPatty: 'ground', ground: 'ground', turkeyGround: 'ground', breast: 'poultry', thigh: 'poultry',
+  salmon: 'fish', trout: 'fish', tunaFresh: 'fish', cod: 'fish', seabass: 'fish', tilapia: 'fish', whiteFish: 'fish',
+  riceNoodles: 'grain', brownRice: 'grain', rice: 'grain', ptitim: 'grain', pasta: 'grain', bulgur: 'grain', couscous: 'grain', quinoa: 'grain', lentils: 'grain', chickpeas: 'grain' };
+function unknownStep(i, s, panOil) {
+  const p = prepOf(i, s); const a = amt(i, s); const n = nameOf(i);
+  if (p?.kind !== 'cook') return step(`מוסיפים ${n}`, `${a} — ${i.food.st === 'cooked' ? 'מחממים במיקרוגל 1–2 דקות אם הוא מוכן מראש' : 'כמו שהוא'}.`, { time: '1–2 דק׳' });
+  const [heat, time, done] = DONE_BY[KIND_OF[p.rule]] || DONE_BY.veg;
+  const how = KIND_OF[p.rule] === 'grain' ? 'מבשלים לפי הוראות האריזה' : KIND_OF[p.rule] === 'beef' ? `מייבשים, מפזרים מלח גס ופלפל, ו${panOil.startsWith('מחממים במחבת') ? panOil.replace('מחממים במחבת', 'צולים במחבת עם') : 'צולים במחבת ברזל חמה מאוד או בגריל'}` : `מתבלים ומבשלים (${p.verb.replace(/^ה/, '')})`;
+  return step(`מכינים ${n}`, `שוקלים ${p.amount} ג׳ ${p.noun} (לפני ${p.verb}). ${how}. אחרי ההכנה יוצא בערך ${a} — זה המשקל שנרשם ביומן.`, { heat, time, done, min: 12 });
+}
+
 // ---- פחמימות ----
 function carbCook(i, s, oil, ovenT) {
   const oven = `תנור ${ovenT || 210}°`;
-  const k = i.comp; const a = amt(i, s); const c = COOK[k]; const dry = c && c[2] ? `${roundG(i.grams * s / c[1])} ג׳ ${c[2]}` : a;
+  const k = i.comp; const a = amt(i, s); const c = COOK[k]; const pp = prepOf(i, s); const dry = preTxt(i, s, a);
   const pot = (name, water, simmer, rest, extra = '') => ({ first: true, steps: [step(`מבשלים ${name}`, `שוטפים ${dry} ושמים בסיר עם ${water} ומעט מלח${extra}. מביאים לרתיחה, מנמיכים לאש הכי קטנה ומכסים.`, { heat: 'רתיחה ואז אש קטנה מכוסה', time: `${simmer} דק׳ + ${rest} דק׳ מנוחה`, done: 'כל המים נספגו ויש חורים קטנים על פני השטח', par: 'לא פותחים את המכסה — בינתיים ממשיכים למנה העיקרית', min: simmer + rest })] });
-  const w = (ratio) => `${Math.round(i.grams * s / c[1] * ratio)} מ״ל מים`;
+  const w = (ratio) => `${Math.round((pp?.kind === 'cook' ? pp.mid : i.grams * s / c[1]) * ratio)} מ״ל מים`;
   switch (k) {
     case 'rice': return pot('אורז', w(1.5), 15, 10);
     case 'brownRice': return pot('אורז מלא', w(2.2), 40, 10);
     case 'bulgur': return pot('בורגול', w(1.7), 12, 10);
     case 'quinoa': return pot('קינואה', w(2), 15, 5);
     case 'ptitim': return pot('פתיתים', w(1.4), 10, 5, oil ? '' : ' (קולים 2 דקות בסיר יבש לפני המים)');
-    case 'majadra': return { first: true, steps: [step('מבשלים את המג׳דרה', `שוטפים ${dry}: עדשים חומות ואורז ביחס 1:1. מבשלים את העדשים 10 דקות במים רותחים, מוסיפים את האורז, מים בגובה 1.5 ס״מ מעל, כמון ומלח, ומבשלים מכוסה על אש קטנה.`, { heat: 'אש קטנה מכוסה', time: '30 דק׳ + 10 דק׳ מנוחה', done: 'האורז רך והמים נספגו', par: 'בינתיים מכינים את המנה העיקרית', min: 40 })] };
+    case 'majadra': return { first: true, steps: [step('מבשלים את המג׳דרה', `שוטפים עדשים חומות ואורז ביחס 1:1 (אין הערכה מדויקת למשקל היבש — מכינים כמות ושוקלים ${a} מוכן לצלחת). מבשלים את העדשים 10 דקות במים רותחים, מוסיפים את האורז, מים בגובה 1.5 ס״מ מעל, כמון ומלח, ומבשלים מכוסה על אש קטנה.`, { heat: 'אש קטנה מכוסה', time: '30 דק׳ + 10 דק׳ מנוחה', done: 'האורז רך והמים נספגו', par: 'בינתיים מכינים את המנה העיקרית', min: 40 })] };
     case 'couscous': return { first: false, steps: [step('מכינים קוסקוס', `שמים ${dry} בקערה, יוצקים ${w(1.1)} רותחים עם קורט מלח, מכסים בצלחת.`, { heat: 'קומקום', time: '5 דק׳ מנוחה', done: 'הגרגירים תפחו — מפרידים במזלג', min: 5 })] };
     case 'pasta': return { first: true, steps: [step('מבשלים פסטה', `מרתיחים סיר גדול עם 2 ליטר מים ומלח. מוסיפים ${dry} ומבשלים לפי זמן האריזה פחות דקה. שומרים חצי כוס ממי הבישול ומסננים.`, { heat: 'אש גבוהה, רתיחה מלאה', time: '9–11 דק׳', done: 'אל דנטה — רכה מבחוץ ועם התנגדות קלה בביס', par: 'בזמן שהמים רותחים מתחילים את הרוטב', min: 11 })] };
     case 'riceNoodles': return { first: false, steps: [step('משרים אטריות אורז', `מכסים ${dry} במים רותחים מהקומקום ומשאירים להשרות, ואז מסננים ושוטפים במים קרים.`, { heat: 'קומקום', time: '6–8 דק׳', done: 'האטריות רכות וגמישות', min: 8 })] };
     case 'potato': case 'sweetPotato': { const n = k === 'potato' ? 'תפוחי האדמה' : 'הבטטה';
-      return { first: true, steps: [step(`אופים את ${n}`, `שוטפים ${c ? `${roundG(i.grams * s / c[1])} ג׳ ${c[2]}` : a}, חותכים לקוביות של 3 ס״מ${oil ? ` ומערבבים עם חצי מה${oil.replace(/^[^ ]+ /, '')}` : ' (בלי שמן — על נייר אפייה)'} ומלח. מניחים בשכבה אחת בתבנית.`, { heat: oven, time: ovenT && ovenT < 210 ? '40–45 דק׳' : '35–40 דק׳', done: 'מזלג נכנס בקלות והקצוות זהובים', par: 'בזמן האפייה מכינים את שאר הארוחה', min: 40 })] }; }
-    case 'potatoWedges': return { first: true, steps: [step('אופים פלחי תפוחי אדמה', `חותכים ${c ? `${roundG(i.grams * s / c[1])} ג׳ תפוחי אדמה` : a} לפלחים, מערבבים עם השמן שבמתכון ומלח, ומניחים בשכבה אחת עם הקליפה למטה.`, { heat: oven, time: '35–40 דק׳ (הופכים באמצע)', done: 'זהובים ופריכים מבחוץ, רכים בפנים', par: 'בינתיים מכינים את המנה העיקרית', min: 40 })] };
+      return { first: true, steps: [step(`אופים את ${n}`, `שוטפים ${preTxt(i, s, a)}, חותכים לקוביות של 3 ס״מ${oil ? ` ומערבבים עם חצי מה${oil.replace(/^[^ ]+ /, '')}` : ' (בלי שמן — על נייר אפייה)'} ומלח. מניחים בשכבה אחת בתבנית.`, { heat: oven, time: ovenT && ovenT < 210 ? '40–45 דק׳' : '35–40 דק׳', done: 'מזלג נכנס בקלות והקצוות זהובים', par: 'בזמן האפייה מכינים את שאר הארוחה', min: 40 })] }; }
+    case 'potatoWedges': return { first: true, steps: [step('אופים פלחי תפוחי אדמה', `חותכים ${preTxt(i, s, a)} לפלחים, מערבבים עם השמן שבמתכון ומלח, ומניחים בשכבה אחת עם הקליפה למטה.`, { heat: oven, time: '35–40 דק׳ (הופכים באמצע)', done: 'זהובים ופריכים מבחוץ, רכים בפנים', par: 'בינתיים מכינים את המנה העיקרית', min: 40 })] };
     case 'oats': return null;
     case 'pita': case 'wwPita': case 'bread': case 'lightBread': case 'tortilla': case 'cornTortilla': case 'challah': case 'riceCakes': return null; // מטפלים בהגשה
     default: return null;
@@ -210,7 +233,7 @@ function proteinSteps(i, { tid, by, servings: s, oil, panOil, ovenT, consumed })
   return r.filter(Boolean);
 }
 function proteinSteps0(i, { tid, by, servings: s, oil, panOil, ovenT, consumed }) {
-  const k = i.comp; const a = amt(i, s); const nm = sh(k); const raw = COOK[k]?.[2] ? `${roundG(i.grams * s / COOK[k][1])} ג׳ ${COOK[k][2]}` : a;
+  const k = i.comp; const a = amt(i, s); const nm = sh(k); const raw = preTxt(i, s, a);
   const lemon = by.lemon ? ` ו${amt(by.lemon, s)} מיץ לימון` : '';
   const garlic = by.garlic ? `, ${amt(by.garlic, s)} שום כתוש` : '';
   const isFish = FISH.has(k);
@@ -219,7 +242,7 @@ function proteinSteps0(i, { tid, by, servings: s, oil, panOil, ovenT, consumed }
   if (tid === 'shawarma' && fits('chicken', 'thigh')) return [
     step(`פורסים ומתבלים את ${nm}`, `פורסים ${raw} לרצועות דקות (1 ס״מ) ומערבבים עם התבלינים.`, { time: '5 דק׳' }),
     step('צורבים שווארמה', `${panOil}. מפזרים את הרצועות בשכבה אחת ולא מזיזים 2 דקות, ואז מערבבים.`, { heat: 'אש גבוהה', time: '6–8 דק׳', done: 'הקצוות משחימים והעוף לבן לגמרי בפנים', min: 8 }),
-    by.searedOnion ? step('צורבים בצל', `באותה מחבת צורבים ${amt(by.searedOnion, s)} בצל צרוב (≈ ${roundG(by.searedOnion.grams * s / 0.6)} ג׳ בצל טרי פרוס).`, { heat: 'אש בינונית-גבוהה', time: '5–6 דק׳', done: 'רך ושחום בקצוות' }) : null];
+    by.searedOnion ? step('צורבים בצל', `באותה מחבת צורבים ${amt(by.searedOnion, s)} בצל צרוב (בצל טרי פרוס; שוקלים את הכמות אחרי הצריבה).`, { heat: 'אש בינונית-גבוהה', time: '5–6 דק׳', done: 'רך ושחום בקצוות' }) : null];
   if (tid === 'schnitzel' && fits('schnitzel')) return [
     step('מכינים את השניצלים', `פורסים ${raw} לפרוסות דקות (1 ס״מ), טובלים בביצה טרופה ומצפים בפירורי לחם.`, { time: '10 דק׳' }),
     step('אופים או מטגנים', `מניחים על נייר אפייה ומרססים קלות מהשמן שכבר כלול בערכים — או מטגנים במחבת עם שכבת שמן דקה.`, { heat: `תנור ${ovenT || 210}° / אש בינונית-גבוהה`, time: '18–20 דק׳ בתנור (הופכים באמצע) / 3 דק׳ לכל צד במחבת', done: 'זהוב ופריך, והמיץ שיוצא שקוף', min: 20 })];

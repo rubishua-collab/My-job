@@ -3,6 +3,7 @@
 // והשמן יורד רק עד חצי. אם כדי להיכנס ליעד צריך מנה קטנה מדי — המתכון לא מוצע (מחפשים אחר).
 import { COMPONENTS } from './catalog.js';
 import { nutrients, sumNutrients, fmtQty } from './foods.js';
+import { prepInfo } from './yields.js';
 
 const COMP_BY_FOOD = new Map(Object.entries(COMPONENTS).map(([k, c]) => [c.id, k]));
 // scale: p — החלבון הראשי; pw — הולך עם החלבון (מרינדה, זיגוג, תיבול); c — התוספת (פחמימה); f — שמן/שומן (יורד עד חצי); x — קבוע (ירקות, עשבים)
@@ -85,6 +86,9 @@ export function scaleNotes(items) {
     .map(i => `${i.name}: ${i.qty ? `${i.qty} ${i.unit || 'יח׳'}` : `${i.grams} ג׳`} במקום ${i.qty && i.base ? Math.round(i.base / (i.grams / i.qty)) + ` ${i.unit || 'יח׳'}` : `${i.base} ג׳`}`);
 }
 
+// כמה לשקול לפני הבישול — אותו חישוב כמו בכרטיס הארוחה (shared/yields.js). מצב המצרך במתכון קובע (אחרי/לפני בישול)
+const prepOfChef = (it, servings = 1) => it.food ? prepInfo(it.food, it.grams * servings, it.name, { state: it.state || undefined }) : null;
+const prepFields = (it, servings) => { const p = prepOfChef(it, servings); return { prep: p?.kind === 'cook' ? p.text.replace(/^להכנה — /, '') : p?.kind === 'none' ? 'משקל לפני הבישול: אין הערכה זמינה' : p?.kind === 'raw' ? p.text : null, prepKind: p?.kind || null }; };
 const roundRaw = g => g >= 100 ? Math.round(g / 10) * 10 : Math.max(1, Math.round(g / 5) * 5 || Math.round(g));
 /** משקל לפני בישול (להערכה): מבושל ÷ מקדם הבישול */
 export const rawGrams = (it, servings = 1) => it.raw ? roundRaw(it.grams * servings / it.raw) : null;
@@ -96,7 +100,7 @@ export function amountText(it, servings = 1) {
   return `${g} ג׳`;
 }
 export function fillSteps(steps, items, servings = 1, units = null) {
-  return (steps || []).map(s => ({ ...s, text: String(s.text || '').replace(/\[\[units\]\]/g, units || '').replace(/\[\[(\d+)(:raw)?\]\]/g, (m, n, raw) => { const it = items[+n]; if (!it || it.removed) return ''; return raw ? `${roundRaw(it.grams * servings / (it.raw || 1))} ג׳` : amountText(it, servings); }) }));
+  return (steps || []).map(s => ({ ...s, text: String(s.text || '').replace(/\[\[units\]\]/g, units || '').replace(/\[\[(\d+)(:raw)?\]\]/g, (m, n, raw) => { const it = items[+n]; if (!it || it.removed) return ''; if (!raw) return amountText(it, servings); const p = prepOfChef(it, servings); return p?.kind === 'cook' ? `${p.amount} ג׳` : p?.kind === 'none' ? `${amountText(it, servings)} (משקל מוכן — אין הערכה למשקל לפני הבישול)` : p?.kind === 'raw' || !it.raw ? amountText(it, servings) : `${roundRaw(it.grams * servings / it.raw)} ג׳`; }) }));
 }
 
 /** בדיקת תקינות למתכון שמגיע מהמלווה (או מהמאגר) לפני שמירה */
@@ -152,7 +156,7 @@ export function chefView(recipe, items, { servings = 1, foods } = {}) {
     title: recipe.name, flavor: recipe.flavor || null, servings, prepMin: +recipe.activeMin || +recipe.prepMin || 0, cookMin: +recipe.cookMin || 0, waitMin: +recipe.waitMin || 0, simple: false, chef: true,
     chefName: recipe.chef || recipe.source?.author || null, kosher: recipe.kosherInfo || null, kosherOf: recipe.kosherOf || null, mode: recipe.mode || 'plate', serves: recipe.serves || null, servesNote: recipe.servesNote || null, batch: recipe.batch || null, options: recipe.options || null, partNote: recipe.partNote || null,
     units: recipe.uniform && unitsN ? `${unitsTxt(recipe.uniform, unitsN * servings)} מתוך תבנית של ${recipe.uniform.yield}` : null,
-    ingredients: aligned.filter(it => !it.removed).map(it => { const g = recipe.ingredients.find(x => x.foodId === it.foodId && x.name === it.name) || {}; return { name: it.name, amount: amountText(it, servings), state: stateOf(it, it.food), mine: !!g.mine, note: [it.raw && it.raw !== 1 && stateOf(it, it.food) === 'אחרי בישול' ? `≈ ${rawGrams(it, servings)} ג׳ לפני הבישול` : null, g.mine ? g.why || null : null].filter(Boolean).join(' · ') || null, hechsher: (recipe.kosherInfo?.hechsher || {})[it.name] || null }; }),
+    ingredients: aligned.filter(it => !it.removed).map(it => { const g = recipe.ingredients.find(x => x.foodId === it.foodId && x.name === it.name) || {}; return { name: it.name, amount: amountText(it, servings), state: stateOf(it, it.food), mine: !!g.mine, ...prepFields(it, servings), note: [g.mine ? g.why || null : null].filter(Boolean).join(' · ') || null, hechsher: (recipe.kosherInfo?.hechsher || {})[it.name] || null }; }),
     spices: recipe.spices || null,
     steps: fillSteps(recipe.steps, aligned, servings, recipe.uniform && unitsN ? unitsTxt(recipe.uniform, unitsN * servings) : null).map(s => ({ title: s.title, text: s.text, heat: s.heat || null, time: s.time || null, done: s.done || null, par: s.par || null, wait: !!s.wait })),
     notes: [], tip: recipe.tip || null, source: recipe.source || { type: 'app' }, changes: recipe.changes || [],

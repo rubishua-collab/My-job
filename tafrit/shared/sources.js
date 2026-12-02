@@ -2,6 +2,20 @@
 //  kind: 'research' / 'guideline' / 'data' — מקור חיצוני שניתן לפתוח
 //  kind: 'decision' — החלטת תוכנה (כלל עבודה של האפליקציה), לא ממצא מחקרי
 export const SOURCES = {
+  usdaYieldsMeat: {
+    kind: 'data', year: 2014,
+    title: 'USDA Table of Cooking Yields for Meat and Poultry, Release 2',
+    authors: 'USDA Agricultural Research Service, Nutrient Data Laboratory', journal: 'USDA ARS',
+    url: 'https://www.ars.usda.gov/ARSUserFiles/80400535/Data/retn/USDA_CookingYields_MeatPoultry02.pdf',
+    supports: 'כמה משקל בשר ועוף מאבדים בצלייה/בישול לפי נתח ושיטה (למשל סקירט בגריל 72.9% ± 4.5). כך מחושב "כמה לשקול לפני הבישול" — כטווח.',
+  },
+  usdaSrPairs: {
+    kind: 'data', year: 2018,
+    title: 'USDA FoodData Central — SR Legacy (raw vs. cooked pairs)',
+    authors: 'USDA Agricultural Research Service', journal: 'FoodData Central',
+    url: 'https://fdc.nal.usda.gov/',
+    supports: 'יחס המשקל בין המוצר הנא/היבש למבושל בדגים, אורז, פסטה, דגנים, קטניות וירקות — לפי חלבון או פחמימות שנשמרים בבישול.',
+  },
   mifflin: {
     kind: 'research', year: 1990,
     title: 'A new predictive equation for resting energy expenditure in healthy individuals',
