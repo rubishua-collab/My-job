@@ -330,12 +330,24 @@ A.get('/admin-api/selections/:id/events', async (ctx) => {
 A.get('/admin-api/notifications', async (ctx) => NT.listNotifications(staff(ctx).id));
 A.post('/admin-api/notifications/read', async (ctx) => { await NT.markRead(staff(ctx).id, ctx.body.ids); return { ok: true }; });
 A.get('/admin-api/health', async (ctx) => { owner(ctx); return HL.liveHealth(); });
+A.post('/admin-api/provider/activate', async (ctx) => {
+  const u = owner(ctx);
+  if (!ctx.body?.confirm) throw bad('יש לאשר שהחיבור הראשון מתחיל את 14 ימי הניסיון');
+  if (!config.tifo.apiKey) throw bad('מפתח TIFOSPORTS_API_KEY עדיין לא הוגדר בשרת');
+  const prev = (await pool.query(`SELECT value FROM settings WHERE key='tifo_activation'`)).rows[0]?.value;
+  if (prev?.activated_at) return prev;
+  const v = { activated_at: new Date().toISOString(), by: u.username };
+  await pool.query(`INSERT INTO settings(key, value) VALUES ('tifo_activation', $1) ON CONFLICT (key) DO UPDATE SET value=$1, updated_at=now()`, [JSON.stringify(v)]);
+  await audit(null, { actor: u, action: 'הפעלת החיבור לספק TifoSports (תחילת תקופת הניסיון)', after: v, ip: ctx.ip });
+  return v;
+});
+A.get('/admin-api/provider', async (ctx) => { const u = staff(ctx); if (u.role === 'agent') throw forbidden('לאדמינים בלבד'); return HL.providerPanel(); });
 A.get('/admin-api/health/match/:id', async (ctx) => { owner(ctx); return HL.matchHealth(Number(ctx.params.id)); });
 A.patch('/admin-api/sources/:league', async (ctx) => {
   const u = owner(ctx); const id = Number(ctx.params.league);
   const before = (await pool.query('SELECT * FROM competition_sources WHERE league_id=$1', [id])).rows[0];
   const b = ctx.body;
-  const allowed = ['demo', 'sportradar_ld', 'sportradar_uof', 'stats_perform', 'genius_sports'];
+  const allowed = ['demo', 'sportradar_ld', 'sportradar_uof', 'stats_perform', 'genius_sports', 'tifosports'];
   if (b.event_provider && !allowed.includes(b.event_provider)) throw bad('ספק לא מוכר');
   if (b.odds_provider && !allowed.includes(b.odds_provider)) throw bad('ספק לא מוכר');
   const r = (await pool.query(`INSERT INTO competition_sources(league_id, odds_provider, event_provider, time_field, expected_precision, official_data, rights_verified, notes, updated_by, updated_at)

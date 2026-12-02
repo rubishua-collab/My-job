@@ -1,13 +1,17 @@
 // שאילתות לתצוגת השחקן: ענפים, ליגות, משחקים, ליין רץ, עמוד משחק, חיפוש
 import { pool } from '../db/pool.js';
 import { marketsSnapshot } from './feed.js';
+import { config } from '../lib/config.js';
 
 export async function sportsTree({ admin = false } = {}) {
   const sports = (await pool.query(`SELECT * FROM sports ${admin ? '' : 'WHERE enabled'} ORDER BY sort, id`)).rows;
   const leagues = (await pool.query(
     `SELECT l.*, (SELECT count(*)::int FROM matches m WHERE m.league_id=l.id AND m.status IN ('scheduled','live') AND m.start_at < now() + interval '5 days') upcoming
      FROM leagues l ${admin ? '' : 'WHERE l.enabled'} ORDER BY l.featured DESC, l.sort, l.country_he, l.name_he`)).rows;
-  return sports.map((s) => ({ ...s, leagues: leagues.filter((l) => l.sport_id === s.id).map(leagueView) }));
+  // עם ספק אמיתי: השחקן רואה רק ליגות של הספק שיש בהן משחקים (בלי ליגות ההדגמה הריקות)
+  const tifo = config.providers.odds === 'tifo';
+  const visible = (l) => admin || !tifo || (l.tf_league_id && l.upcoming > 0);
+  return sports.map((s) => ({ ...s, leagues: leagues.filter((l) => l.sport_id === s.id && visible(l)).map(leagueView) }));
 }
 
 function leagueView(l) {
@@ -20,7 +24,7 @@ function leagueView(l) {
 
 const MATCH_COLS = `m.id, m.league_id, m.home_he, m.home_en, m.away_he, m.away_en, m.start_at, m.status, m.score, m.clock,
   m.ld_updated_at, m.odds_updated_at, m.sync_state, m.mapping_status, m.version, l.name_he league_he, l.name_en league_en,
-  l.country_code, l.country_he, s.key sport, s.name_he sport_he, l.cov_prematch_odds, l.cov_live_odds, l.cov_live_score`;
+  l.country_code, l.country_he, s.key sport, s.name_he sport_he, l.cov_prematch_odds, l.cov_live_odds, l.cov_live_score, m.live_coverage, m.close_reason, m.tf_event_id IS NOT NULL AS tf`;
 
 async function attachMain(rows) {
   if (!rows.length) return rows;

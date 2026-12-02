@@ -129,8 +129,9 @@ async function viewDash() {
   const main = $('#main'); main.dataset.view = 'dash';
   const draw = async () => {
     const [f, rep] = await Promise.all([api('/admin-api/feeds'), api('/admin-api/reports?group=day')]);
+    const tc = S.me.user.role === 'agent' ? '' : await tifoCard();
     main.innerHTML = `<div class="page-h"><h1>לוח בקרה</h1><span class="grow"></span><span class="chip ${S.me.mode === 'demo' ? 'warn' : 'ok'}">${S.me.mode === 'demo' ? 'סביבת הדגמה' : 'כסף אמיתי'}</span></div>
-      ${feedCards(f)}
+      ${tc}${feedCards(f)}
       <div class="grid3" style="margin-top:12px">
         <div class="card"><div class="muted small">סכומי הימור (7 ימים)</div><div class="state">${money(rep.total.stakes)}</div><div class="small muted">${rep.total.tickets || 0} טפסים</div></div>
         <div class="card"><div class="muted small">החזרים ששולמו</div><div class="state">${money((rep.total.payouts || 0) + (rep.total.refunds || 0))}</div><div class="small muted">תיקונים: ${money(rep.total.corrections)}</div></div>
@@ -144,7 +145,7 @@ async function viewDash() {
 
 function feedCards(f) {
   return `<div class="grid2">${f.feeds.map((x) => `<section class="card feed-card ${x.state}">
-      <div class="row"><h3 class="grow" style="margin:0">${FEED_HE[x.feed]}</h3><span class="chip">${esc(x.provider === 'demo' ? 'ספק הדגמה' : 'Sportradar')}</span></div>
+      <div class="row"><h3 class="grow" style="margin:0">${FEED_HE[x.feed]}</h3><span class="chip">${esc(x.provider === 'demo' ? 'ספק הדגמה' : x.provider === 'tifo' ? 'TifoSports' : 'Sportradar')}</span></div>
       <div class="state ${STATE_CLS[x.state]}">${STATE_HE[x.state]}</div>
       <div class="small muted">הודעה אחרונה: ${x.last_msg_at ? fmtTimeS(x.last_msg_at) : '—'} · דופק: ${x.last_alive_at ? fmtTimeS(x.last_alive_at) : '—'} · מאז ${fmtTimeS(x.since)}</div>
       ${x.note ? `<div class="small">${esc(x.note)}</div>` : ''}
@@ -497,14 +498,14 @@ async function viewDemo() {
 }
 
 // ===================== בדיקת זמנים =====================
-const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const TZ = 'Asia/Jerusalem'; // תצוגה לפי שעון ישראל; הזמנים נשמרים ב-UTC
 const STATUS_CLS = { received: 'bad', in_review: 'info', awaiting_data: 'warn', escalated: 'warn', decided: 'ok', appealed: 'bad', closed: '' };
 const VERDICT_CLS = { WITHIN: 'warn', AFTER_STALE: 'warn', OUTSIDE: 'ok', AFTER_VALID: 'ok', NO_DATA: 'bad', NOT_RELEVANT: 'ok', EVENT_CANCELLED: 'info', NO_EVENT: 'info' };
 function tLocal(iso, prec = 'ms') {
   if (!iso) return '<span class="muted">אין זמן מדויק</span>';
   const d = new Date(iso);
   const loc = d.toLocaleString('he-IL', { timeZone: TZ, hour12: false, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) + (prec === 'ms' ? '.' + String(d.getMilliseconds()).padStart(3, '0') : '');
-  return `<span class="num">${loc}</span> <span class="tiny dim">(${esc(TZ)})</span><br><span class="tiny dim num">${esc(d.toISOString())} UTC</span>`;
+  return `<span class="num">${loc}</span> <span class="tiny dim">(שעון ישראל)</span><br><span class="tiny dim num">${esc(d.toISOString())} UTC</span>`;
 }
 
 async function viewReviews(q) {
@@ -547,6 +548,15 @@ async function viewReview(q, id) {
       <section class="card verdict ${VERDICT_CLS[a.verdict] || ''}" style="margin-bottom:12px"><div class="big-answer">${esc(a.headline || '')}</div>
         <div class="row wrap" style="margin-top:8px"><span class="chip ${VERDICT_CLS[a.verdict]}">${esc(a.verdict_he || '')}</span>${a.delta_ms != null ? `<span class="chip">הפרש מדויק: <span class="num">${(a.delta_ms / 1000).toFixed(a.event?.precision === 'ms' ? 3 : 0)}</span> שנ׳</span>` : ''}<span class="chip">חלון ${(a.window_ms || 25000) / 1000} שנ׳ · תקנון ${esc(a.terms_version || '')}</span>${a.threshold_crossing ? '<span class="chip bad">טווח אי־ודאות חוצה את הסף</span>' : ''}${a.ticket?.queue_ms != null ? `<span class="chip">זמן בתור עד האישור: <span class="num">${(a.ticket.queue_ms / 1000).toFixed(3)}</span> שנ׳</span>` : ''}</div>
         <ul class="small">${(a.reasons || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>
+      <section class="card small" style="margin-bottom:12px"><h3>ארבעת הזמנים <span class="tiny dim">(שעון ישראל, כולל שניות · נשמר ב-UTC)</span></h3>
+        <div class="tbl-wrap"><table><tbody>
+          <tr><td style="width:280px">בקשת ההימור נקלטה בשרת</td><td>${tLocal(a.ticket?.received_at)}</td></tr>
+          <tr><td>ההימור אושר</td><td>${tLocal(a.ticket?.accepted_at)}</td></tr>
+          <tr><td>הודעת הספק על האירוע נשלחה</td><td>${a.event ? tLocal(a.event.sent_at) : '—'}</td></tr>
+          <tr><td>הודעת הספק הגיעה לשרת</td><td>${a.event ? tLocal(a.event.received_at) : '—'}</td></tr>
+          <tr><td><b>שעת האירוע במגרש (מאומתת)</b></td><td>${a.event?.occurred_at ? tLocal(a.event.occurred_at, a.event.precision) : '<b class="bad">אין זמן אירוע מאומת — נדרשת בדיקה ידנית</b>'}</td></tr>
+          ${a.before_after ? `<tr><td>ההימור התקבל</td><td><b>${a.before_after === 'before' ? 'לפני' : 'אחרי'} האירוע</b> · ${(Math.abs(a.delta_ms) / 1000).toFixed(3)} שנ׳ · ${a.verdict === 'WITHIN' ? '<span class="chip warn">בתוך חלון 25 השניות</span>' : a.verdict === 'OUTSIDE' ? '<span class="chip ok">מחוץ לחלון</span>' : ''}</td></tr>` : ''}
+        </tbody></table></div></section>
       <div class="grid3">
         <section class="card small"><h3>הטופס</h3><div class="kv"><span>טופס</span><span class="num">${esc(a.ticket?.ref)}</span><span>שחקן</span><span>${esc(r.player_name)}</span><span>הוגש על ידי</span><span>${esc(r.opened_by_name)} (${esc({ player: 'שחקן', agent: 'סוכן בשם השחקן', admin: 'הנהלה' }[r.source])})</span>
           <span>בחירה</span><span>${esc(a.selection?.label)}</span><span>יחס שנבחר</span><span class="num">${fmtOdds(a.selection?.odds_seen ?? a.selection?.odds_accepted)}</span><span>יחס שאושר</span><span class="num">${fmtOdds(a.selection?.odds_accepted)} (גרסה ${a.selection?.odds_version})</span><span>גרסת שוק</span><span class="num">${a.selection?.market_version ?? '—'}</span><span>ניסיונות שליחה</span><span>${a.ticket?.attempts ?? 1}</span></div>${r.note ? `<p>הערת המגיש: ${esc(r.note)}</p>` : ''}</section>
@@ -555,7 +565,7 @@ async function viewReview(q, id) {
         <section class="card small"><h3>הסמכות לתחרות</h3>${a.authority ? `<div class="kv"><span>יחסים</span><span>${esc(a.authority.odds)}</span><span>אימות אירוע</span><span>${esc(a.authority.event)}</span><span>שדה זמן</span><span class="mono">${esc(a.authority.time_field)}</span><span>נתונים רשמיים</span><span>${a.authority.official ? 'כן' : 'לא'}</span><span>זכויות אומתו</span><span>${a.authority.rights_verified ? 'כן' : 'לא'}</span></div>` : '—'}
           <p class="tiny muted">שעון הטלפון של השחקן, שעון השידור וזמן הגעת התראה אינם ראיה לזמן האירוע במגרש.</p></section>
       </div>
-      <section class="card" style="margin-top:12px"><h3>ציר זמן <span class="tiny dim">(אזור הזמן שלך: ${esc(TZ)} · נשמר ב-UTC)</span></h3>
+      <section class="card" style="margin-top:12px"><h3>ציר זמן <span class="tiny dim">(שעון ישראל · נשמר ב-UTC)</span></h3>
         <div class="tbl-wrap"><table><thead><tr><th style="width:240px">זמן</th><th>מה קרה</th></tr></thead><tbody>${(a.timeline || []).map((x) => `<tr class="tl-${x.kind}"><td>${tLocal(x.at, ['event'].includes(x.kind) ? a.event?.precision : 'ms')}</td><td>${x.authoritative ? '<b>' : ''}${esc(x.text)}${x.authoritative ? '</b>' : ''}</td></tr>`).join('')}</tbody></table></div></section>
       ${r.recommendation ? `<div class="card" style="margin-top:12px"><b>המלצת ${esc(r.recommended_by_name)}:</b> ${r.recommendation === 'void' ? 'לפסול' : 'להשאיר בתוקף'} — ${esc(r.recommendation_reason)}</div>` : ''}
       ${decided ? `<div class="card" style="margin-top:12px"><b>${esc(r.decision_he)}</b> — ${esc(r.decision_reason)}<br><span class="small muted">הוכרע על ידי ${esc(r.decided_by_name)} (${esc(r.decision_level)}) · ${fmtDateTime(r.decided_at)} · השפעה כספית ${money(r.money_delta, { sign: true })}</span></div>` : `
@@ -617,6 +627,44 @@ async function viewReviewsReport(q) {
   $('#rrf').onsubmit = (e) => { e.preventDefault(); setQ('#/reviews-report', Object.fromEntries(new FormData(e.target))); };
 }
 
+// חיווי ספק הנתונים TifoSports — מצב החיבור, עדכון אחרון, לייב, סיום הניסיון
+const CONN_HE = { not_started: 'לא הופעל', awaiting_activation: 'ממתין ללחיצה על ״התחל חיבור״', starting: 'מתחבר…', subscribed: 'מחובר לערוץ', disconnected: 'מנותק — מתחבר מחדש' };
+async function tifoCard() {
+  let p; try { p = await api('/admin-api/provider'); } catch { return ''; }
+  if (!p.active) return '';
+  if (!p.activation) {
+    return `<section class="card feed-card delayed" style="margin-bottom:12px"><h3>ספק הנתונים · TifoSports</h3>
+      <div class="state warn">${p.key_set ? 'מוכן להפעלה' : 'חסר מפתח בשרת'}</div>
+      <div class="notice warn" style="margin:8px 0"><b>שימו לב:</b> הלחיצה על ״התחל חיבור״ שולחת את הקריאה הראשונה לספק — <b>והיא מתחילה את 14 ימי הניסיון</b>. עד הלחיצה האתר לא פונה לספק בכלל.
+        לפני הלחיצה ודאו: (1) המפתח נשמר בשרת, (2) כתובת ה-IP של השער הוזנה בלוח של TifoSports, (3) כדאי להתחיל לפני סוף שבוע עמוס כדי לבדוק משחקים חיים.</div>
+      ${S.me.user.role === 'owner' && p.key_set ? `<label class="row" style="color:var(--text)"><input type="checkbox" id="tfOk"> הבנתי שהחיבור הראשון מתחיל את 14 ימי הניסיון</label><button class="btn primary" id="tfGo" style="margin-top:8px">התחל חיבור</button>` : '<div class="small muted">רק האדמין הראשי יכול להפעיל, ורק אחרי שהמפתח נשמר בשרת.</div>'}
+    </section>`;
+  }
+  const ok = p.connection === 'subscribed' && p.feed_status === 'up' && !p.recovering && p.feeds.every((f) => f.state === 'up');
+  const cls = ok ? 'up' : p.recovering || p.feed_status === 'stale' ? 'delayed' : 'down';
+  const stateTxt = !p.key_set ? 'חסר מפתח בשרת (TIFOSPORTS_API_KEY)' : p.recovering ? 'משלים נתונים (שחזור)…' : p.feed_status === 'stale' ? 'הספק מדווח עיכוב — לייב מושהה' : p.feed_status === 'down' ? 'הפיד למטה — הכול מושהה' : ok ? 'תקין' : (CONN_HE[p.connection] || p.connection);
+  const err = p.last_error ? `<div class="notice bad small" style="margin-top:8px">${esc(p.last_error.code)}: ${esc(p.last_error.message)} <span class="tiny">(${fmtTimeS(p.last_error.at)})</span></div>` : '';
+  return `<section class="card feed-card ${cls}" style="margin-bottom:12px"><div class="row wrap"><h3 class="grow" style="margin:0">ספק הנתונים · TifoSports</h3>
+      <span class="chip ${p.account_state === 'trial' ? 'warn' : p.account_state === 'stopped' ? 'bad' : 'ok'}">${esc({ trial: 'תקופת ניסיון', pro: 'מנוי בתשלום', grace: 'ימי חסד', stopped: 'המפתח הופסק' }[p.account_state] || 'מצב חשבון לא ידוע')}</span></div>
+    <div class="state ${ok ? 'ok' : cls === 'delayed' ? 'warn' : 'bad'}">${esc(stateTxt)}</div>
+    <div class="kv small" style="margin-top:6px">
+      <span>חיבור</span><span>${esc(CONN_HE[p.connection] || p.connection)}${p.gateway ? ' · דרך שער IP קבוע' : ''}</span>
+      <span>עדכון אחרון</span><span class="num">${p.last_message_at || p.last_update ? fmtTimeS(p.last_message_at || p.last_update) : '—'}</span>
+      <span>משחקים בלייב</span><span><b>${p.live}</b>${p.live_no_coverage ? ` · ${p.live_no_coverage} בלי כיסוי לייב` : ''} · ${p.upcoming} לפני המשחק</span>
+      <span>סיום הניסיון</span><span>${p.trial_ends_at ? `${fmtDateTime(p.trial_ends_at)} · נותרו ${p.trial_days_left} ימים` : 'יתחיל בקריאה הראשונה לספק'}</span>
+      ${p.ends_at ? `<span>מנוי עד</span><span>${fmtDateTime(p.ends_at)}</span>` : ''}
+      <span>IP מורשה אצל הספק</span><span class="num">${esc((p.allowed_ips || []).join(', ') || '—')}</span>
+      <span>בדיקות טופס (24 ש׳)</span><span>${p.checks.n} · תקינות ${p.checks.ok} · חריגות זמן ${p.checks.timeouts}${p.checks.p95 != null ? ` · 95%: ${Math.round(p.checks.p95)}ms` : ''}</span>
+      <span>הכרעות (24 ש׳)</span><span>${p.settlements.n} · תיקונים ${p.settlements.corrections} · חזרות ${p.settlements.withdrawn}</span>
+    </div>${err}</section>`;
+}
+
+document.addEventListener('click', async (e) => {
+  if (e.target?.id !== 'tfGo') return;
+  if (!document.getElementById('tfOk')?.checked) { toast('יש לסמן שהבנת שהחיבור הראשון מתחיל את תקופת הניסיון', 'bad'); return; }
+  try { await api('/admin-api/provider/activate', { method: 'POST', body: { confirm: true } }); toast('החיבור הופעל — שירות הקליטה מתחבר לספק (עד חצי דקה)', 'ok'); setTimeout(route, 1500); } catch (err) { toast(esc(err.message), 'bad'); }
+});
+
 async function viewHealth() {
   const main = $('#main'); main.dataset.view = 'health';
   const draw = async () => {
@@ -624,6 +672,7 @@ async function viewHealth() {
     const ms = (v) => (v == null ? '—' : `${Math.round(v)}ms`);
     main.innerHTML = `${h.demo ? '<div class="demo-ribbon" style="border-radius:10px;margin-bottom:8px">החיבורים כרגע: ספק הדגמה — הנתונים אינם ממשחק חי</div>' : ''}
       <div class="page-h"><h1>מצב נתוני לייב</h1></div>
+      ${await tifoCard()}
       <div class="grid2">${h.feeds.map((f) => `<section class="card feed-card ${f.state}"><h3>${FEED_HE[f.feed]}</h3><div class="state ${STATE_CLS[f.state]}">${STATE_HE[f.state]}</div><div class="small muted">ספק: ${esc(f.provider)} · הודעה אחרונה ${f.last_msg_at ? fmtTimeS(f.last_msg_at) : '—'}</div>${f.note ? `<div class="small">${esc(f.note)}</div>` : ''}</section>`).join('')}</div>
       <section class="card" style="margin-top:12px"><h3>לפי ספק וליגה (24 שעות)</h3><div class="tbl-wrap"><table><thead><tr><th>ספק</th><th>ליגה</th><th class="n">אירועים</th><th class="n">זמן מאומת</th><th class="n">עיכוב חציון</th><th class="n">95%</th><th class="n">99%</th><th class="n">חסרים</th><th class="n">סתירות</th><th class="n">תיקונים</th><th>עדכון אחרון</th></tr></thead><tbody>
         ${h.leagues.map((l) => `<tr><td>${esc(l.provider_he)}</td><td>${esc(l.league || '—')}</td><td class="n">${l.events}</td><td class="n">${l.verified_rate == null ? '—' : Math.round(l.verified_rate * 100) + '%'}</td><td class="n">${ms(l.p50)}</td><td class="n">${ms(l.p95)}</td><td class="n">${ms(l.p99)}</td><td class="n">${l.gaps}</td><td class="n">${l.conflicts}</td><td class="n">${l.corrections}</td><td class="small">${l.last_ld ? fmtTimeS(l.last_ld) : l.last_at ? fmtTimeS(l.last_at) : '—'}</td></tr>`).join('') || '<tr><td colspan="11" class="empty">אין עדיין מדידות</td></tr>'}</tbody></table></div>
@@ -632,8 +681,8 @@ async function viewHealth() {
       <div class="grid2" style="margin-top:12px"><section class="card"><h3>ניתוקים והתאוששות</h3>${h.incidents.map((i) => `<div class="small">${FEED_HE[i.feed]} · ${esc(STATE_HE[i.kind] || i.kind)} · ${fmtDateTime(i.started_at)} · משך ${ms(i.duration_ms)} · השלמה ${i.recovered_msgs} / כפילויות ${i.duplicates} · ${i.affected} משחקים</div>`).join('') || '<div class="muted small">אין</div>'}</section>
         <section class="card"><h3>שעוני שרתים</h3>${h.clocks.map((c) => `<div class="small">${esc(c.host)} · סטייה מול שעון המסד: <b class="${Math.abs(c.skew_ms) > 100 ? 'bad' : 'ok'}">${Number(c.skew_ms).toFixed(1)}ms</b></div>`).join('') || '<div class="muted small">אין דגימות</div>'}<p class="tiny muted">זמן קליטת הטפסים נלקח משעון מסד הנתונים הראשי (מקור אחד). סטייה מעל 100ms מתריעה.</p></section></div>
       <section class="card" style="margin-top:12px"><h3>מקורות מוסמכים לכל תחרות</h3><div class="tbl-wrap"><table><thead><tr><th>ליגה</th><th>יחסים</th><th>אימות אירוע</th><th>שדה זמן</th><th>דיוק</th><th>רשמי</th><th>זכויות אומתו</th><th>מועמדים / הערות</th><th></th></tr></thead><tbody>
-        ${h.sources.slice(0, 60).map((s) => `<tr><td>${esc(s.sport)} · ${esc(s.country_he)} · ${esc(s.league)}</td><td><select data-src="${s.league_id}" data-f="odds_provider">${['sportradar_uof', 'demo'].map((x) => `<option ${x === s.odds_provider ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
-          <td><select data-src="${s.league_id}" data-f="event_provider">${['sportradar_ld', 'stats_perform', 'genius_sports', 'demo'].map((x) => `<option ${x === s.event_provider ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
+        ${h.sources.slice(0, 60).map((s) => `<tr><td>${esc(s.sport)} · ${esc(s.country_he)} · ${esc(s.league)}</td><td><select data-src="${s.league_id}" data-f="odds_provider">${['tifosports', 'sportradar_uof', 'demo'].map((x) => `<option ${x === s.odds_provider ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
+          <td><select data-src="${s.league_id}" data-f="event_provider">${['tifosports', 'sportradar_ld', 'stats_perform', 'genius_sports', 'demo'].map((x) => `<option ${x === s.event_provider ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
           <td><input data-src="${s.league_id}" data-f="time_field" value="${esc(s.time_field)}" style="width:130px;min-height:34px"></td><td>${esc(s.expected_precision)}</td>
           <td><input type="checkbox" data-src="${s.league_id}" data-f="official_data" ${s.official_data ? 'checked' : ''}></td><td><input type="checkbox" data-src="${s.league_id}" data-f="rights_verified" ${s.rights_verified ? 'checked' : ''}></td>
           <td class="tiny">${esc((s.candidates || []).join(', '))}${s.notes ? `<br>${esc(s.notes)}` : ''}</td><td><button class="btn sm" data-save-src="${s.league_id}">שמירה</button></td></tr>`).join('')}</tbody></table></div></section>`;

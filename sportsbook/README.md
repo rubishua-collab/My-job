@@ -37,12 +37,14 @@ npm run dev               # שירות קליטה + API כשני תהליכים
 
 ```bash
 npm test               # בדיקות יחידה
+npm run acceptance:tifo     # חיבור TifoSports בהדמיה מלאה (שרת מדומה) — 12 תרחישים
 npm run acceptance:timing   # בדיקת זמנים — מקרים 1–10 (24.999/25.000, VAR, ערעור, שני אדמינים, ניתוק, נפילת אזור)
 npm run acceptance     # בדיקות הקבלה 1–6 מול שירותים אמיתיים, דפדפן אייפון ודפדפן מחשב (מאפס את orbet_test)
 node scripts/acceptance-report.js   # טבלת המסירה → docs/ACCEPTANCE.md
 ```
 
 ## מסמכים
+- [docs/TIFOSPORTS.md](docs/TIFOSPORTS.md) — **ספק הנתונים TifoSports**: הרשמה, שער IP קבוע, שמירת המפתח, הפעלה, ומה נבדק
 - [docs/TIMING.md](docs/TIMING.md) — **בדיקת זמנים (כלל 25 השניות)**: איפה לוחצים כדי להגיש ולבדוק בקשה, הכלל, ראיות וכסף
 - [docs/MARKETS.md](docs/MARKETS.md) — שוקי יעד: קפריסין ויוון — רישוי, עלויות, דרישות למערכת ושאלות לעורך הדין
 - [docs/PROVIDERS.md](docs/PROVIDERS.md) — ספקי נתונים: מי מוסמך למה בכל תחרות, השוואה ובחירה
@@ -60,7 +62,8 @@ node scripts/acceptance-report.js   # טבלת המסירה → docs/ACCEPTANCE.
 | `APP_MODE` | `demo` | `demo` = יתרות בדיקה; `real` = כסף אמיתי (חסום עד אימות ציות) |
 | `DATABASE_URL` או `PGHOST/PGUSER/PGPASSWORD` | מקומי | חיבור למסד |
 | `PLAYER_HOST` / `ADMIN_HOST` | `localhost` / `admin.localhost` | הדומיינים |
-| `LIVE_DATA_PROVIDER` / `ODDS_PROVIDER` | `demo` | `demo` או `sportradar` — כל חיבור בנפרד |
+| `LIVE_DATA_PROVIDER` / `ODDS_PROVIDER` | `demo` | `demo`, `sportradar`, `tifo`, או `auto` (TifoSports כשיש `TIFOSPORTS_API_KEY`) |
+| `TIFOSPORTS_API_KEY`, `TIFO_PROXY_URL` | — | מפתח TifoSports ושער ה-IP הקבוע — בשרת בלבד (ראו docs/TIFOSPORTS.md) |
 | `SR_UOF_TOKEN`, `SR_UOF_BOOKMAKER_ID`, `SR_LD_HOST`, `SR_LD_USER`, `SR_LD_PASS` | — | מפתחות הספק — בשרת בלבד (Secrets Manager), לעולם לא בדפדפן |
 | `FEED_STALE_MS` | `4000` | אחרי כמה זמן בלי הודעות מוצג ״העדכון מתעכב״ והלייב מושהה |
 | `LIVE_BET_DELAY_MS` | `0` | השהיית קבלה בלייב לפי מדיניות הסיכון |

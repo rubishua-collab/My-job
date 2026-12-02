@@ -7,7 +7,7 @@ import { GOAL_TYPES } from './feed.js';
 
 const SCORING = new Set([...GOAL_TYPES, 'score', 'point', 'game', 'set']);
 const DISRUPTIVE = new Set(['red_card', 'yellow_red_card', 'penalty_awarded']);
-export const PROVIDER_HE = { demo: 'ספק הדגמה (לא נתון חי)', sportradar_ld: 'Sportradar Live Data', sportradar_uof: 'Sportradar UOF', stats_perform: 'Stats Perform (Opta)', genius_sports: 'Genius Sports' };
+export const PROVIDER_HE = { tifosports: 'TifoSports', demo: 'ספק הדגמה (לא נתון חי)', sportradar_ld: 'Sportradar Live Data', sportradar_uof: 'Sportradar UOF', stats_perform: 'Stats Perform (Opta)', genius_sports: 'Genius Sports' };
 const PRECISION_HE = { ms: 'אלפית שנייה', s: 'שנייה', min: 'דקת משחק בלבד' };
 const EV_HE = { goal: 'שער', penalty_goal: 'שער מפנדל', own_goal: 'שער עצמי', touchdown: 'טאצ׳דאון', field_goal: 'פילד גול', score: 'סל', point: 'נקודה', game: 'משחקון', set: 'מערכה', red_card: 'כרטיס אדום', yellow_red_card: 'צהוב שני', penalty_awarded: 'פנדל' };
 const ORD_HE = { 1: 'הראשון', 2: 'השני', 3: 'השלישי', 4: 'הרביעי', 5: 'החמישי' };
@@ -15,7 +15,7 @@ const ORD_HE = { 1: 'הראשון', 2: 'השני', 3: 'השלישי', 4: 'הרב
 // האם האירוע משפיע על הבחירה? רק באותו משחק, ורק בשוק שהאירוע יכול לשנות.
 export function isRelevant(ev, sel) {
   if (Number(ev.match_id) !== Number(sel.match_id)) return { relevant: false, why: 'האירוע במשחק אחר — אינו עילה לפסילת בחירה זו' };
-  const k = String(sel.market_key || '');
+  const k = String(sel.market_key || '').split('@')[0]; // מפתח שוק של ספק: <סוג>[:<קו>]@<מזהה>
   if (SCORING.has(ev.type)) {
     if (k === 'ht_1x2' && ev.minute != null && ev.minute > 45) return { relevant: false, why: 'שוק המחצית הראשונה הוכרע לפני האירוע' };
     if (k === 'set1' && ev.data?.set_index > 1) return { relevant: false, why: 'שוק המערכה הראשונה אינו מושפע מאירוע במערכה אחרת' };
@@ -33,6 +33,17 @@ export function eventLabel(ev, teams) {
   const base = EV_HE[ev.type] || ev.type;
   if (GOAL_TYPES.has(ev.type) && ev.ordinal) return `${base === 'שער' ? 'השער' : base} ${ORD_HE[ev.ordinal] || `מס׳ ${ev.ordinal}`} של ${team}`;
   return team ? `${base} ל${team}` : base;
+}
+
+// החלון: ההפרש בין קליטת הבקשה בשרת לבין זמן האירוע המאומת. חיובי = הטופס נקלט לפני האירוע.
+// פחות מ־W (לא כולל) — בתוך החלון. W בדיוק או יותר — מחוץ לחלון. טווח אי־ודאות שחוצה את הסף — אין די נתונים.
+export function windowVerdict(deltaMs, uncertaintyMs, W) {
+  if (deltaMs == null || !Number.isFinite(Number(deltaMs))) return 'NO_DATA';
+  const d = Number(deltaMs), u = Number(uncertaintyMs || 0);
+  if (u > 0 && d - u < W && d + u >= W) return 'NO_DATA';
+  if (d >= W) return 'OUTSIDE';
+  if (d >= 0) return 'WITHIN';
+  return 'AFTER';
 }
 
 // תצוגת הפרש לפי דיוק המקור — בלי אלפיות כשהמקור מדויק לשנייה או לדקה
@@ -104,15 +115,26 @@ export async function analyze(selectionId, eventId, c = pool) {
   let verdict;
   if (!rel.relevant) { verdict = 'NOT_RELEVANT'; reasons.push(rel.why); }
   else if (ev.cancelled) { verdict = 'EVENT_CANCELLED'; reasons.push('האירוע בוטל (VAR/תיקון ספק) — לא נחשב כאירוע שקדם להימור; ההכרעה לפי התוצאה הרשמית'); }
-  else if (!ev.occurred_at || precision === 'min') { verdict = 'NO_DATA'; reasons.push(precision === 'min' ? `הספק מסר דקת משחק בלבד (דקה ${ev.minute ?? '?'}) — אין זמן התרחשות מדויק. שעת קבלת ההודעה אינה זמן השער.` : 'זמן ההתרחשות חסר'); }
+  else if (!ev.occurred_at || precision === 'min') {
+    verdict = 'NO_DATA'; out.manual_review = true;
+    reasons.push('אין זמן אירוע מאומת — נדרשת בדיקה ידנית');
+    reasons.push(precision === 'min' ? `הספק מסר דקת משחק בלבד (דקה ${ev.minute ?? '?'}) — אין זמן התרחשות מדויק.` : `הספק (${PROVIDER_HE[ev.source] || ev.source || 'לא ידוע'}) לא מוסר את שעת האירוע במגרש — רק את שעת שליחת ההודעה ואת שעת הגעתה לשרת.`);
+    // מידע בלבד: ההודעה על האירוע ביחס לקליטת הטופס. זו לא ראיה לזמן האירוע ולא עילה לפסילה אוטומטית.
+    const rcv = tsMs(sel.received_at);
+    for (const [label, t] of [['נשלחה מהספק', ev.provider_sent_at], ['הגיעה לשרת', ev.received_at]]) {
+      if (!t) continue;
+      const d = tsMs(t) - rcv;
+      reasons.push(`ההודעה על האירוע ${label} ${(Math.abs(d) / 1000).toFixed(3)} שניות ${d >= 0 ? 'אחרי' : 'לפני'} שהטופס נקלט (מידע בלבד — אינו זמן האירוע)`);
+    }
+  }
   else if (!authorized) { verdict = 'NO_DATA'; reasons.push(`הזמן נמסר על ידי ${PROVIDER_HE[ev.source] || ev.source}, אך המקור המוסמך לתחרות הוא ${PROVIDER_HE[cs.event_provider] || cs.event_provider}`); }
   else if (ev.conflict && Math.abs(tsMs(ev.conflict.occurred_at) - tsMs(ev.occurred_at)) > Math.max(1000, u)) {
     verdict = 'NO_DATA'; reasons.push(`סתירה בין ספקים: ${PROVIDER_HE[ev.source] || ev.source} לעומת ${PROVIDER_HE[ev.conflict.source] || ev.conflict.source} — הפרש ${((tsMs(ev.conflict.occurred_at) - tsMs(ev.occurred_at)) / 1000).toFixed(1)} שניות`);
-  } else if (delta - u < W && delta + u >= W && u > 0) {
+  } else if (windowVerdict(delta, u, W) === 'NO_DATA') {
     verdict = 'NO_DATA'; out.threshold_crossing = true;
     reasons.push(`טווח אי־הוודאות (±${u / 1000} שנ׳) חוצה את סף ה־${W / 1000} שניות — אין די דיוק להכרעה לפי כלל הזמן`);
-  } else if (delta >= W) { verdict = 'OUTSIDE'; reasons.push(`הטופס נקלט ${fmtSeconds(delta, precision)} שניות לפני האירוע — ${W / 1000} שניות או יותר`); }
-  else if (delta >= 0) {
+  } else if (windowVerdict(delta, u, W) === 'OUTSIDE') { verdict = 'OUTSIDE'; reasons.push(`הטופס נקלט ${fmtSeconds(delta, precision)} שניות לפני האירוע — ${W / 1000} שניות או יותר`); }
+  else if (windowVerdict(delta, u, W) === 'WITHIN') {
     verdict = 'WITHIN'; reasons.push(`הטופס נקלט ${fmtSeconds(delta, precision)} שניות לפני האירוע — פחות מ־${W / 1000} שניות`);
     if (delta - u < 0) reasons.push('טווח אי־הוודאות חוצה את רגע האירוע — ייתכן שהאירוע קדם לטופס');
   } else {
@@ -136,11 +158,13 @@ export async function analyze(selectionId, eventId, c = pool) {
     OUTSIDE: `הטופס התקבל ${secs} שניות לפני ${evLabel}. הבחירה שנבדקת היא ‘${selLabel}’. מחוץ לחלון ${W / 1000} השניות — פסילה מכוח כלל זה חסומה.`,
     AFTER_STALE: `הטופס התקבל ${secs} שניות אחרי ${evLabel}, ביחס שפורסם לפני האירוע. הבחירה: ‘${selLabel}’. הוצע יחס ישן — ניתן לשקול פסילה.`,
     AFTER_VALID: `הטופס התקבל ${secs} שניות אחרי ${evLabel}, ביחס עדכני שפורסם אחרי האירוע. הבחירה: ‘${selLabel}’. ההימור תקין ונשאר בתוקף.`,
-    NO_DATA: `אין די נתונים להכרעה לגבי ${evLabel}. הבחירה: ‘${selLabel}’. פסילה מכוח כלל הזמן חסומה עד לקבלת ראיה מספקת.`,
+    NO_DATA: out.manual_review ? `אין זמן אירוע מאומת — נדרשת בדיקה ידנית. האירוע: ${evLabel}; הבחירה: ‘${selLabel}’. ההימור לא נפסל אוטומטית; ההחלטה והבודק יתועדו.` : `אין די נתונים להכרעה לגבי ${evLabel}. הבחירה: ‘${selLabel}’. פסילה מכוח כלל הזמן חסומה עד לקבלת ראיה מספקת.`,
     NOT_RELEVANT: `${evLabel} אינו משפיע על הבחירה ‘${selLabel}’ — כלל הזמן לא חל.`,
     EVENT_CANCELLED: `${evLabel} בוטל — כלל הזמן לא חל על אירוע שבוטל. הבחירה: ‘${selLabel}’.`,
   };
   const verdictHe = { WITHIN: 'עומד בתנאי הזמן — ניתן לשקול פסילה', OUTSIDE: 'מחוץ לחלון 25 השניות', AFTER_STALE: 'האירוע קדם לטופס — יחס ישן', AFTER_VALID: 'האירוע קדם לטופס — שוק נפתח מחדש, ההימור תקין', NO_DATA: 'אין די נתונים להכרעה', NOT_RELEVANT: 'האירוע אינו משפיע על הבחירה', EVENT_CANCELLED: 'האירוע בוטל' };
+  if (out.manual_review) verdictHe.NO_DATA = 'אין זמן אירוע מאומת — נדרשת בדיקה ידנית';
+  out.before_after = delta == null ? null : delta >= 0 ? 'before' : 'after';
   out.verdict = verdict; out.verdict_he = verdictHe[verdict]; out.can_void = can_void; out.headline = H[verdict].replace('25 השניות', `${W / 1000} השניות`); out.reasons = reasons;
   out.display_seconds = secs;
   out.timeline = await buildTimeline(sel, ev, c);
@@ -170,7 +194,7 @@ async function buildTimeline(sel, ev, c) {
   const lo = Math.min(...[sel.received_at, ev?.occurred_at, ev?.received_at].filter(Boolean).map(tsMs)) - 60000;
   const hi = Math.max(...[sel.accepted_at, ev?.received_at].filter(Boolean).map(tsMs)) + 60000;
   // השוק של הבחירה + שוק התוצאה של המשחק (שוק ״השער הבא״ חדש נפתח רק אחרי האירוע — ההשהיה נראית בשוק התוצאה)
-  const mkIds = (await c.query(`SELECT id, key FROM markets WHERE match_id=$1 AND (id=$2 OR key='1x2' OR key='ml')`, [sel.match_id, sel.market_id])).rows;
+  const mkIds = (await c.query(`SELECT id, split_part(key,'@',1) AS key FROM markets WHERE match_id=$1 AND (id=$2 OR split_part(key,'@',1) IN ('1x2','ml'))`, [sel.match_id, sel.market_id])).rows;
   const ml = (await c.query(`SELECT * FROM market_log WHERE market_id = ANY($1) AND at BETWEEN to_timestamp($2/1000.0) AND to_timestamp($3/1000.0) ORDER BY at, id`, [mkIds.map((x) => x.id), lo, hi])).rows;
   const prevBy = new Map();
   for (const r of ml) {

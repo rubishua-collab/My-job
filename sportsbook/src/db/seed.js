@@ -53,7 +53,13 @@ export async function seed({ quiet = false } = {}) {
     await c.query(`INSERT INTO competition_sources(league_id, candidates, notes)
       SELECT l.id, CASE l.sr_tournament_id WHEN 'sr:tournament:8' THEN ARRAY['sportradar_ld','stats_perform'] WHEN 'sr:tournament:17' THEN ARRAY['sportradar_ld','genius_sports'] ELSE ARRAY['sportradar_ld'] END,
         CASE l.sr_tournament_id WHEN 'sr:tournament:8' THEN 'לבדוק כיסוי רשמי של Stats Perform (LaLiga)' WHEN 'sr:tournament:17' THEN 'לבדוק כיסוי רשמי של Genius Sports (Premier League)' END
-      FROM leagues l ON CONFLICT (league_id) DO NOTHING`);
+      FROM leagues l WHERE l.tf_league_id IS NULL ON CONFLICT (league_id) DO NOTHING`);
+    // ליגות של TifoSports: הספק הוא המקור; אין לו זמן אירוע במגרש (רק שעת שליחת ההודעה)
+    await c.query(`INSERT INTO competition_sources(league_id, odds_provider, event_provider, time_field, expected_precision, candidates, notes)
+      SELECT id, 'tifosports', 'tifosports', 'at — שעת שליחת ההודעה (לא זמן במגרש)', 'none', ARRAY['tifosports'], 'TifoSports אינו מוסר זמן אירוע במגרש — בדיקת זמנים דורשת בדיקה ידנית'
+      FROM leagues WHERE tf_league_id IS NOT NULL ON CONFLICT (league_id) DO UPDATE SET odds_provider='tifosports', event_provider='tifosports',
+        time_field=EXCLUDED.time_field, expected_precision='none', candidates=EXCLUDED.candidates, notes=EXCLUDED.notes
+      WHERE competition_sources.updated_by IS NULL AND competition_sources.event_provider <> 'tifosports'`);
     for (const f of ['live_data', 'odds']) {
       await c.query(`INSERT INTO feed_status(feed, provider, state) VALUES ($1,$2,'down') ON CONFLICT (feed) DO UPDATE SET provider=$2`,
         [f, f === 'odds' ? config.providers.odds : config.providers.liveData]);

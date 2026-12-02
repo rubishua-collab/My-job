@@ -49,10 +49,13 @@ export async function placeTicket(user, body) {
   const live = await pool.query(`SELECT 1 FROM outcomes o JOIN markets mk ON mk.id=o.market_id WHERE o.id = ANY($1) AND mk.is_live LIMIT 1`, [sels.map((s) => Number(s.outcome_id))]);
   const delay = live.rowCount ? Number(rules.live_delay_ms ?? config.liveBetDelayMs ?? 0) : 0;
   const wait = Number(req.received_ms) + delay - Number(req.now_ms);
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
 
   let result;
   try {
+    // 3) אימות מול ספק הנתונים (TifoSports /v1/outcomes) לפני כל חיוב: כל הבחירות חזרו, כולן פתוחות, והיחסים זהים למה שהשחקן אישר.
+    //    בלייב עם השהיית קבלה — הבדיקה חוזרת בסוף ההשהיה.
+    await providerCheck(sels, 'submit', req.id);
+    if (wait > 0) { await new Promise((r) => setTimeout(r, wait)); await providerCheck(sels, 'after_delay', req.id); }
     result = await tx(async (c) => {
       await assertWriteAuthority(c);
       // נעילת השחקן — מסדרת בקשות מקבילות (שני חלונות, לחיצה כפולה) כדי למנוע חריגה מהיתרה
@@ -143,6 +146,46 @@ export async function placeTicket(user, body) {
     throw e;
   }
   return { ...result, ticket: await ticketView(result.ticket.id), request: requestView({ ...req, status: 'accepted' }) };
+}
+
+// בדיקת הבחירות מול הספק ברגע השליחה. כל כשל — הטופס לא נשמר ולא מחויב, והשחקן רואה את הסיבה.
+async function providerCheck(sels, stage, requestId) {
+  const ids = sels.map((s) => Number(s.outcome_id));
+  const mine = (await pool.query(`SELECT id, tf_outcome_id, odds FROM outcomes WHERE id = ANY($1) AND tf_outcome_id IS NOT NULL`, [ids])).rows;
+  if (!mine.length) return; // בחירות שאינן של TifoSports (ספק אחר / הדגמה) — נבדקות כרגיל מול המסד
+  const { outcomesNow } = await import('../lib/tifo-client.js');
+  const { applyOutcomeStates } = await import('./tifo.js');
+  const t0 = Date.now();
+  const logCheck = (ok, code, detail) => pool.query(`INSERT INTO provider_checks(request_id, stage, ms, ok, code, detail) VALUES ($1,$2,$3,$4,$5,$6)`, [requestId, stage, Date.now() - t0, ok, code, detail]).catch(() => {});
+  let res;
+  try {
+    res = await outcomesNow(mine.map((r) => r.tf_outcome_id));
+  } catch (e) {
+    await logCheck(false, e.code || 'error', { message: e.message });
+    const msg = e.code === 'timeout' ? 'בדיקת הבחירות מול ספק הנתונים לא נענתה בתוך 2 שניות — הטופס לא נשלח ולא חויב. נסה שוב.'
+      : e.code === 'no_key' ? 'החיבור לספק הנתונים עדיין לא הוגדר בשרת — הטופס לא נשלח ולא חויב.'
+      : 'לא ניתן לאמת כרגע את הבחירות מול ספק הנתונים — הטופס לא נשלח ולא חויב.';
+    throw reject('PROVIDER_CHECK', msg, { blocked: mine.map((r) => ({ outcome_id: Number(r.id), reason: msg, suspended: true })), provider_code: e.code || null });
+  }
+  const byTf = new Map(res.rows.map((o) => [Number(o.id), o]));
+  // המצב שהספק החזיר נכתב לאתר — כך השחקן רואה מיד את היחס / הנעילה העדכניים, גם במסך וגם בטופס
+  await applyOutcomeStates(res.rows).catch(() => {});
+  const blocked = [], changes = [];
+  for (const r of mine) {
+    const s = sels.find((x) => Number(x.outcome_id) === Number(r.id));
+    const p = byTf.get(Number(r.tf_outcome_id));
+    if (!p) blocked.push({ outcome_id: Number(r.id), reason: 'הבחירה לא נמצאה אצל ספק הנתונים — ייתכן שהשוק הוסר', suspended: true });
+    else if (p.status !== 'open') blocked.push({ outcome_id: Number(r.id), reason: p.status === 'suspended' ? 'השוק מושעה כרגע אצל ספק הנתונים' : p.status === 'settled' ? 'השוק כבר הוכרע' : 'האפשרות סגורה אצל ספק הנתונים', suspended: true });
+    else if (Number(p.price) !== Number(s.odds)) changes.push({ outcome_id: Number(r.id), old_odds: Number(s.odds), new_odds: Number(p.price) });
+  }
+  await logCheck(!blocked.length && !changes.length, blocked.length ? 'blocked' : changes.length ? 'odds_changed' : 'ok',
+    { ms: res.ms, outcomes: res.rows.map((o) => ({ id: o.id, price: o.price, status: o.status, updated_at: o.updated_at })) });
+  if (blocked.length) throw reject('SELECTION_BLOCKED', blocked[0].reason, { blocked });
+  if (changes.length) {
+    const vs = (await pool.query(`SELECT o.id, o.odds_version, m.home_he, m.away_he FROM outcomes o JOIN markets mk ON mk.id=o.market_id JOIN matches m ON m.id=mk.match_id WHERE o.id = ANY($1)`, [changes.map((x) => x.outcome_id)])).rows;
+    for (const ch of changes) { const v = vs.find((x) => Number(x.id) === ch.outcome_id); ch.v = v?.odds_version; ch.match = v ? `${v.home_he} – ${v.away_he}` : ''; }
+    throw reject('ODDS_CHANGED', 'היחס השתנה אצל ספק הנתונים. יש לאשר את היחס החדש לפני השליחה.', { changes });
+  }
 }
 
 function requestView(r) { return { id: r.id, received_at: r.received_at, attempts: r.attempts, status: r.status }; }

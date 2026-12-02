@@ -467,7 +467,7 @@ CREATE OR REPLACE FUNCTION odds_log_fn() RETURNS trigger AS $$
 BEGIN
   IF TG_OP = 'INSERT' OR NEW.odds_version IS DISTINCT FROM OLD.odds_version THEN
     INSERT INTO odds_log(outcome_id, market_id, odds, version, active, score_ctx)
-    VALUES (NEW.id, NEW.market_id, NEW.odds, NEW.odds_version, NEW.active, current_setting('orbet.score_ctx', true)::jsonb);
+    VALUES (NEW.id, NEW.market_id, NEW.odds, NEW.odds_version, NEW.active, NULLIF(current_setting('orbet.score_ctx', true), '')::jsonb); -- הגדרה שהתאפסה בחיבור משותף היא מחרוזת ריקה
   END IF;
   RETURN NEW;
 END $$ LANGUAGE plpgsql;
@@ -620,3 +620,43 @@ CREATE TABLE IF NOT EXISTS clock_samples (
 -- חישוב מחודש אחרי פסילת בחירה — היחס והסכום המקוריים שאושרו נשמרים בעמודות הקיימות
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS eff_total_odds numeric(12,3);
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS eff_potential_return bigint;
+
+-- ---------- ספק נתונים TifoSports ----------
+-- המזהים של הספק נשמרים לצד המזהים שלנו: אירוע, שוק ואפשרות הימור נשארים אותו מזהה מלפני המשחק ועד ההכרעה
+ALTER TABLE sports  ADD COLUMN IF NOT EXISTS tf_sport_id int UNIQUE;
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS tf_league_id bigint UNIQUE;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS tf_event_id bigint UNIQUE;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS live_coverage boolean;           -- false = נסגר בלי כיסוי לייב (not_live)
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS close_reason text;               -- finished | interrupted | abandoned | not_live | withdrawn
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS tf_updated_at timestamptz;       -- updated_at של הספק — הנתון החדש גובר
+ALTER TABLE markets ADD COLUMN IF NOT EXISTS tf_market_id bigint UNIQUE;      -- שוק במשחק (ספרה ראשונה 7)
+ALTER TABLE markets ADD COLUMN IF NOT EXISTS tf_dict_id bigint;               -- שוק במילון (ספרה ראשונה 3)
+ALTER TABLE markets ADD COLUMN IF NOT EXISTS line numeric(8,2);
+ALTER TABLE outcomes ADD COLUMN IF NOT EXISTS tf_outcome_id bigint UNIQUE;    -- אפשרות הימור (ספרה ראשונה 4)
+ALTER TABLE outcomes ADD COLUMN IF NOT EXISTS tf_status text;                 -- open | suspended | closed | settled
+ALTER TABLE outcomes ADD COLUMN IF NOT EXISTS tf_updated_at timestamptz;
+-- כל שורת הכרעה מהספק נשמרת פעם אחת לפי המזהה שלה — עדכון כפול לא מזכה פעמיים, ותיקון נשמר בהיסטוריה
+CREATE TABLE IF NOT EXISTS tf_settlements (
+  id          bigint PRIMARY KEY,          -- מזהה ההכרעה אצל הספק
+  event_id    bigint NOT NULL,
+  outcome_id  bigint NOT NULL,
+  result      text NOT NULL,               -- won | lost | void | pending (חזרה מהכרעה)
+  correction  boolean NOT NULL DEFAULT false,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  via         text NOT NULL DEFAULT 'socket',
+  previous    text,                        -- התוצאה שהייתה לפני השורה הזו
+  applied     boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS tf_settlements_outcome ON tf_settlements(outcome_id, received_at);
+-- בדיקות מול הספק ברגע שליחת טופס (/v1/outcomes) — לתיעוד ולמסך האדמין
+CREATE TABLE IF NOT EXISTS provider_checks (
+  id          bigserial PRIMARY KEY,
+  request_id  bigint,
+  stage       text NOT NULL,               -- submit | after_delay
+  at          timestamptz NOT NULL DEFAULT clock_timestamp(),
+  ms          int,
+  ok          boolean NOT NULL,
+  code        text,
+  detail      jsonb
+);
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS stats jsonb;                     -- סטטיסטיקה מהספק (מערכות, קרנות, כרטיסים)

@@ -58,6 +58,29 @@ async function acquireLeadership() {
 export async function startIngest() {
   await migrate();
   await acquireLeadership();
+  // TifoSports: ערוץ אחד לנתוני משחק וליחסים — מנגנון קליטה משלו (REST + WebSocket, רצף, אות חיים, שחזור)
+  if (config.providers.odds === 'tifo' || config.providers.liveData === 'tifo') {
+    const { TifoFeed } = await import('./providers/tifo.js');
+    // מעבר מספק ההדגמה: משחקי הדגמה פתוחים נסגרים, וטפסים פתוחים עליהם מקבלים החזר לפי כללי הביטול
+    const { applyBetCancel } = await import('../domain/feed.js');
+    const old = (await pool.query(`SELECT id, uof_id FROM matches WHERE tf_event_id IS NULL AND status IN ('scheduled','live','interrupted','postponed')`)).rows;
+    for (const m of old) if (m.uof_id) await applyBetCancel({ uof_id: m.uof_id, msg_id: `provider-switch-${m.id}`, markets: null, reason: 'מעבר לספק נתונים אמיתי' }).catch((e) => log('cleanup', e.message));
+    if (old.length) { await pool.query(`UPDATE matches SET status='cancelled' WHERE id = ANY($1)`, [old.map((m) => m.id)]); log(`מעבר ל-TifoSports: נסגרו ${old.length} משחקי הדגמה`); }
+    const tf = new TifoFeed({ log });
+    // דופק השירות — כבר מההפעלה (גם בזמן ההמתנה ללחיצה על ״התחל חיבור״)
+    setInterval(() => pool.query(`INSERT INTO settings(key,value) VALUES ('ingest_heartbeat',$1) ON CONFLICT (key) DO UPDATE SET value=$1, updated_at=now()`,
+      [JSON.stringify({ at: new Date().toISOString(), stats: tf.stats, state: tf.state, provider: 'tifosports' })]).catch(() => {}), 3000);
+    (await import('../domain/health.js')).startClockMonitor('ingest');
+    await tf.start();
+    log('שירות הקליטה פעיל — ספק: TifoSports');
+    const port = Number(process.env.INGEST_HEALTH_PORT || 8090);
+    http.createServer((req, res) => {
+      const ok = tf.subscribed && Date.now() - tf.lastAlive < 30000;
+      res.writeHead(ok ? 200 : 503, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok, state: tf.state, provider_status: tf.providerStatus, stats: tf.stats }));
+    }).on('error', (e) => log('health port:', e.message)).listen(port);
+    return { pipeline: tf, provider: tf };
+  }
   let pipeline;
   const provider = await buildProvider((feed, msg) => pipeline.onMessage(feed, msg));
   pipeline = new Pipeline(provider, { log });

@@ -1,6 +1,6 @@
 # אורבט — פריסת הדגמה ב-Render (Blueprint). בעת יצירת ה-Blueprint יש להגדיר Blueprint Path: sportsbook/render.yaml
 # שלושה שירותים: אתר השחקנים, פאנל הניהול (כתובת נפרדת), ושירות הקליטה הקבוע — ומסד PostgreSQL מנוהל. אזור: פרנקפורט.
-# מצב הדגמה בלבד: יתרות בדיקה, ספק הדגמה, ללא כסף אמיתי.
+# מצב הדגמה: יתרות בדיקה, ללא כסף אמיתי. נתוני משחקים: ספק הדגמה, או TifoSports אחרי שמוגדר מפתח (ראו docs/TIFOSPORTS.md).
 databases:
   - name: orbet-db
     region: frankfurt
@@ -18,10 +18,18 @@ envVarGroups:
         value: "1"
       - key: SEED_DEMO_USERS
         value: "0"
+      # auto = ספק ההדגמה כל עוד אין מפתח; ברגע ש-TIFOSPORTS_API_KEY נשמר — TifoSports
       - key: LIVE_DATA_PROVIDER
-        value: demo
+        value: auto
       - key: ODDS_PROVIDER
-        value: demo
+        value: auto
+      - key: TIFO_SPORTS
+        value: soccer,basketball,tennis,ice_hockey
+      # סודות — מוזנים ידנית ב-Env Group (לא בקוד): המפתח של TifoSports, וכתובת שער ה-IP הקבוע עם הסיסמה שלו
+      - key: TIFOSPORTS_API_KEY
+        sync: false
+      - key: TIFO_PROXY_URL
+        sync: false
       - key: EMF_METRICS
         value: "0"
       - key: REGION

@@ -193,6 +193,17 @@ function route() {
   Promise.resolve(view).then(done).catch((e) => { main.innerHTML = `<div class="card notice bad">${esc(e.message)}</div>`; });
 }
 
+// השעון מתקדם במקום — רק הטקסט מתעדכן, בלי לצייר מחדש ובלי קפיצת גלילה
+setInterval(() => {
+  for (const el of document.querySelectorAll('[data-clk],[data-clkf]')) {
+    const id = Number(el.dataset.clk || el.dataset.clkf);
+    const m = S.detail?.id === id ? S.detail : S.matches.get(id);
+    if (!m || m.status !== 'live' || !m.clock?.running || m.sport === 'tennis') continue;
+    const t = el.dataset.clk && m.sport === 'soccer' ? liveMinute(m) : clockText(m);
+    if (el.textContent !== t) el.textContent = t;
+  }
+}, 1000);
+
 // ================= דף הבית: ענפים, תאריכים, מדינות וליגות =================
 function nextDays() { const out = []; for (let i = 1; i <= 4; i++) out.push(new Date(Date.now() + i * 864e5)); return out; }
 
@@ -280,6 +291,20 @@ function renderSelbar() {
 }
 
 // ================= רשימת משחקים =================
+// שעון רץ: בין עדכוני הספק השעון מתקדם לבד (לפי seconds בזמן הקבלה); שעון יורד בכדורסל/הוקי — מוצג כפי שנשלח
+function clockSecs(c) {
+  if (!c || c.seconds == null) return null;
+  if (!c.running || c.countdown || !c.at) return Number(c.seconds);
+  return Number(c.seconds) + Math.max(0, Math.floor((Date.now() - new Date(c.at).getTime()) / 1000));
+}
+function liveMinute(m) {
+  const c = m.clock || {};
+  if (c.phase === 'HT') return 'מחצית';
+  const s = clockSecs(c);
+  if (s != null && !c.countdown) return `${Math.floor(s / 60)}'`;
+  if (c.minute != null) return `${c.minute}'`;
+  return c.period || 'לייב';
+}
 function clockText(m) {
   const c = m.clock || {}, s = m.score || {};
   const mmss = (sec) => `${String(Math.floor((sec || 0) / 60)).padStart(2, '0')}:${String((sec || 0) % 60).padStart(2, '0')}`;
@@ -289,12 +314,12 @@ function clockText(m) {
   if (m.status === 'cancelled') return 'בוטל';
   if (m.status !== 'live') return fmtTime(m.start_at);
   switch (m.sport) {
-    case 'soccer': return c.phase === 'HT' ? 'מחצית' : `${c.minute ?? ''}׳ · ${c.phase === '1H' ? 'מחצית 1' : c.phase === '2H' ? 'מחצית 2' : c.phase === 'ET' ? 'הארכה' : c.phase === 'PEN' ? 'פנדלים' : ''}`;
+    case 'soccer': return c.phase === 'HT' ? 'מחצית' : `${clockSecs(c) != null ? Math.floor(clockSecs(c) / 60) : c.minute ?? ''}׳ · ${c.phase === '1H' ? 'מחצית 1' : c.phase === '2H' ? 'מחצית 2' : c.phase === 'ET' ? 'הארכה' : c.phase === 'PEN' ? 'פנדלים' : (c.period || '')}`;
     case 'basketball': return `${c.phase === 'OT' ? 'הארכה' : 'רבע ' + String(c.phase || '').replace('Q', '')} · ${mmss(c.remaining_sec)}`;
     case 'american_football': return `רבע ${String(c.phase || '').replace('Q', '')} · ${mmss(c.remaining_sec)}`;
     case 'ice_hockey': return `שליש ${String(c.phase || '').replace('P', '')} · ${mmss(c.remaining_sec)}`;
     case 'tennis': return `מערכה ${(s.sets || []).length + 1}`;
-    default: return 'לייב';
+    default: return c.period || 'לייב';
   }
 }
 
@@ -314,7 +339,7 @@ function oddBtn(m, mk, o) {
   const sel = S.slip.items.some((x) => x.outcome_id === o.id);
   const tr = S.trend.get(o.id);
   const trend = tr && tr.until > Date.now() ? tr.dir : '';
-  const lbl = mk.key === '1x2' || mk.key === 'ml' || mk.key === 'ml_ot' ? o.key : o.name_he;
+  const lbl = ['1x2', 'ml', 'ml_ot'].includes(slotOf(mk)) && ['1', 'X', '2'].includes(o.key) ? o.key : o.name_he;
   if (locked) {
     const why = (mk.holds || []).map((h) => HOLD_HE[h]).filter(Boolean)[0] || 'מושהה';
     return `<button class="odd locked" disabled aria-label="${esc(o.name_he)} — מושהה: ${esc(why)}" title="${esc(why)}"><span class="lbl">${esc(lbl)}</span><span class="val">🔒 מושהה</span></button>`;
@@ -332,11 +357,11 @@ function matchRow(m) {
   const upd = Math.max(new Date(m.ld_updated_at || 0).getTime(), new Date(m.odds_updated_at || 0).getTime());
   return `<div class="match" data-mid="${m.id}">
     <div class="m-top">
-      <div class="m-time">${m.status === 'live' ? `<span class="chip live">לייב</span><span class="live-min">${esc(clockText(m))}</span>` : `<span>${fmtDate(m.start_at)}</span><span>${esc(clockText(m))}</span>`}</div>
+      <div class="m-time">${m.status === 'live' ? `<span class="chip live">לייב</span><span class="live-min" data-clkf="${m.id}">${esc(clockText(m))}</span>` : `<span>${fmtDate(m.start_at)}</span><span>${esc(clockText(m))}</span>`}</div>
       <div class="m-teams" data-open="${m.id}" role="link" tabindex="0" aria-label="פתיחת ${esc(m.home_he)} נגד ${esc(m.away_he)}">
         <div class="m-team"><span class="t">${esc(m.home_he)}</span>${scoreCells(m, 'home')}</div>
         <div class="m-team"><span class="t">${esc(m.away_he)}</span>${scoreCells(m, 'away')}</div>
-        <div class="m-meta">${m.results_only ? '<span class="chip info">תוצאות בלבד</span>' : ''}${m.mapping_status !== 'matched' ? '<span class="chip warn">ממתין לאימות נתונים</span>' : ''}
+        <div class="m-meta">${m.live_coverage === false ? '<span class="chip warn">אין כיסוי לייב מהספק</span>' : ''}${m.results_only ? '<span class="chip info">תוצאות בלבד</span>' : ''}${m.mapping_status !== 'matched' ? '<span class="chip warn">ממתין לאימות נתונים</span>' : ''}
           ${m.status === 'live' ? `<span class="updated ${stale ? 'stale' : ''}">${stale ? 'העדכון מתעכב · ' : ''}עודכן ${upd ? fmtTimeS(upd) : '—'}</span>` : ''}</div>
       </div>
       <button class="star ${S.fav.match.has(m.id) ? 'on' : ''}" data-fav="${m.id}" aria-label="מועדפים" aria-pressed="${S.fav.match.has(m.id)}">${S.fav.match.has(m.id) ? ICON.starOn : ICON.star}</button>
@@ -350,7 +375,8 @@ function matchRow(m) {
 
 // טבלת יחסים במחשב: עמודה לכל שוק ראשי, הבחירות זו מתחת לזו (בית / חוץ / תיקו)
 const SLOT_HE = { '1x2': 'תוצאה 1X2', ou: 'מעל / מתחת', next_goal: 'השער הבא', ht_1x2: '1X2', ml: 'מנצחת', spread: 'הנדיקפ', total: 'סה״כ' };
-const slotOf = (mk) => String(mk.key).split(':')[0];
+// מפתח שוק: <סוג>[:<קו>][@<מזהה ספק>]
+const slotOf = (mk) => String(mk.key).split(/[:@]/)[0];
 function leagueSlots(ms) {
   const order = []; for (const m of ms) for (const mk of mainMarkets(m)) { const k = slotOf(mk); if (!order.includes(k)) order.push(k); }
   const full = order.filter((k) => !k.startsWith('ht_')).slice(0, 3), half = order.filter((k) => k.startsWith('ht_')).slice(0, 1);
@@ -361,7 +387,7 @@ function orderOutcomes(mk) {
   return [...mk.outcomes].sort((a, b) => (rank[a.key] ?? 9) - (rank[b.key] ?? 9));
 }
 function cellLbl(mk, o) {
-  const k = slotOf(mk), line = String(mk.key).split(':')[1];
+  const k = slotOf(mk), line = String(mk.key).split('@')[0].split(':')[1];
   if (k === 'ou' || k === 'total') return `${o.key === 'over' ? 'o' : 'u'} ${line}`;
   if (k === 'spread') { const v = Number(line) * (o.key === '1' ? 1 : -1); return `${v > 0 ? '+' : ''}${v}`; }
   return '';
@@ -387,13 +413,13 @@ function matchRowTable(m, slots) {
   return `<div class="match trow" data-mid="${m.id}" data-table="1">
     <div class="tcell ttime">
       <button class="star ${S.fav.match.has(m.id) ? 'on' : ''}" data-fav="${m.id}" aria-label="מועדפים" aria-pressed="${S.fav.match.has(m.id)}">${S.fav.match.has(m.id) ? ICON.starOn : ICON.star}</button>
-      ${live ? `<span class="live-min">${esc(m.sport === 'soccer' ? (m.clock?.phase === 'HT' ? 'מחצית' : `${m.clock?.minute ?? ''}'`) : clockText(m))}</span>` : `<span>${fmtDate(m.start_at)}</span><span>${fmtTime(m.start_at)}</span>`}
+      ${live ? `<span class="live-min" data-clk="${m.id}">${esc(m.sport === 'soccer' ? liveMinute(m) : clockText(m))}</span>` : `<span>${fmtDate(m.start_at)}</span><span>${fmtTime(m.start_at)}</span>`}
     </div>
     <div class="tcell tteams" data-open="${m.id}" role="link" tabindex="0" aria-label="פתיחת ${esc(m.home_he)} נגד ${esc(m.away_he)}">
       <div class="tt">${live || m.status === 'ended' ? `<span class="tsc num">${m.sport === 'tennis' ? ((m.score?.sets || []).filter((x) => x[0] > x[1]).length) : (m.score?.home ?? 0)}</span>` : ''}<span class="t">${esc(m.home_he)}</span></div>
       <div class="tt">${live || m.status === 'ended' ? `<span class="tsc num">${m.sport === 'tennis' ? ((m.score?.sets || []).filter((x) => x[1] > x[0]).length) : (m.score?.away ?? 0)}</span>` : ''}<span class="t">${esc(m.away_he)}</span></div>
       ${has3 ? '<div class="tt draw"><span class="t">תיקו</span></div>' : ''}
-      ${m.results_only ? '<span class="chip info tiny">תוצאות בלבד</span>' : ''}${m.mapping_status !== 'matched' ? '<span class="chip warn tiny">ממתין לאימות נתונים</span>' : ''}
+      ${m.live_coverage === false ? '<span class="chip warn tiny">אין כיסוי לייב מהספק</span>' : ''}${m.results_only ? '<span class="chip info tiny">תוצאות בלבד</span>' : ''}${m.mapping_status !== 'matched' ? '<span class="chip warn tiny">ממתין לאימות נתונים</span>' : ''}
     </div>
     ${cells}
     <div class="tcell tmore"><button class="more" data-open="${m.id}" aria-label="כל השווקים">+${Math.max(0, (m.market_count || 0) - shown)}</button></div>
@@ -519,7 +545,8 @@ async function viewMatch(id) {
         <div class="sb-teams"><div class="sb-team">${esc(d.home_he)}</div>
           <div class="sb-score" aria-live="polite">${d.status === 'scheduled' ? '–' : d.sport === 'tennis' ? `${d.score.home}–${d.score.away}` : `${d.score.home ?? 0}–${d.score.away ?? 0}`}</div>
           <div class="sb-team">${esc(d.away_he)}</div></div>
-        <div class="sb-sub">${d.status === 'live' ? esc(clockText(d)) : fmtDateTime(d.start_at)}${d.sport === 'tennis' && d.status === 'live' ? ` · משחקון ${(d.score.games || []).join('–')} · נקודות ${(d.score.points || []).join('–')}` : ''}</div>
+        ${d.live_coverage === false ? `<div class="chip warn">${d.close_reason === 'not_live' ? 'המשחק נסגר בלי כיסוי לייב מהספק — התוצאה תתעדכן בהכרעה' : 'אין כיסוי לייב מהספק'}</div>` : ''}
+        <div class="sb-sub" data-clkf="${d.id}">${d.status === 'live' ? esc(clockText(d)) : fmtDateTime(d.start_at)}${d.sport === 'tennis' && d.status === 'live' ? ` · משחקון ${(d.score.games || []).join('–')} · נקודות ${(d.score.points || []).join('–')}` : ''}</div>
         ${periods ? `<div class="periods">${periods}</div>` : ''}
         <div class="updated ${stale ? 'stale' : ''}" style="margin-top:8px">${stale ? 'העדכון מתעכב · ' : ''}עדכון אחרון ${d.ld_updated_at || d.odds_updated_at ? fmtTimeS(Math.max(new Date(d.ld_updated_at || 0), new Date(d.odds_updated_at || 0))) : '—'}</div>
         ${d.results_only ? '<div class="notice info" style="margin-top:10px">ליגה זו מוצגת לצפייה בלבד — תוצאות ללא יחסים</div>' : ''}
@@ -560,8 +587,8 @@ function onLive(msg) {
   if (msg.t === 'match') {
     const m = S.matches.get(msg.id);
     if (m) {
-      Object.assign(m, { status: msg.status, score: msg.score, clock: msg.clock, ld_updated_at: msg.ld_updated_at, sync_state: msg.sync_state });
-      if (S.detail?.id === msg.id) Object.assign(S.detail, { status: msg.status, score: msg.score, clock: msg.clock, ld_updated_at: msg.ld_updated_at });
+      Object.assign(m, { status: msg.status, score: msg.score, clock: msg.clock, ld_updated_at: msg.ld_updated_at, sync_state: msg.sync_state, ...('live_coverage' in msg ? { live_coverage: msg.live_coverage, close_reason: msg.close_reason } : {}) });
+      if (S.detail?.id === msg.id) Object.assign(S.detail, { status: msg.status, score: msg.score, clock: msg.clock, ld_updated_at: msg.ld_updated_at, ...('live_coverage' in msg ? { live_coverage: msg.live_coverage, close_reason: msg.close_reason } : {}) });
       if (msg.event && ['goal', 'goal_cancelled', 'touchdown', 'red_card'].includes(msg.event.type)) {
         toast(`<b>${esc(msg.event.text_he)}</b><div class="small muted">${esc(m.home_he)} ${m.score.home}–${m.score.away} ${esc(m.away_he)}</div>`, 'goal', 6000);
         $$(`.match[data-mid="${msg.id}"]`).forEach((el) => { el._flash = Date.now() + 2400; });
@@ -746,7 +773,7 @@ async function placeBet(attempt = 0) {
     } else if (e.code === 'SELECTION_BLOCKED') {
       for (const b of e.extra.blocked || []) { const it = S.slip.items.find((x) => x.outcome_id === b.outcome_id); if (it) { it.status = 'suspended'; it.holds = []; } }
       S.slip.idem = null;
-      S.slipMsg = { kind: 'bad', html: `${e.extra?.request ? `① הבקשה התקבלה בשרת · <span class="num">${fmtTimeS(e.extra.request.received_at)}</span><br>` : ''}<b>② ההימור לא אושר:</b> ${esc(e.message)}` };
+      S.slipMsg = { kind: 'bad', html: `${e.extra?.request ? `① הבקשה התקבלה בשרת · <span class="num">${fmtTimeS(e.extra.request.received_at)}</span><br>` : ''}<b>② ההימור לא אושר ולא חויב:</b> ${esc(e.message)}` };
     } else if (e.network) {
       S.slipMsg = { kind: 'bad', html: 'אין חיבור לשרת. אפשר לנסות שוב — הטופס לא יחויב פעמיים.' };
     } else {

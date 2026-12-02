@@ -64,3 +64,29 @@ export function startClockMonitor(role) {
   tick();
   return setInterval(tick, 30000);
 }
+
+// חיווי מרוכז לספק TifoSports: מצב החיבור, עדכון אחרון, משחקים בלייב, סיום תקופת הניסיון, בדיקות טופס אחרונות
+export async function providerPanel() {
+  const st = (await pool.query(`SELECT value, updated_at FROM settings WHERE key='tifo_status'`)).rows[0];
+  const feeds = (await pool.query('SELECT feed, state, since, note, last_msg_at, last_alive_at FROM feed_status ORDER BY feed')).rows;
+  const counts = (await pool.query(`SELECT count(*) FILTER (WHERE status='live')::int live, count(*) FILTER (WHERE status='scheduled')::int upcoming,
+      count(*) FILTER (WHERE status='live' AND live_coverage IS FALSE)::int no_cov, max(ld_updated_at) last_ld, max(odds_updated_at) last_odds
+    FROM matches WHERE tf_event_id IS NOT NULL`)).rows[0];
+  const checks = (await pool.query(`SELECT count(*)::int n, count(*) FILTER (WHERE ok)::int ok, count(*) FILTER (WHERE code='timeout')::int timeouts,
+      percentile_cont(0.95) WITHIN GROUP (ORDER BY ms) p95 FROM provider_checks WHERE at > now() - interval '24 hours'`)).rows[0];
+  const settles = (await pool.query(`SELECT count(*)::int n, count(*) FILTER (WHERE correction)::int corrections, count(*) FILTER (WHERE result='pending')::int withdrawn
+    FROM tf_settlements WHERE received_at > now() - interval '24 hours'`)).rows[0];
+  const v = st?.value || {};
+  const act = (await pool.query(`SELECT value FROM settings WHERE key='tifo_activation'`)).rows[0]?.value || null;
+  const trialEnd = v.trial_ends_at ? new Date(v.trial_ends_at) : null;
+  return {
+    active: config.providers.odds === 'tifo' || config.providers.liveData === 'tifo',
+    key_set: !!config.tifo.apiKey, gateway: !!config.tifo.proxyUrl, activation: act,
+    connection: v.connection || 'not_started', socket: v.socket || null, feed_status: v.feed_status || null, recovering: !!v.recovering,
+    last_message_at: [v.last_message_at, ...feeds.map((f) => f.last_msg_at)].filter(Boolean).map((x) => new Date(x).toISOString()).sort().pop() || null, last_update: counts.last_odds || counts.last_ld || null, status_at: st?.updated_at || null,
+    live: counts.live, upcoming: counts.upcoming, live_no_coverage: counts.no_cov,
+    account_state: v.account_state || null, trial_ends_at: v.trial_ends_at || null, trial_days_left: trialEnd ? Math.max(0, Math.ceil((trialEnd - Date.now()) / 86400e3)) : null,
+    ends_at: v.ends_at || null, renew_url: v.renew_url || null, allowed_ips: v.allowed_ips || [], last_error: v.last_error || null,
+    stats: v.stats || null, checks, settlements: settles, feeds,
+  };
+}
