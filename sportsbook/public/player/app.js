@@ -49,6 +49,13 @@ let sock;
 // ================= התחלה =================
 async function boot() {
   S.cfg = await api('/api/config').catch(() => ({ mode: 'demo' }));
+  // כניסה מתוך הניהול: קוד חד־פעמי בחלק ה־# של הכתובת (לא נשלח לשרת בכתובת ולא נשמר בהיסטוריה)
+  const m = location.hash.match(/^#imp=([A-Za-z0-9_-]+)/);
+  if (m) {
+    history.replaceState(null, '', location.pathname + '#/');
+    try { await api('/api/impersonate', { method: 'POST', body: { token: m[1] } }); }
+    catch (e) { return renderLogin(e.message); }
+  }
   try { S.me = await api('/api/me'); } catch { return renderLogin(); }
   await afterLogin();
 }
@@ -87,9 +94,11 @@ function renderLogin(err = '') {
 function renderShell() {
   const nav = [['#/', 'בית', ICON.home], ['#/live', 'ליין רץ', ICON.live], ['#/favorites', 'מועדפים', ICON.star], ['#/tickets', 'הטפסים שלי', ICON.ticket]];
   const u = S.me.user;
+  const imp = S.me.impersonation;
+  document.body.classList.toggle('has-imp', !!imp);
   app.innerHTML = `
     ${S.cfg.mode === 'demo' ? '<div class="demo-ribbon">סביבת הדגמה · יתרות בדיקה · אין כסף אמיתי</div>' : ''}
-    <header class="topbar"><div class="topbar-in">
+    <header class="topbar">${imp ? `<div class="imp-bar" role="status"><span>אתה פועל כעת בחשבון <b>${esc(imp.acting.username)}</b> · החשבון שלך: ${esc(imp.real.username)}</span><button class="btn sm" id="impBack">חזרה לחשבון שלי</button></div>` : ''}<div class="topbar-in">
       <a href="#/" class="logo m-only" aria-label="דף הבית">${LOGO}</a>
       <a href="#/account" class="tb-cell tb-user d-only">${ICON.user}<span>${esc(u.username)}</span></a>
       <a href="#/account" class="tb-cell tb-bal" id="bal" aria-label="החשבון שלי"></a>
@@ -121,7 +130,10 @@ function renderShell() {
     </nav>
     <div id="sheet"></div><div id="overlay"></div>`;
   $('#slipBtn').onclick = (e) => { e.preventDefault(); openSlip(); };
-  $('#tbOut').onclick = (e) => { e.preventDefault(); logout(); };
+  $('#tbOut').onclick = (e) => { e.preventDefault(); imp ? $('#impBack').click() : logout(); };
+  $('#impBack')?.addEventListener('click', async () => {
+    try { const r = await api('/api/impersonate/exit', { method: 'POST' }); location.href = r.redirect; } catch { location.reload(); }
+  });
   const tick = () => { const c = $('#clock'); if (c) c.textContent = new Date().toLocaleString('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(',', ''); };
   tick(); clearInterval(S.clockT); S.clockT = setInterval(tick, 15000);
   renderBalance(); renderSlip(); renderRestriction();

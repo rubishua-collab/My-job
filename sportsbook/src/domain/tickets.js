@@ -6,6 +6,7 @@ import { config } from '../lib/config.js';
 import { AppError, bad, conflict } from '../lib/errors.js';
 import { assertEligible, checkLossAllowed } from './rg.js';
 import { getSetting } from './settings.js';
+import { actCtx } from '../lib/act-context.js';
 
 export const STATUS_HE = { open: 'פתוח', won: 'זכה', lost: 'הפסיד', void: 'בוטל — הוחזר', cancelled: 'בוטל' };
 export const RESULT_HE = { won: 'זכתה', lost: 'הפסידה', void: 'בוטלה (יחס 1)', half_won: 'חצי זכייה', half_lost: 'חצי הפסד' };
@@ -120,9 +121,9 @@ export async function placeTicket(user, body) {
       const isLive = sels.some((s) => byId.get(Number(s.outcome_id))?.is_live);
       const terms = await currentTerms(c);
       const t = (await c.query(
-        `INSERT INTO tickets(ref, user_id, idem_key, kind, stake, total_odds, potential_return, is_live, received_at, accepted_at, terms_version, request_id, region)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, clock_timestamp(), $10, $11, $12) RETURNING *`,
-        [newRef(), u.id, idem, kind, stake, totalOdds, potential, isLive, req.received_at, terms.version, req.id, config.region])).rows[0];
+        `INSERT INTO tickets(ref, user_id, idem_key, kind, stake, total_odds, potential_return, is_live, received_at, accepted_at, terms_version, request_id, region, placed_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, clock_timestamp(), $10, $11, $12, $13) RETURNING *`,
+        [newRef(), u.id, idem, kind, stake, totalOdds, potential, isLive, req.received_at, terms.version, req.id, config.region, actCtx.getStore()?.real?.id ?? null])).rows[0];
       for (const s of sels) {
         const r = byId.get(Number(s.outcome_id));
         await c.query(

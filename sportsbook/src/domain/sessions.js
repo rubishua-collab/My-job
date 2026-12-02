@@ -39,10 +39,21 @@ export async function sessionFromToken(surface, token) {
   if (!u) return null;
   // מנהל מושעה — מנותק מיד
   if (surface === 'admin' && u.status !== 'active') return null;
+  // כניסה לחשבון מתוך הניהול: בכל בקשה נבדק מחדש שהגישה הזמנית עדיין מותרת
+  const IM = await import('./impersonation.js');
+  if (surface === 'admin' && r.act_user_id) return IM.resolveAdmin({ session: r, user: u });
+  if (surface === 'player' && r.impersonator_id) return IM.resolvePlayer({ session: r, user: u });
   return { session: r, user: u };
 }
 
-export async function logout(token) { if (token) await pool.query('DELETE FROM sessions WHERE token_hash=$1', [sha256(token)]); }
+export async function logout(token) {
+  if (!token) return;
+  const h = sha256(token);
+  const r = (await pool.query('DELETE FROM sessions WHERE token_hash=$1 RETURNING surface, imp_id, impersonator_id', [h])).rows[0];
+  const IM = await import('./impersonation.js');
+  if (r?.surface === 'admin') await IM.onAdminLogout(h);
+  if (r?.impersonator_id) await pool.query(`UPDATE impersonations SET ended_at=now(), end_reason='יציאה' WHERE id=$1 AND ended_at IS NULL`, [r.imp_id]);
+}
 
 // שלב שני למנהלים — חובה. בכניסה הראשונה: יצירת מפתח והצגת QR לאפליקציית אימות.
 export async function totpStatus(user) {

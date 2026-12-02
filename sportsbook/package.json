@@ -16,7 +16,8 @@
     "test": "node --test test/unit/*.test.js",
     "acceptance": "node test/acceptance/run.js",
     "acceptance:timing": "node test/acceptance/timing.js",
-    "acceptance:tifo": "node test/acceptance/tifo.js"
+    "acceptance:tifo": "node test/acceptance/tifo.js",
+    "acceptance:impersonate": "node test/acceptance/impersonate.js"
   },
   "dependencies": {
     "amqplib": "^0.10.9",

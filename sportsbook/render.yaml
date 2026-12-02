@@ -34,6 +34,11 @@ envVarGroups:
         value: "0"
       - key: REGION
         value: render-frankfurt
+      # כתובות האתרים — למעבר בין פאנל הניהול לאתר השחקנים (כניסה לחשבון שחקן מתוך הניהול)
+      - key: PLAYER_URL
+        value: https://orbet-player.onrender.com
+      - key: ADMIN_URL
+        value: https://orbet-admin.onrender.com
       - key: OWNER_PASSWORD
         sync: false
 

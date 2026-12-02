@@ -2,7 +2,8 @@
 .a-top-in { display: flex; align-items: center; gap: 12px; padding: 8px 14px; max-width: 1600px; margin: 0 auto; }
 .a-top .who { margin-inline-start: auto; text-align: left; font-size: 13px; }
 .a-top .menu-btn { display: inline-flex; }
-.a-layout { max-width: 1600px; margin: 0 auto; display: grid; grid-template-columns: 1fr; gap: 14px; padding: 12px; }
+.a-layout { max-width: 1600px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 12px; }
+.a-layout > main { min-width: 0; } /* טבלה רחבה נגללת בתוך המסגרת שלה, לא את כל הדף */
 .a-nav { display: none; }
 .a-nav.open { display: block; position: fixed; inset: 56px 0 0 0; z-index: 70; background: var(--bg); padding: 12px; overflow: auto; }
 .a-nav a { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 14px; border-radius: 12px; color: var(--text); font-weight: 700; }
@@ -75,11 +76,18 @@ tr.total td { background: #2f343b; font-weight: 700; }
 .toggle.on { border-color: #4a5059; color: var(--up); background: #22262c; }
 .crumbs a { color: var(--accent); }
 @media (min-width: 1000px) {
-  .a-layout { grid-template-columns: 1fr; gap: 0; padding: 0 0 30px; max-width: none; }
+  .a-layout { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0 0 30px; max-width: none; }
   .a-layout > main { max-width: 1600px; width: 100%; margin: 0 auto; padding: 16px; }
   .a-nav { position: sticky; top: 52px; z-index: 40; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; padding: 4px 12px; gap: 0;
     background: linear-gradient(180deg, #39414d, #2b3038); border-bottom: 2px solid #50565f; }
   .a-nav a { min-height: 50px; padding: 0 14px; }
   .a-nav a + a::before { content: '•'; color: var(--dim); margin-inline-end: 14px; }
   .a-nav .sep { display: none; }
+}
+/* בנייד: סרגל עליון לא רחב מהמסך (אחרת כל הדף מתרחב ולחיצות נופלות לא במקום) */
+@media (max-width: 600px) {
+  .a-top-in { gap: 6px; padding: 6px 8px; min-width: 0; }
+  .a-top .chip.info { display: none; }
+  .a-top .logo svg { width: 104px; height: 24px; }
+  .a-top .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34vw; }
 }

@@ -660,3 +660,38 @@ CREATE TABLE IF NOT EXISTS provider_checks (
   detail      jsonb
 );
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS stats jsonb;                     -- סטטיסטיקה מהספק (מערכות, קרנות, כרטיסים)
+
+-- ---------- כניסה לחשבון משתמש מתוך הניהול (גישה זמנית) ----------
+-- בפאנל: ההפעלה של המנהל נשארת שלו (user_id = המנהל המקורי); החשבון הפעיל נשמר בנפרד (act_user_id).
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS act_user_id bigint REFERENCES users(id);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS act_imp_id bigint;
+-- באתר השחקנים: הפעלה זמנית שנפתחה על ידי מנהל — קשורה להפעלה המאומתת שלו ונגמרת איתה
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS impersonator_id bigint REFERENCES users(id);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS parent_session text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS imp_id bigint;
+CREATE INDEX IF NOT EXISTS sessions_parent ON sessions(parent_session) WHERE parent_session IS NOT NULL;
+CREATE TABLE IF NOT EXISTS impersonations (
+  id           bigserial PRIMARY KEY,
+  real_user_id bigint NOT NULL REFERENCES users(id),   -- המנהל שנכנס
+  target_id    bigint NOT NULL REFERENCES users(id),   -- החשבון שנכנסו אליו
+  via_id       bigint REFERENCES users(id),            -- החשבון שממנו עבר (בכניסה מקוננת)
+  surface      text NOT NULL,                          -- admin | player
+  admin_session text NOT NULL,                         -- ההפעלה המאומתת של המנהל (גיבוב)
+  started_at   timestamptz NOT NULL DEFAULT now(),
+  ended_at     timestamptz,
+  end_reason   text,
+  actions      int NOT NULL DEFAULT 0,
+  ip           text
+);
+CREATE INDEX IF NOT EXISTS impersonations_real ON impersonations(real_user_id, started_at DESC);
+-- קוד מעבר חד־פעמי לאתר השחקנים (דומיין אחר): 60 שניות, שימוש אחד
+CREATE TABLE IF NOT EXISTS impersonation_tokens (
+  token_hash   text PRIMARY KEY,
+  imp_id       bigint NOT NULL REFERENCES impersonations(id),
+  expires_at   timestamptz NOT NULL,
+  used_at      timestamptz
+);
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS acting_as_id bigint;   -- בשם איזה חשבון בוצעה הפעולה
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS acting_as_name text;
+ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS imp_id bigint;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS placed_by bigint REFERENCES users(id); -- טופס שנשלח על ידי מנהל מתוך חשבון השחקן

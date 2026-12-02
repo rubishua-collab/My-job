@@ -37,6 +37,7 @@ npm run dev               # שירות קליטה + API כשני תהליכים
 
 ```bash
 npm test               # בדיקות יחידה
+npm run acceptance:impersonate  # כניסה לחשבון משתמש מתוך הניהול (חץ ליד ״פרטים״) — הרשאות, אכיפה בשרת, אייפון
 npm run acceptance:tifo     # חיבור TifoSports בהדמיה מלאה (שרת מדומה) — 12 תרחישים
 npm run acceptance:timing   # בדיקת זמנים — מקרים 1–10 (24.999/25.000, VAR, ערעור, שני אדמינים, ניתוק, נפילת אזור)
 npm run acceptance     # בדיקות הקבלה 1–6 מול שירותים אמיתיים, דפדפן אייפון ודפדפן מחשב (מאפס את orbet_test)

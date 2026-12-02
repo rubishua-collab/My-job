@@ -17,6 +17,7 @@ import * as REP from '../domain/reports.js';
 import * as MAP from '../domain/mapping.js';
 import * as COMP from '../domain/compliance.js';
 import { audit } from '../domain/audit.js';
+import * as IM from '../domain/impersonation.js';
 import { getSetting, setSetting } from '../domain/settings.js';
 import { migrate } from '../db/migrate.js';
 import * as RV from '../domain/reviews.js';
@@ -53,7 +54,19 @@ P.get('/api/me', async (ctx) => {
   const u = S.requireUser(ctx);
   const restrictions = await RG.activeRestrictions(pool, u.id);
   const profile = await U.getProfile(u, u.id);
-  return { user: U.publicUser(u), restrictions, suspended: u.status !== 'active', profile, mode: config.mode, support: await getSetting('support') };
+  return { user: U.publicUser(u), restrictions, suspended: u.status !== 'active', profile, mode: config.mode, support: await getSetting('support'), impersonation: ctx.impersonation };
+});
+// כניסה מתוך הניהול: קוד חד־פעמי (מגיע מהפאנל) → הפעלה זמנית בחשבון השחקן, קשורה להפעלה של המנהל
+P.post('/api/impersonate', async (ctx) => {
+  const r = await IM.redeem(ctx, ctx.body.token);
+  ctx.setCookie = `${COOKIE.player}=${r.token}; ${cookieOpts('player', r.maxAge)}`;
+  return { user: U.publicUser(r.user) };
+});
+P.post('/api/impersonate/exit', async (ctx) => {
+  if (!ctx.user || !ctx.realUser) throw unauthorized();
+  const r = await IM.exitPlayer(ctx);
+  ctx.setCookie = `${COOKIE.player}=; ${cookieOpts('player', 0)}`;
+  return r;
 });
 P.get('/api/sports', async (ctx) => { S.requireUser(ctx); return CAT.sportsTree(); });
 P.get('/api/matches', async (ctx) => {
@@ -108,8 +121,12 @@ A.post('/admin-api/logout', async (ctx) => { await S.logout(ctx.token); ctx.setC
 A.get('/admin-api/me', async (ctx) => {
   if (!ctx.user) throw unauthorized();
   if (!ctx.session.mfa_ok) return { step: 'totp', totp: await S.totpStatus(ctx.user) };
-  return { user: U.publicUser(ctx.user), mode: config.mode, perm_defs: U.PERM_DEFS, role_he: U.ROLE_HE, child_role: U.CHILD_ROLE[ctx.user.role] || null };
+  return { user: U.publicUser(ctx.user), mode: config.mode, perm_defs: U.PERM_DEFS, role_he: U.ROLE_HE, child_role: U.CHILD_ROLE[ctx.user.role] || null,
+    impersonation: ctx.impersonation, imp_ended: ctx.impEnded, can_login_as: IM.mayLoginAs(ctx.realUser || ctx.user) };
 });
+// כניסה לחשבון משתמש שמתחתיך (חץ ליד ״פרטים״) ויציאה ממנו
+A.post('/admin-api/impersonate', async (ctx) => { staff(ctx); return IM.enter(ctx, ctx.body.user_id); });
+A.post('/admin-api/impersonate/exit', async (ctx) => { staff(ctx); return IM.exitAdmin(ctx); });
 
 // --- היררכיה ---
 async function childrenWithStats(actor, parentId, q) {
@@ -406,8 +423,13 @@ async function handle(req, res) {
       if (req.method !== 'GET' && req.headers['x-orbet'] !== '1') throw forbidden('בקשה לא מאושרת');
       const token = parseCookies(req.headers.cookie)[COOKIE[surface]];
       const s = await S.sessionFromToken(surface, token);
-      const ctx = { req, url, params: hit.params, body: req.method === 'GET' ? {} : await readBody(req), token, user: s?.user || null, session: s?.session || null, ip: ipOf(req), ua: req.headers['user-agent'], surface };
-      const out = await hit.fn(ctx);
+      const ctx = { req, url, params: hit.params, body: req.method === 'GET' ? {} : await readBody(req), token, user: s?.user || null, session: s?.session || null, ip: ipOf(req), ua: req.headers['user-agent'], surface,
+        realUser: s?.realUser || null, impersonation: s?.impersonation || null, impEnded: s?.ended || null };
+      // כניסה לחשבון מתוך הניהול: פעולות אישיות חסומות, וכל פעולה אחרת נרשמת עם שתי הזהויות
+      IM.assertAllowedWhileActing(ctx);
+      const store = ctx.realUser ? { real: ctx.realUser, acting: ctx.user, impId: ctx.session.act_imp_id || ctx.session.imp_id, ip: ctx.ip } : null;
+      const out = store ? await IM.actCtx.run(store, () => hit.fn(ctx)) : await hit.fn(ctx);
+      if (store && req.method !== 'GET' && !/\/impersonate/.test(url.pathname)) await IM.actCtx.run(store, () => IM.recordAction(ctx)).catch(() => {});
       if (ctx.raw) { res.writeHead(200, { ...SECURITY_HEADERS, 'Cache-Control': 'no-store', ...ctx.raw.headers }); res.end(ctx.raw.body); return; }
       return send(req, res, 200, out ?? { ok: true }, ctx.setCookie ? { 'Set-Cookie': ctx.setCookie } : {});
     }

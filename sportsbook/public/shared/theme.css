@@ -109,3 +109,21 @@ th { color: var(--text); font-weight: 500; font-size: 13px; background: #2f343b;
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; }
 .kv > :nth-child(odd) { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* כניסה לחשבון מתוך הניהול: פס קבוע בראש כל מסך */
+.imp-bar { position: relative; z-index: 120; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between;
+  background: repeating-linear-gradient(-45deg, #5b2bd1, #5b2bd1 14px, #4c22b8 14px, #4c22b8 28px); color: #fff; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); font-size: 15px; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
+.imp-bar b { font-size: 16px; }
+.imp-bar .btn { background: #fff; color: #2b145f; border-color: #fff; font-weight: 800; min-height: 40px; }
+.btn.enter-btn { min-width: 44px; min-height: 44px; padding: 0 10px; margin-inline-start: 6px; color: var(--accent); border-color: var(--accent); }
+.enter-btn:hover, .enter-btn:focus-visible { background: var(--accent); color: #fff; }
+.act-cell { white-space: nowrap; }
+/* בנייד הטבלה נגללת לרוחב — עמודת ״פרטים״ והחץ נשארת דבוקה לקצה המסך ונגישה לאגודל */
+@media (max-width: 999px) {
+  td.act-cell { position: sticky; inset-inline-end: 0; z-index: 1; background: var(--card2); box-shadow: 6px 0 10px -6px rgba(0,0,0,.6); }
+  tr.row-flash td.act-cell { animation: none; background: #6b3a2a; }
+}
+tr.row-flash td { animation: rowflash 2.6s ease-out; }
+@keyframes rowflash { 0%, 40% { background: rgba(232, 115, 74, .35); } 100% { background: transparent; } }
+.has-imp .side, .has-imp .slip-col { top: 128px; }
+@media (min-width: 1000px) { .has-imp .a-nav { top: 108px; } }

@@ -23,6 +23,7 @@ export const PERM_DEFS = {
     export_reports: { he: 'ייצוא דוחות', type: 'bool', def: true },
     timing_check: { he: 'בדיקת זמנים והמלצה', type: 'bool', def: true },
     decide_reviews: { he: 'הכרעה בבקשות בדיקה (הרשאת הכרעה)', type: 'bool', def: false },
+    login_as: { he: 'כניסה לחשבונות שמתחת (חץ ליד ״פרטים״)', type: 'bool', def: true },
   },
   agent: {
     create_players: { he: 'פתיחת שחקנים', type: 'bool', def: false },
@@ -33,6 +34,7 @@ export const PERM_DEFS = {
     suspend_users: { he: 'השעיית שחקנים', type: 'bool', def: false },
     export_reports: { he: 'ייצוא דוחות', type: 'bool', def: false },
     open_reviews: { he: 'פתיחת בקשת בדיקה בשם שחקן', type: 'bool', def: true },
+    login_as: { he: 'כניסה לחשבונות השחקנים שלו', type: 'bool', def: true },
   },
 };
 

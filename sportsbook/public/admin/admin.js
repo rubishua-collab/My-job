@@ -51,6 +51,56 @@ function renderTotp(t, err = '') {
   };
 }
 
+// ---------- כניסה לחשבון משתמש (חץ ליד ״פרטים״) ----------
+const ENTER_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M3 12h11"/><path d="M10 8l4 4-4 4"/></svg>';
+const RET_KEY = 'ob_imp_return';
+function enterBtn(r) {
+  if (!S.me.can_login_as) return '';
+  return `<button type="button" class="btn sm enter-btn" data-enter="${r.id}" aria-label="כניסה לחשבון ${esc(r.username)}" title="כניסה לחשבון ${esc(r.username)}">${ENTER_ICON}</button>`;
+}
+const store = { get: (k) => { try { return JSON.parse(sessionStorage.getItem(k) || localStorage.getItem(k) || 'null'); } catch { return null; } },
+  set: (k, v) => { try { sessionStorage.setItem(k, JSON.stringify(v)); localStorage.setItem(k, JSON.stringify(v)); } catch { /* */ } },
+  del: (k) => { try { sessionStorage.removeItem(k); localStorage.removeItem(k); } catch { /* */ } } };
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest?.('[data-enter]');
+  if (!b) return;
+  e.preventDefault();
+  if (b.disabled) return;
+  b.disabled = true;
+  // שומרים את המקום ברשימה רק בכניסה הראשונה מהחשבון המקורי — ״חזרה לחשבון שלי״ תמיד חוזרת לשם
+  if (!S.me.impersonation) store.set(RET_KEY, { hash: location.hash || '#/', scroll: scrollY, uid: b.dataset.enter, at: Date.now() });
+  try {
+    const r = await api('/admin-api/impersonate', { method: 'POST', body: { user_id: Number(b.dataset.enter) } });
+    if (r.redirect) { location.href = r.redirect; return; }
+    // מסך הבית של החשבון: רשימת המשתמשים שלו עם הנתונים (כמו ״חשבון שלי״)
+    location.hash = '#/tree'; location.reload();
+  } catch (er) { b.disabled = false; toast(esc(er.message), 'bad'); }
+});
+async function backToMine() {
+  await api('/admin-api/impersonate/exit', { method: 'POST' }).catch(() => {});
+  const ret = store.get(RET_KEY);
+  if (ret) store.set('ob_imp_restore', ret);
+  store.del(RET_KEY);
+  location.hash = ret?.hash || '#/'; location.reload();
+}
+// אחרי החזרה: אותה רשימה (כולל טווח תאריכים ומסננים שבכתובת), אותו מיקום גלילה, והשורה מודגשת
+function restoreAfterReturn() {
+  const r = store.get('ob_imp_restore');
+  if (!r) return;
+  store.del('ob_imp_restore');
+  requestAnimationFrame(() => {
+    scrollTo(0, r.scroll || 0);
+    const row = document.querySelector(`tr[data-uid="${r.uid}"]`);
+    if (row) { row.classList.add('row-flash'); const b = row.getBoundingClientRect(); if (b.top < 0 || b.bottom > innerHeight) row.scrollIntoView({ block: 'center' }); row.querySelector('[data-enter]')?.focus({ preventScroll: true }); }
+  });
+}
+function impBar() {
+  const i = S.me.impersonation;
+  if (!i) return '';
+  return `<div class="imp-bar" role="status"><span>אתה פועל כעת בחשבון <b>${esc(i.acting.username)}</b> <span class="tiny">(${esc(i.acting.role_he)})</span> · החשבון שלך: ${esc(i.real.username)}</span>
+    <button class="btn sm" id="impBack">חזרה לחשבון שלי</button></div>`;
+}
+
 // ---------- מעטפת ----------
 function nav() {
   const o = S.me.user.role === 'owner';
@@ -62,11 +112,14 @@ function nav() {
 }
 function start() {
   const u = S.me.user;
+  document.body.classList.toggle('has-imp', !!S.me.impersonation);
   app.innerHTML = `${S.me.mode === 'demo' ? '<div class="demo-ribbon">סביבת הדגמה · יתרות בדיקה · אין כסף אמיתי</div>' : ''}
-    <header class="a-top"><div class="a-top-in"><button class="btn sm menu-btn" id="mb" aria-label="תפריט">☰</button><a href="#/" class="logo">${LOGO}</a><span class="chip info">ניהול</span><a href="#/inbox" class="btn sm ghost" id="bell" aria-label="התראות">🔔</a>
+    <header class="a-top">${impBar()}<div class="a-top-in"><button class="btn sm menu-btn" id="mb" aria-label="תפריט">☰</button><a href="#/" class="logo">${LOGO}</a><span class="chip info">ניהול</span><a href="#/inbox" class="btn sm ghost" id="bell" aria-label="התראות">🔔</a>
       <div class="who"><b>${esc(u.display_name || u.username)}</b><br><span class="muted">${esc(u.role_he)}</span></div><button class="btn sm ghost" id="lo">יציאה</button></div></header>
     <div class="a-layout"><nav class="a-nav card" id="nav">${nav()}</nav><main id="main"></main></div><div id="drawer"></div>`;
   $('#lo').onclick = async () => { await api('/admin-api/logout', { method: 'POST' }).catch(() => {}); location.hash = ''; location.reload(); };
+  $('#impBack')?.addEventListener('click', backToMine);
+  if (S.me.imp_ended) toast(`הגישה הזמנית הסתיימה: ${esc(S.me.imp_ended)}`, 'bad', 8000);
   $('#mb').onclick = () => $('#nav').classList.toggle('open');
   S.sock = new LiveSocket({ device: 'admin', onMessage: onLive, onState: (s) => { if (s === 'unauthorized') location.reload(); } });
   S.sock.setTopics(['live']);
@@ -93,6 +146,13 @@ function onLive(m) {
 }
 
 function route() {
+  // חזרה מאתר השחקנים (״חזרה לחשבון שלי״) — לאותה רשימה ושורה שמהן נכנסו
+  if ((location.hash || '').startsWith('#/back')) {
+    const ret = store.get(RET_KEY); store.del(RET_KEY);
+    if (ret) store.set('ob_imp_restore', ret);
+    location.replace(location.pathname + (ret?.hash || '#/'));
+    return;
+  }
   $('#nav')?.classList.remove('open');
   $('#drawer').innerHTML = '';
   const [path, qs] = (location.hash || '#/').slice(1).split('?');
@@ -102,7 +162,7 @@ function route() {
   const main = $('#main'); main._live = null; main._refresh = null; main.dataset.view = '';
   main.innerHTML = '<div class="empty"><span class="spinner"></span></div>';
   const v = { reviews: viewReviews, review: viewReview, 'reviews-report': viewReviewsReport, health: viewHealth, 'health-match': viewHealthMatch, region: viewRegion, inbox: viewInbox, '': viewDash, tree: viewTree, user: viewUser, reports: viewReports, live: viewLive, mapping: viewMapping, sports: viewSports, compliance: viewCompliance, audit: viewAudit, settings: viewSettings, demo: viewDemo, ticket: viewTicket }[p[0] || ''] || viewDash;
-  Promise.resolve(v(q, p[1])).catch((e) => { main.innerHTML = `<div class="card"><b class="bad">${esc(e.message)}</b></div>`; });
+  Promise.resolve(v(q, p[1])).then(restoreAfterReturn).catch((e) => { main.innerHTML = `<div class="card"><b class="bad">${esc(e.message)}</b></div>`; });
 }
 
 // ---------- תקופות ----------
@@ -187,7 +247,7 @@ async function viewTree(q) {
           <td class="n"><a class="drill" href="#/reports?metric=refunds&under=${r.id}&from=${d.from}&to=${d.to}">${money(r.refunds)}</a></td>
           <td class="n"><a class="drill" href="#/reports?metric=corrections&under=${r.id}&from=${d.from}&to=${d.to}">${money(r.corrections)}</a></td>
           <td class="n ${signCls(r.gross)}">${money(r.gross)}</td>
-          <td><a class="btn sm" href="#/user/${r.id}">פרטים</a></td></tr>`).join('') || `<tr><td colspan="12" class="empty">אין עדיין ${esc(d.child_role_he || 'משתמשים')}</td></tr>`}
+          <td class="act-cell"><a class="btn sm" href="#/user/${r.id}">פרטים</a>${enterBtn(r)}</td></tr>`).join('') || `<tr><td colspan="12" class="empty">אין עדיין ${esc(d.child_role_he || 'משתמשים')}</td></tr>`}
         ${d.rows.length ? `<tr class="total"><td>סיכום כללי</td><td></td>${isPlayers ? `<td class="n">${money(d.rows.reduce((a, r) => a + r.balance, 0))}</td>` : `<td class="n">${d.rows.reduce((a, r) => a + (r.players || 0), 0)}</td><td class="n">${money(d.rows.reduce((a, r) => a + r.balance_total, 0))}</td>`}
           <td class="n">${d.rows.reduce((a, r) => a + r.open_now, 0)}</td><td class="n">${d.total.tickets || 0}</td><td class="n">${money(d.total.stakes)}</td><td class="n">${money(d.total.payouts)}</td><td class="n">${money(d.total.refunds)}</td><td class="n">${money(d.total.corrections)}</td><td class="n ${signCls(d.total.gross)}">${money(d.total.gross)}</td><td></td></tr>` : ''}
       </tbody></table></div>
@@ -249,7 +309,7 @@ async function viewUser(q, id) {
   const [tickets, txs, audit] = await Promise.all([api(`/admin-api/users/${id}/tickets`), u.role === 'player' ? api(`/admin-api/users/${id}/transactions`) : [], api(`/admin-api/audit?user_id=${id}&limit=50`)]);
   const me = S.me.user;
   const can = (p) => me.role === 'owner' || me.perms?.[p];
-  main.innerHTML = `<div class="page-h"><h1>${esc(u.display_name || u.username)}</h1><span class="chip">${esc(u.role_he)}</span><span class="chip ${u.status === 'active' ? 'ok' : 'bad'}">${u.status === 'active' ? 'פעיל' : 'מושעה'}</span><span class="grow"></span>
+  main.innerHTML = `<div class="page-h"><h1>${esc(u.display_name || u.username)}</h1><span class="chip">${esc(u.role_he)}</span><span class="chip ${u.status === 'active' ? 'ok' : 'bad'}">${u.status === 'active' ? 'פעיל' : 'מושעה'}</span><span class="grow"></span>${Number(u.id) !== Number(S.me.user.id) ? enterBtn(u).replace('enter-btn"', 'enter-btn" style="min-width:auto"').replace(ENTER_ICON, `${ENTER_ICON} כניסה לחשבון`) : ''}
       ${d.parent ? `<a class="btn sm" href="#/tree?parent_id=${d.parent.id}">‹ אל ${esc(d.parent.username)}</a>` : ''}${u.role !== 'player' ? `<a class="btn sm" href="#/tree?parent_id=${u.id}">המשתמשים שתחתיו</a>` : ''}</div>
     <div class="grid2">
       <section class="card stack"><h3>חשבון</h3><div class="kv"><span>שם משתמש</span><span>${esc(u.username)}</span><span>נפתח</span><span>${fmtDateTime(u.created_at)}</span>${u.role === 'player' ? `<span>יתרה</span><b data-bal="${u.id}">${money(u.balance)}</b>` : `<span>אימות דו־שלבי</span><span>${u.totp_enabled ? 'פעיל' : 'טרם הוגדר'}</span>`}</div>
