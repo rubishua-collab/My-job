@@ -642,6 +642,12 @@ export function nextSlot(profile, entries, nowMinutes) {
   const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
   const open = weights.filter(w => !busy.has(w.id));
   if (!open.length) return null;
+  // רצף היום: המשבצת הפנויה הראשונה אחרי הארוחה האחרונה שאכלתי (בוקר נאכל → צהריים, גם אם השעה מאוחרת;
+  // ארוחה ששמרתי להמשך — למשל ביניים — לא מדלגת על הצהריים הפנויים)
+  const idx = id => weights.findIndex(w => w.id === id);
+  const lastBusy = Math.max(-1, ...entries.filter(e => e.status === 'eaten').map(e => idx(e.meal)));
+  if (lastBusy >= 0) { const after = open.find(w => idx(w.id) > lastBusy); if (after) return after.id; }
+  // יום שעוד לא התחיל ביומן — לפי השעה
   return (open.find(w => toMin(w.time) >= nowMinutes - 75) || open[open.length - 1]).id;
 }
 
