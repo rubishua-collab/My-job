@@ -275,6 +275,53 @@ async function logSet(p, weight, reps) {
     });
   }
 
+  // ---------- מספר אימונים בשבוע: 3 → 4 כשאימון אחד כבר הושלם ----------
+  await step('3 → 4 אימונים בשבוע מתוך התוכנית: האימון שהושלם נספר, הרביעי נפתח עם התרגילים, הבחירה נשמרת וחוזרים ל־3', async () => {
+    const c = await b.newContext(phone); const p = await newPage(c, SUNDAY);
+    await onboard(p, { goal: 'כושר כללי', age: 38, exp: 'חצי שנה עד שנתיים', days: 3, minutes: 50, where: 'חדר כושר' });
+    await p.locator('[data-act=obFinish]').click(); await p.waitForSelector('#weekGrid');
+    await p.locator('[data-act=startWorkout]').click(); await logSet(p, 30, 10);
+    await p.locator('[data-act=finishOpen]').click(); await p.locator('[data-act=finDo]').click(); await p.waitForSelector('text=מה כדאי לעשות בפעם הבאה'); await p.locator('.sheet [data-act=closeSheet]').first().click();
+    const doneName = (await p.innerText('#lastDone')).split('\n')[1];
+    assert.equal(await p.locator('.daysBtn').first().innerText(), '3 אימונים בשבוע ▾');
+    assert.match(await p.innerText('#weekCount'), /1 מתוך 3/);
+    const before = await p.evaluate(async () => (await import('/js/store.js')).planAt('2026-11-29').trainingDays);
+    await p.locator('.daysBtn').first().click(); await p.locator('[data-act=dcN][data-n="4"]').click();
+    const opts = p.locator('[data-act=dcDay]');
+    for (const wd of before) assert.equal(await opts.nth(wd).getAttribute('aria-pressed'), 'true', 'existing day kept ' + wd);
+    assert.match(await opts.nth(0).innerText(), /בוצע השבוע/); assert.ok(await opts.nth(0).isDisabled()); assert.ok(await opts.nth(6).isDisabled(), 'fixed rest day');
+    const added = []; for (let wd = 0; wd < 7; wd++) if ((await opts.nth(wd).innerText()).includes('חדש')) added.push(wd);
+    assert.equal(added.length, 1);
+    // שינוי היום המוצע בלחיצה
+    const alt = [0, 1, 2, 3, 4, 5].find((wd) => !before.includes(wd) && wd !== added[0]);
+    await opts.nth(added[0]).click(); assert.match(await p.innerText('#dcStatus'), /עוד 1 יום/); await opts.nth(alt).click();
+    assert.match(await p.innerText('#dcPreview'), /תרגילים/);
+    await p.screenshot({ path: path.join(SHOTS, 'days-sheet.png') });
+    await p.locator('[data-act=dcSave]').click(); await p.waitForSelector('.sheetBg', { state: 'detached' });
+    assert.equal(await p.locator('.daysBtn').first().innerText(), '4 אימונים בשבוע ▾'); assert.match(await p.innerText('#weekCount'), /1 מתוך 4/);
+    const newDate = `2026-11-${29 + alt}`.replace('2026-11-3', '2026-11-3').replace(/2026-11-(\d+)/, (m, d) => (Number(d) > 30 ? `2026-12-0${Number(d) - 30}` : m));
+    // סגירה ופתיחה מחדש: ישר לתוכנית, לא לשאלון
+    await p.close(); const q = await newPage(c, SUNDAY); await q.goto(URL + '/'); await q.waitForSelector('#weekGrid');
+    assert.equal(await q.locator('text=מה המטרה העיקרית שלך?').count(), 0);
+    assert.match(await q.innerText('#weekCount'), /1 מתוך 4/); assert.equal(await q.locator('#weekGrid .d.t').count(), 4);
+    assert.match(await q.locator('#weekGrid [data-date="2026-11-29"]').innerText(), /✓ בוצע|◐ חלקי/);
+    assert.match(await q.innerText('#lastDone'), new RegExp(doneName.replace(/[()]/g, '.')));
+    await q.locator(`#weekGrid [data-date="${newDate}"]`).click(); await q.waitForSelector('.sheet .exRow');
+    assert.ok(await q.locator('.sheet .exRow').count() >= 3, 'fourth workout has exercises'); await q.locator('.sheet [data-act=closeSheet]').first().click();
+    assert.equal(await q.evaluate(async () => (await import('/js/store.js')).planAt('2026-12-06').trainingDays.length), 4);
+    await q.screenshot({ path: path.join(SHOTS, 'days-4.png'), fullPage: true }); await q.close();
+    // ביום של האימון הרביעי — מתחילים אותו כמו כל אימון
+    const r = await newPage(c, newDate); await r.goto(URL + '/'); await r.locator('[data-act=startWorkout]').click(); await r.waitForSelector('[data-act=saveSet]');
+    assert.ok(await r.locator('.exCard').count() >= 3); await r.locator('[data-act=leaveWorkout]').click();
+    // חזרה ל־3 מאותו כפתור, מהתוכנית
+    await r.locator('nav [data-tab=plan]').click(); await r.locator('.daysBtn').first().click(); await r.locator('[data-act=dcN][data-n="3"]').click();
+    await r.locator('[data-act=dcSave]').click(); await r.waitForSelector('.sheetBg', { state: 'detached' });
+    assert.equal(await r.locator('.daysBtn').first().innerText(), '3 אימונים בשבוע ▾');
+    assert.equal(await r.evaluate(async () => (await import('/js/store.js')).planAt('2026-12-06').trainingDays.length), 3);
+    assert.equal(await r.evaluate(async () => (await import('/js/store.js')).doneSessions().length), 1, 'history kept');
+    assert.deepEqual([...p.errs, ...q.errs, ...r.errs], []); await c.close();
+  });
+
   await b.close(); srv.kill();
   const ok = results.filter((r) => r.ok).length; console.log(`\n${ok}/${results.length} עברו`);
   process.exit(ok === results.length ? 0 : 1);

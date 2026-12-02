@@ -253,6 +253,9 @@ export function generatePlan(profile, settings = DEFAULT_SETTINGS, opt = {}) {
   const cardioOf = (wd) => (profile.cardioIncluded ? Math.min(Number(profile.cardioMin) || 0, minutesOf(wd) - 15) : 0);
   const splitFor = (days) => chooseSplit(profile, days.length, Math.min(...days.map((wd) => minutesOf(wd) - cardioOf(wd))));
   let trainingDays = pickDays(candDays, profile.restDays || [], daysCount);
+  // ימים שנבחרו ידנית (״מספר אימונים בשבוע״) — גוברים על הבחירה האוטומטית, אם הם תקפים
+  const fixed = (profile.fixedDays || []).map(Number);
+  if (fixed.length === daysCount && !fixed.some((wd) => (profile.restDays || []).includes(wd)) && new Set(fixed).size === fixed.length) trainingDays = [...fixed].sort((a, b) => a - b);
   let sp = splitFor(trainingDays);
   // שיבוץ קבוע שנבחר ידנית (״מהשבוע הזה והלאה״): יום → סוג אימון. תקף רק אם הוא מתאים לחלוקה ולימי המנוחה
   let baseIds = null;

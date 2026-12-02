@@ -199,8 +199,12 @@ export async function rescheduleForever(fromDate, toDate, swap) {
       map[tw] = map[fw]; delete map[fw]; dur[tw] = mins(fw); if (loc[fw] != null) loc[tw] = loc[fw];
     }
     const avail = [...new Set([...(p.availableDays || []), tw])].sort((a, b) => a - b);
-    return { ...p, scheduleMap: map, durations: dur, dayLocation: loc, availableDays: avail };
+    return { ...p, scheduleMap: map, fixedDays: Object.keys(map).map(Number).sort((a, b) => a - b), durations: dur, dayLocation: loc, availableDays: avail };
   };
+  await applyFromWeek(ws, transform);
+}
+// מחיל שינוי על הפרופיל מתחילת השבוע (כולל גרסאות עתידיות). ההיסטוריה לא נוגעת.
+async function applyFromWeek(ws, transform) {
   const before = S.profiles.filter((v) => v.from < ws);
   const after = S.profiles.filter((v) => v.from >= ws).map((v) => ({ ...v, profile: transform(v.profile) }));
   if (!after.length || after[0].from !== ws) after.unshift({ from: ws, profile: transform(profileAt(ws)), savedAt: Date.now() });
@@ -210,6 +214,42 @@ export async function rescheduleForever(fromDate, toDate, swap) {
   for (const d of weekDates(ws)) { const ov = o[d]; if (ov && ov.type !== 'skip') delete o[d]; }
   S.dayOverrides = o; await db.kvSet('dayOverrides', o);
   await setKV('profiles', list); S.profile = list[list.length - 1].profile;
+}
+
+// ---------- מספר אימונים בשבוע ----------
+function spreadScore(days) {
+  const d = [...days].sort((a, b) => a - b); const n = d.length; if (n < 2) return 0;
+  const gaps = d.map((x, i) => (i === n - 1 ? d[0] + 7 - x : d[i + 1] - x));
+  return Math.min(...gaps) * 10 - gaps.filter((g) => g === 1).length * 3 - Math.max(...gaps);
+}
+function bestSubset(pool, k, must) {
+  let best = null, bestScore = -1e9; const rest = pool.filter((x) => !must.includes(x)); const need = k - must.length;
+  if (need < 0) return null;
+  const rec = (i, chosen) => {
+    if (chosen.length === need) { const all = [...must, ...chosen]; const sc = spreadScore(all); if (sc > bestScore) { bestScore = sc; best = all; } return; }
+    for (let j = i; j < rest.length; j++) { chosen.push(rest[j]); rec(j + 1, chosen); chosen.pop(); }
+  };
+  rec(0, []); return best && best.sort((a, b) => a - b);
+}
+// ימים שאי אפשר להוריד השבוע: אימון שכבר הושלם או התחיל
+export function lockedWeekdays(ws = weekStart(today())) { return [...new Set(weekDates(ws).filter((d) => S.sessions.some((x) => x.date === d && ['done', 'partial', 'active'].includes(x.status))).map(weekday))]; }
+export function suggestDays(n, current, rest, locked = []) {
+  const base = [...new Set([...current, ...locked])].sort((a, b) => a - b);
+  if (n >= base.length) { const free = [0, 1, 2, 3, 4, 5, 6].filter((d) => !rest.includes(d) && !base.includes(d)); return bestSubset([...base, ...free], n, base) || base; }
+  return bestSubset(base, n, locked.filter((d) => base.includes(d))) || base.slice(0, n);
+}
+export function withDayCount(p, n, days) {
+  const cur = generatePlan(p, S.settings, { overrides: S.overrides, edits: S.edits }).trainingDays;
+  const dur = { ...(p.durations || {}) }; const loc = { ...(p.dayLocation || {}) };
+  const mins = cur.map((wd) => dur[wd] ?? p.defaultDuration); const common = mins.sort((a, b) => mins.filter((x) => x === b).length - mins.filter((x) => x === a).length)[0] ?? p.defaultDuration;
+  for (const wd of days) if (!cur.includes(wd)) { if (dur[wd] == null) dur[wd] = common; if (p.location === 'mixed' && loc[wd] == null) loc[wd] = loc[cur[0]] || 'gym'; }
+  const np = { ...p, daysPerWeek: n, fixedDays: [...days].sort((a, b) => a - b), durations: dur, dayLocation: loc, availableDays: [...new Set([...(p.availableDays || []), ...days])].sort((a, b) => a - b) };
+  delete np.scheduleMap; return np;
+}
+// שמירה מהשבוע הזה והלאה. אימונים שהושלמו נשארים בהיסטוריה ונספרים בשבוע.
+export async function setWeeklyCount(n, days) {
+  const ws = weekStart(today());
+  await applyFromWeek(ws, (p) => withDayCount(p, n, days));
 }
 
 // ---------- היסטוריית תרגיל ----------

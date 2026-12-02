@@ -4,6 +4,7 @@ import { ACT, UI, h, sheet, closeSheet, whyBtn, toast } from './common.js';
 import { GOALS, EXPERIENCE, diffPlans, splitLabel, templateMinutes, userLevel } from '../engine/plan.js';
 import { EX, EXERCISES, MUSCLES, EQUIPMENT, HOME_EQUIPMENT, GYM_ONLY, LIMITS } from '../engine/exercises.js';
 import { DAYS_HE, addDays, weekStart } from '../engine/util.js';
+import { daysBtn } from './days.js';
 
 const GOAL_DESC = { cut: 'לרדת בשומן ולשמור על השריר והכוח', mass: 'לבנות שריר', strength: 'להרים יותר בתרגילים המרכזיים', maintain: 'לשמור על מה שיש בפחות זמן', general: 'להרגיש חזק ובכושר', return: 'לחזור בהדרגה אחרי תקופה בלי אימונים' };
 const KNOWN = ['goblet_squat', 'bb_squat', 'leg_press', 'db_rdl', 'bb_rdl', 'deadlift', 'db_bench', 'bb_bench', 'pushup', 'lat_pulldown', 'pullup', 'db_row', 'cable_row', 'db_ohp', 'db_lateral', 'db_curl', 'pushdown', 'plank', 'bb_hip_thrust', 'split_squat'];
@@ -130,7 +131,7 @@ function resultBody(p) {
   const days = plan.trainingDays;
   return `${diff.length ? `<div class="note info"><b>מה השתנה:</b><ul>${diff.map((d) => `<li>${h(d)}</li>`).join('')}</ul></div>` : (prev ? '<div class="note ok">התשובה עודכנה. התוכנית לא השתנתה.</div>' : '')}
   <div class="card"><h3>למה כך?</h3>${plan.explanation.map((l) => `<p style="margin:4px 0">${h(l)}</p>`).join('')}${whyBtn('plan_goal')}</div>
-  <div class="card"><h3>השבוע הראשון${plan.adaptation ? ' · שבוע הסתגלות' : ''}</h3><div class="week">${DAYS_HE.map((d, wd) => { const t = plan.schedule[wd] != null ? plan.templates[plan.schedule[wd]] : null; return `<div class="d ${t ? 't' : 'rest'}"><b>${d}</b><br>${t ? `${h(t.name.replace(' (' + d + ')', ''))}<br>${templateMinutes(t)} דק׳` : (p.restDays.includes(wd) ? 'מנוחה קבועה' : 'מנוחה')}</div>`; }).join('')}</div>
+  <div class="card"><div class="row between wrap"><h3 style="margin:0">השבוע הראשון${plan.adaptation ? ' · שבוע הסתגלות' : ''}</h3>${daysBtn(plan.trainingDays.length, 'draft')}</div><div class="week">${DAYS_HE.map((d, wd) => { const t = plan.schedule[wd] != null ? plan.templates[plan.schedule[wd]] : null; return `<div class="d ${t ? 't' : 'rest'}"><b>${d}</b><br>${t ? `${h(t.name.replace(' (' + d + ')', ''))}<br>${templateMinutes(t)} דק׳` : (p.restDays.includes(wd) ? 'מנוחה קבועה' : 'מנוחה')}</div>`; }).join('')}</div>
   <p class="small muted">חלוקה: ${splitLabel(plan.split)}</p></div>
   ${days.map((wd) => { const t = plan.templates[plan.schedule[wd]]; return `<div class="card"><h3>${DAYS_HE[wd]} · ${h(t.name)} · כ־${templateMinutes(t)} דק׳${t.cardioMin ? ` (כולל ${t.cardioMin} דק׳ אירובי)` : ''}</h3>
     ${t.items.map((it, n) => `<div class="exRow"><div class="exNum">${n + 1}</div><div class="grow"><b>${h(EX[it.exId].he)}</b><div class="small muted">${MUSCLES[EX[it.exId].primary]} · ${it.sets} סטים × ${it.repMin}–${it.repMax}${EX[it.exId].load === 'timed' ? ' שנ׳' : ''}</div></div></div>`).join('')}

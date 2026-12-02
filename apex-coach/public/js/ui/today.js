@@ -6,6 +6,7 @@ import { EX, MUSCLES } from '../engine/exercises.js';
 import { shortenTemplate, adaptToEquipment, templateMinutes, itemSeconds, WARMUP_SEC } from '../engine/plan.js';
 import { fmtDate, addDays, weekStart, DAYS_HE, DAYS_SHORT, toUnit, unitLabel, fmtMin } from '../engine/util.js';
 import { renderWorkout } from './workout.js';
+import { daysBtn } from './days.js';
 
 export function renderToday() {
   const act = activeSession();
@@ -114,10 +115,10 @@ export function targetText(ex, tg) {
 const shortName = (n) => n.split(' (')[0].replace('פלג גוף ', '');
 export function weekStrip(d, opt = {}) {
   const ws = weekStart(d); const st = weekStats(ws); const board = weekBoard(ws);
-  return `<div class="card"><div class="row between"><h3>${opt.title || 'השבוע'}</h3><span class="small muted" id="weekCount">${st.done + st.partial} מתוך ${st.planned} אימונים${st.skipped ? ` · ${st.skipped} דולגו` : ''}</span></div>
+  return `<div class="card"><div class="row between wrap"><div class="row wrap"><h3 style="margin:0">${opt.title || 'השבוע'}</h3>${daysBtn(planAt(d).trainingDays.length, 'plan')}</div><span class="small muted" id="weekCount">${st.done + st.partial} מתוך ${st.planned} אימונים${st.skipped ? ` · ${st.skipped} דולגו` : ''}</span></div>
   <div class="week" id="weekGrid">${board.map((b) => { const p = b.p; const ses = sessionsOn(b.date).find((x) => x.status !== 'active');
     const lbl = ses ? (ses.status === 'partial' ? '◐ חלקי' : '✓ בוצע') : p ? ({ planned: 'מתוכנן', movedIn: 'הוזז לכאן', skipped: 'דולג', movedOut: 'פנוי · הוזז', deloadRest: 'מנוחה' }[p.status]) : (b.rest ? 'מנוחה קבועה' : 'פנוי');
-    return `<button class="d ${b.tid ? 't' : 'rest'} ${b.date === d ? 'today' : ''}" data-act="dayOpen" data-date="${b.date}" data-wd="${b.wd}" aria-label="${DAYS_HE[b.wd]}: ${b.template ? h(b.template.name) : lbl}"><b>${DAYS_SHORT[b.wd]} ${Number(b.date.slice(8))}</b>${b.template ? `<span>${h(shortName(b.template.name))}</span>` : ''}<span class="tiny">${lbl}</span></button>`; }).join('')}</div>
+    return `<button class="d ${b.tid ? 't' : 'rest'} ${b.date === d ? 'today' : ''}" data-act="dayOpen" data-date="${b.date}" data-wd="${b.wd}" aria-label="${DAYS_HE[b.wd]}: ${b.template ? h(b.template.name) : lbl}"><b>${DAYS_SHORT[b.wd]} ${Number(b.date.slice(8))}</b>${ses ? `<span>${h(shortName(ses.name.split(' · ')[0]))}</span>` : b.template ? `<span>${h(shortName(b.template.name))}</span>` : ''}<span class="tiny">${lbl}</span></button>`; }).join('')}</div>
   ${opt.note || ''}
   <div class="row wrap" style="margin-top:8px"><button class="btn sm" data-act="schedEdit">עריכת ימי אימון</button>${new Date().getDay() >= 5 || weekDone(st) ? '<button class="btn sm" data-act="weekSummary">סיכום השבוע</button>' : ''}</div></div>`;
 }

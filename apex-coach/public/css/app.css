@@ -145,3 +145,7 @@ body.working .toast { bottom: calc(var(--loggerH, 190px) + 124px + env(safe-area
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 .msg.bot .txt { white-space: pre-line; }
+
+.daysBtn { border-color: var(--acc); background: var(--accSoft); color: var(--text); white-space: nowrap; }
+.dcDays { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.dcDays .opt { margin: 0; min-height: 56px; padding: 8px 10px; }
