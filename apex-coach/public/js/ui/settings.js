@@ -2,7 +2,7 @@
 import { S, setKV, planAt, today, saveProfile, doneSessions, setsOfSession } from '../store.js';
 import { ACT, UI, h, sheet, closeSheet, toast, srcBlock } from './common.js';
 import { EX, EQUIPMENT, HOME_EQUIPMENT } from '../engine/exercises.js';
-import { DAYS_HE, fmtClock, iso, pad } from '../engine/util.js';
+import { DAYS_HE, fmtClock, iso, pad, addDays as addDaysISO } from '../engine/util.js';
 import { SOURCES } from '../engine/sources.js';
 import * as db from '../db.js';
 
@@ -68,7 +68,10 @@ ACT.remIcs = () => {
     const [hh, mm] = (times[d] || '18:00').split(':'); const dt = new Date(); dt.setDate(dt.getDate() + ((d - dt.getDay() + 7) % 7));
     const ds = `${dt.getFullYear()}${pad(dt.getMonth() + 1)}${pad(dt.getDate())}T${hh}${mm}00`;
     const t = plan.templates[plan.schedule[d]];
-    return `BEGIN:VEVENT\r\nUID:apex-${d}-${stamp}@apex-coach\r\nDTSTAMP:${stamp}\r\nDTSTART:${ds}\r\nDURATION:PT${t.minutes}M\r\nRRULE:FREQ=WEEKLY;BYDAY=${BY[d]}\r\nSUMMARY:אימון: ${t.name}\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nACTION:DISPLAY\r\nDESCRIPTION:עוד 15 דקות אימון\r\nEND:VALARM\r\nEND:VEVENT`;
+    // ימים בתקופת מנוחה — בלי תזכורת
+    const rp = S.restPeriod; const ex = [];
+    if (rp) for (let x = rp.start; x <= rp.end; x = addDaysISO(x, 1)) if (new Date(x + 'T12:00').getDay() === d) ex.push(`EXDATE:${x.replace(/-/g, '')}T${hh}${mm}00`);
+    return `BEGIN:VEVENT${ex.length ? '\r\n' + ex.join('\r\n') : ''}\r\nUID:apex-${d}-${stamp}@apex-coach\r\nDTSTAMP:${stamp}\r\nDTSTART:${ds}\r\nDURATION:PT${t.minutes}M\r\nRRULE:FREQ=WEEKLY;BYDAY=${BY[d]}\r\nSUMMARY:אימון: ${t.name}\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nACTION:DISPLAY\r\nDESCRIPTION:עוד 15 דקות אימון\r\nEND:VALARM\r\nEND:VEVENT`;
   }).join('\r\n');
   download('apex-reminders.ics', `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//APEX Coach//HE\r\n${ev}\r\nEND:VCALENDAR\r\n`, 'text/calendar');
 };

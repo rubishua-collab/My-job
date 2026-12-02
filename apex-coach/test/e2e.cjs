@@ -322,6 +322,48 @@ async function logSet(p, weight, reps) {
     assert.deepEqual([...p.errs, ...q.errs, ...r.errs], []); await c.close();
   });
 
+  // ---------- הפסקה מאימונים ----------
+  await step('הפסקה מאימונים: עליון A היום, מנוחה עד שבת כולל → האימון הבא תחתון A ביום ראשון; האימון נשאר ״הושלם״', async () => {
+    const WEDD = '2026-12-02';
+    const c = await b.newContext(phone); const p = await newPage(c, WEDD);
+    await onboard(p, { goal: 'עלייה במסת שריר', age: 34, exp: 'יותר משנתיים', days: 4, toggleRest: [5], minutes: 60, where: 'חדר כושר' });
+    await p.locator('[data-act=obFinish]').click(); await p.waitForSelector('#weekGrid');
+    await p.locator('[data-act=trainAnyway]').click(); await p.locator('.opt', { hasText: 'פלג גוף עליון A' }).click(); await p.waitForSelector('[data-act=saveSet]');
+    await logSet(p, 60, 8); await logSet(p, 60, 8);
+    await p.locator('[data-act=finishOpen]').click(); await p.locator('[data-act=finDo]').click(); await p.waitForSelector('text=מה כדאי לעשות בפעם הבאה'); await p.locator('.sheet [data-act=closeSheet]').first().click();
+    await p.locator('.daysBtn').first().click(); await p.locator('[data-act=dcPause]').click();
+    // שבוע מנוחה מלא: תצוגה מקדימה (7 ימים רצופים, גם מאמצע השבוע)
+    await p.locator('[data-act=psMode][data-v=week]').click(); assert.match(await p.innerText('#psPreview'), /יום המנוחה האחרון: שלישי 8\.12/);
+    // מנוחה מהאימון האחרון
+    await p.locator('[data-act=psMode][data-v=afterLast]').click();
+    assert.match(await p.innerText('#psLast'), /פלג גוף עליון A.*רביעי 2\.12/);
+    await p.locator('#psEnd').fill('2026-12-05'); await p.locator('#psEnd').dispatchEvent('change');
+    const pv = await p.innerText('#psPreview'); assert.match(pv, /יום המנוחה האחרון: שבת 5\.12/); assert.match(pv, /האימון הבא: פלג גוף תחתון A ביום ראשון 6\.12/);
+    await p.locator('[data-act=psReason][data-v="מחלה"]').click();
+    await p.screenshot({ path: path.join(SHOTS, 'rest-sheet.png') });
+    await p.locator('[data-act=psSave]').click(); await p.waitForSelector('#restCard');
+    const check = async (q) => {
+      const rc = await q.innerText('#restCard'); assert.match(rc, /במנוחה עד שבת 5\.12 כולל/); assert.match(rc, /האימון הבא: פלג גוף תחתון A ביום ראשון 6\.12/); assert.match(rc, /מחלה/);
+      assert.match(await q.locator('#weekGrid [data-date="2026-12-03"]').innerText(), /מנוחה מתוכננת/);
+      { const ld = await q.innerText('#lastDone'); assert.match(ld, /פלג גוף עליון A/); assert.match(ld, /הושלם/); assert.match(ld, /רביעי 2\.12/); }
+      const seq = await q.evaluate(async () => { const m = await import('/js/store.js'); return ['2026-12-06', '2026-12-07', '2026-12-08', '2026-12-10'].map((d) => m.plannedFor(d).template.name); });
+      assert.deepEqual(seq, ['פלג גוף תחתון A', 'פלג גוף עליון B', 'פלג גוף תחתון B', 'פלג גוף עליון A'], 'plan order continues, no catch-up');
+    };
+    await check(p); await p.screenshot({ path: path.join(SHOTS, 'rest-home.png'), fullPage: true });
+    await p.close(); const q = await newPage(c, WEDD); await q.goto(URL + '/'); await q.waitForSelector('#restCard'); await check(q);
+    await q.locator('nav [data-tab=progress]').click(); const hist = await q.locator('#history .opt').allInnerTexts(); assert.equal(hist.length, 1); assert.match(hist[0], /הושלם/); assert.match(hist[0], /2 סטים/);
+    await q.locator('nav [data-tab=today]').click();
+    // שינוי תאריך סיום
+    await q.locator('[data-act=restEnd]').click(); await q.locator('#reEnd').fill('2026-12-07'); await q.locator('#reEnd').dispatchEvent('change');
+    assert.match(await q.innerText('#rePrev'), /האימון הבא: פלג גוף תחתון A ביום שלישי 8\.12/);
+    await q.locator('[data-act=reSave]').click(); await q.waitForSelector('text=במנוחה עד שני 7.12 כולל');
+    // סיום מוקדם: ממשיכים מהאימון הבא שטרם בוצע, ביום האימון הקבוע הקרוב
+    await q.locator('[data-act=restStop]').click(); assert.match(await q.innerText('.sheet'), /פלג גוף תחתון A ביום חמישי 3\.12/); await q.locator('[data-act=cfmOk]').click();
+    await q.waitForSelector('#restCard', { state: 'detached' });
+    assert.equal(await q.evaluate(async () => (await import('/js/store.js')).plannedFor('2026-12-03').template.name), 'פלג גוף תחתון A');
+    assert.deepEqual([...p.errs, ...q.errs], []); await c.close();
+  });
+
   await b.close(); srv.kill();
   const ok = results.filter((r) => r.ok).length; console.log(`\n${ok}/${results.length} עברו`);
   process.exit(ok === results.length ? 0 : 1);

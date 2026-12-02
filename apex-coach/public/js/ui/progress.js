@@ -30,7 +30,8 @@ export function renderProgress() {
   ${S.profile.trackWeight ? bodyCard(hideBody, u, U) : ''}
   <p class="small muted">שאלות על האימונים? הכפתור ״שאל את המאמן״ זמין בכל מסך.</p>`;
 }
-const streak = (weeks) => { let n = 0; for (let i = weeks.length - 1; i >= 0; i--) { if (weeks[i].done + weeks[i].partial > 0) n++; else if (i < weeks.length - 1) break; } return n; };
+// שבוע שכולו מנוחה מתוכננת לא שובר את הרצף
+const streak = (weeks) => { let n = 0; for (let i = weeks.length - 1; i >= 0; i--) { if (weeks[i].done + weeks[i].partial > 0) n++; else if (weeks[i].rested && !weeks[i].planned) continue; else if (i < weeks.length - 1) break; } return n; };
 function prText(id, b, u, U) { const ex = EX[id]; if (b.seconds != null) return `${b.seconds} שנ׳`; if (b.assist != null) return `סיוע ${toUnit(b.assist, u)} ${U} × ${b.reps}`; if (b.weight == null) return `${b.reps} חזרות`; return `${toUnit(b.weight, u)} ${U}${ex.load === 'perHand' ? ' ליד' : ''} × ${b.reps}`; }
 function barsChart(items) {
   const W = 300, H = 120, bw = W / items.length;

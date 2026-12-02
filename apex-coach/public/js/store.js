@@ -8,9 +8,9 @@ import { iso, addDays, weekStart, weekday, uid, daysBetween, sum } from './engin
 export const S = {
   ready: false, profiles: [], profile: null, settings: structuredClone(DEFAULT_SETTINGS), overrides: {}, edits: {},
   dayOverrides: {}, targets: {}, painCleared: {}, deload: null, planStart: null, sessions: [], sets: [], body: [], draft: null,
-  coachOn: false, equipProfiles: null, chats: [], restoreInfo: null,
+  coachOn: false, equipProfiles: null, chats: [], restoreInfo: null, restPeriod: null, rotations: [],
 };
-const KV = ['profiles', 'settings', 'overrides', 'edits', 'dayOverrides', 'targets', 'painCleared', 'deload', 'planStart', 'draft', 'coachOn'];
+const KV = ['profiles', 'settings', 'overrides', 'edits', 'dayOverrides', 'targets', 'painCleared', 'deload', 'planStart', 'draft', 'coachOn', 'restPeriod', 'rotations'];
 export const today = () => (globalThis.__TODAY__ || iso());
 
 export async function load() {
@@ -106,13 +106,56 @@ export function deloadOn(date) { const d = S.deload; return d && date >= d.start
 export function plannedFor(date) {
   const ov = S.dayOverrides[date]; const plan = planAt(date); if (!plan) return null;
   const dl = deloadOn(date);
+  if (ov && ov.type === 'moveIn' && restOn(date)) return { templateId: ov.templateId, template: plan.templates[ov.templateId] || Object.values(plan.templates)[0], status: 'restPlanned', rest: S.restPeriod };
   if (ov && ov.type === 'moveIn') return { templateId: ov.templateId, template: plan.templates[ov.templateId] || Object.values(plan.templates)[0], status: 'movedIn', from: ov.from, deload: dl };
-  const tid = plan.schedule[weekday(date)];
+  let tid = plan.schedule[weekday(date)];
   if (!tid) return null;
+  // אחרי הפסקה: ממשיכים לפי סדר התוכנית מהאימון הבא שטרם בוצע (היסט קבוע בסדר האימונים)
+  const rot = rotationAt(date);
+  if (rot) { const seq = plan.trainingDays.map((wd) => plan.schedule[wd]); const i = plan.trainingDays.indexOf(weekday(date)); tid = seq[(i + rot.offset) % seq.length]; }
+  if (restOn(date)) return { templateId: tid, template: plan.templates[tid], status: 'restPlanned', rest: S.restPeriod };
   if (dl && dl.mode === 'rest') return { templateId: tid, template: plan.templates[tid], status: 'deloadRest', deload: dl };
   if (ov && ov.type === 'skip') return { templateId: tid, template: plan.templates[tid], status: 'skipped' };
   if (ov && ov.type === 'movedOut') return { templateId: tid, template: plan.templates[tid], status: 'movedOut', to: ov.to };
   return { templateId: tid, template: plan.templates[tid], status: 'planned', deload: dl };
+}
+// ---------- הפסקה מאימונים ----------
+export const restOn = (date) => { const r = S.restPeriod; return !!(r && date >= r.start && date <= r.end); };
+export function rotationAt(date) { let r = null; for (const x of S.rotations || []) if (x.from <= date && (!r || x.from >= r.from)) r = x; return r && r.offset ? r : null; }
+const baseId = (tid) => String(tid || '').replace(/_\d+$/, '');
+export const lastWorkout = () => [...doneSessions()].sort((a, b) => (b.endedAt || b.startedAt) - (a.endedAt || a.startedAt))[0] || null;
+// היום הראשון שמתחיל ממנו, ואיזה אימון יהיה בו: האימון הבא בסדר התוכנית שטרם בוצע
+export function computeResume(fromDate, restStart = fromDate) {
+  let d = fromDate;
+  for (let i = 0; i < 21; i++) { const pl = planAt(d); if (pl && pl.schedule[weekday(d)] != null) break; d = addDays(d, 1); }
+  const plan = planAt(d); const seq = plan.trainingDays.map((wd) => plan.schedule[wd]); const n = seq.length;
+  const here = plan.trainingDays.indexOf(weekday(d));
+  const last = [...doneSessions()].filter((x) => x.date <= fromDate).sort((a, b) => (b.endedAt || b.startedAt) - (a.endedAt || a.startedAt))[0];
+  let next = null;
+  if (last) { const i = seq.findIndex((id) => baseId(id) === baseId(last.templateId)); if (i >= 0) next = (i + 1) % n; }
+  if (next == null) { // אין אימון קודם בתוכנית — האימון הראשון שנדחה בגלל ההפסקה
+    for (let x = restStart; x < fromDate; x = addDays(x, 1)) { const pl = planAt(x); const t = pl.schedule[weekday(x)]; if (t != null && !sessionsOn(x).length) { const i = seq.findIndex((id) => baseId(id) === baseId(t)); if (i >= 0) { next = i; break; } } }
+  }
+  if (next == null) next = here;
+  return { date: d, offset: (next - here + n) % n, templateId: seq[next], template: plan.templates[seq[next]] };
+}
+async function applyResume(fromDate, restStart) {
+  const res = computeResume(fromDate, restStart);
+  const rots = (S.rotations || []).filter((r) => r.from < restStart);
+  rots.push({ from: res.date, offset: res.offset, at: Date.now() });
+  await setKV('rotations', rots);
+  return res;
+}
+export async function setRest({ start, end, reason = null, mode }) {
+  const last = lastWorkout();
+  await setKV('restPeriod', { start, end, reason, mode, lastSessionId: mode === 'afterLast' && last ? last.id : null, createdAt: Date.now() });
+  return applyResume(addDays(end, 1), start);
+}
+export async function changeRestEnd(end) { const r = S.restPeriod; return setRest({ ...r, end }); }
+export async function endRestEarly() {
+  const r = S.restPeriod; const t = today(); const end = addDays(t, -1);
+  if (end < r.start) await setKV('restPeriod', null); else await setKV('restPeriod', { ...r, end, endedEarly: true });
+  return applyResume(t, r.start);
 }
 export const sessionsOn = (date) => S.sessions.filter((s) => s.date === date);
 export const doneSessions = () => S.sessions.filter((s) => s.status === 'done' || s.status === 'partial');
@@ -332,7 +375,8 @@ export async function finishSession(ses, { status, fatigue }) {
 // ---------- סיכומים ----------
 export function weekStats(ws) {
   const we = addDays(ws, 6); let planned = 0, skipped = 0;
-  for (let d = ws; d <= we; d = addDays(d, 1)) { const p = plannedFor(d); if (!p || p.status === 'deloadRest' || p.status === 'movedOut') continue; planned++; if (p.status === 'skipped') skipped++; }
+  let rested = 0;
+  for (let d = ws; d <= we; d = addDays(d, 1)) { const p = plannedFor(d); if (p && p.status === 'restPlanned') { rested++; continue; } if (!p || p.status === 'deloadRest' || p.status === 'movedOut') continue; planned++; if (p.status === 'skipped') skipped++; }
   const ses = doneSessions().filter((s) => s.date >= ws && s.date <= we);
   const muscles = Object.fromEntries(Object.keys(MUSCLES).map((m) => [m, { direct: 0, indirect: 0 }]));
   let cardio = 0;
@@ -340,7 +384,7 @@ export function weekStats(ws) {
     for (const st of setsOfSession(s.id)) { if (st.type === 'warmup') continue; const ex = EX[st.exId]; muscles[ex.primary].direct++; ex.secondary.forEach((m) => { muscles[m].indirect += 0.5; }); }
     if (s.cardioDone) cardio += Number(s.cardioDone) || 0;
   }
-  return { ws, we, planned, skipped, done: ses.filter((s) => s.status === 'done').length, partial: ses.filter((s) => s.status === 'partial').length, sessions: ses, muscles, cardio };
+  return { ws, we, planned, skipped, rested, done: ses.filter((s) => s.status === 'done').length, partial: ses.filter((s) => s.status === 'partial').length, sessions: ses, muscles, cardio };
 }
 export function prs() {
   const out = {};

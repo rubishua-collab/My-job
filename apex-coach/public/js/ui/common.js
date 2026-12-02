@@ -21,7 +21,7 @@ document.addEventListener('change', async (e) => {
 
 let sheetStack = [];
 export function sheet(title, body, opt = {}) {
-  const host = document.getElementById('sheets');
+  const host = document.getElementById('sheets'); const th = document.getElementById('toastHost'); if (th) th.innerHTML = '';
   const bg = document.createElement('div'); bg.className = 'sheetBg';
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${h(title)}"><div class="sh"><h2>${h(title)}</h2><button class="iconBtn" data-act="closeSheet" aria-label="סגירה">✕</button></div><div class="sb">${body}</div></div>`;
   bg.addEventListener('click', (e) => { if (e.target === bg && !opt.modal) closeSheet(); });
