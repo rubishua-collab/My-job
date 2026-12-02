@@ -107,7 +107,7 @@ export async function renderAccount(view, [id], q) {
 function header(ctx, extra = '') {
   const a = ctx.a;
   return `<div class="band"><div class="grow"><div class="eyebrow">${KINDS[a.kind]} · ${esc(weekday(a.date))}</div><h1>${esc(a.title || KINDS[a.kind])}</h1><div class="acctimes band-t" data-acctimes>${timesHTML(a._times)}</div></div>
-  <div class="row no-print">${App.can.finance ? `<a class="btn sm" href="#/acc/${a.id}?edit=1">עריכה</a>` : ''}${SaveCtl.button('id="hsave"')}<button class="btn sm" data-act="print">הדפסה</button>${(R.accountActions[a.kind] || []).concat(R.accountActions['*'] || []).map((x, i) => (!x.can || x.can(App, a)) ? `<button class="btn sm" data-xact="${i}">${esc(x.label)}</button>` : '').join('')}${extra}</div></div>
+  <div class="row no-print">${App.can.finance ? `<a class="btn sm" href="#/acc/${a.id}?edit=1">עריכה</a>` : ''}${SaveCtl.button('id="hsave"')}${a.kind === 'work' && App.can.finance ? '<span class="pr-add"><button class="btn sm" data-act="print">הדפסה</button><button class="btn sm" type="button" id="addcl" aria-label="הוספה של לקוח לאיסוף של היום">＋ הוספה של לקוח</button></span>' : '<button class="btn sm" data-act="print">הדפסה</button>'}${(R.accountActions[a.kind] || []).concat(R.accountActions['*'] || []).map((x, i) => (!x.can || x.can(App, a)) ? `<button class="btn sm" data-xact="${i}">${esc(x.label)}</button>` : '').join('')}${extra}</div></div>
   <div class="daybar no-print"><button class="btn ghost sm" id="dprev">‹ יום קודם</button><button class="btn ghost sm" id="dnext">יום הבא ›</button>${App.can.finance ? `<span class="grow"></span><button class="btn sm" id="dnew">פתיחת יום חדש</button><button class="btn danger sm" id="dclear">ניקוי הדף הנוכחי</button>` : ''}</div>`;
 }
 
@@ -217,6 +217,7 @@ function bind(ctx) {
   $$('[data-mark]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); quickMark(ctx, b); });
   $$('[data-mkretry]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); const m = ctx.mk?.get(b.dataset.mkretry); if (m) runMark(ctx, b.dataset.mkretry, m.s, m.reason, m.opId); });
   $$('[data-mkx]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); ctx.mk?.delete(b.dataset.mkx); redraw(ctx); });
+  const acb = $('#addcl', view); if (acb) acb.onclick = () => addClientSheet(ctx);
   $$('[data-delent]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); delEntrySheet(ctx, b.dataset.delent); });
   $$('[data-rhist]', view).forEach(b => b.onclick = async (ev) => { ev.stopPropagation(); const e = (ctx.a.entries || []).find(x => x._k === b.dataset.rhist); const m = await import('./features/coll-watch.js'); m.rowHistory(ctx.a.id, b.dataset.rhist, e ? e.n : ''); });
   $$('[data-consd]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); openConsDetail((ctx.a.records || []).find(r => r._k === b.dataset.consd)); });
@@ -446,6 +447,46 @@ function anchorApply(ctx, A) {
   if (!el) for (const k of A.next) { el = q(k); if (el) break; }
   if (!el) { for (const k of A.prev) { const p = q(k); if (p) { const d = p.getBoundingClientRect().bottom - A.top; if (Math.abs(d) > 0.5) window.scrollBy(0, d); return; } } return; }
   const d = el.getBoundingClientRect().top - A.top; if (Math.abs(d) > 0.5) window.scrollBy(0, d);
+}
+// ---- ״הוספה של לקוח״: טופס קצר באותו מסך — נשמר מיד כשורה ״ממתין״ אצל הגובה שנבחר, בתאריך של הרשימה ----
+function addClientSheet(ctx) {
+  const a = ctx.a, opId = uid(); let busy = false, found = [];
+  const s = openSheet(`<div class="hd"><div><h2>הוספה של לקוח</h2><div class="small muted">לאיסוף של ${esc(weekday(a.date))} ${dmy(a.date)}</div></div><button class="x" data-close aria-label="סגירה">×</button></div>
+    <form id="acf" novalidate>
+      <label class="f">גובה <span class="neg">*</span><select class="in" id="ac-c" required><option value="">בחר גובה…</option></select></label>
+      <label class="f">חיפוש לקוח קיים (שם או טלפון)<input class="in" id="ac-q" type="search" autocomplete="off" placeholder="למשל: אבי או 050"></label>
+      <div class="list" id="ac-found" hidden></div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">
+        <label class="f">שם הלקוח <span class="neg">*</span><input class="in" id="ac-n" required autocomplete="off"></label>
+        <label class="f">סכום מתוכנן לאיסוף (₪) <span class="neg">*</span><input class="in num" id="ac-a" inputmode="decimal" required autocomplete="off"></label>
+        <label class="f">טלפון<input class="in num" id="ac-p" type="tel" inputmode="tel" autocomplete="off"></label>
+        <label class="f">שעת איסוף<input class="in num" id="ac-t" type="time"></label>
+      </div>
+      <label class="f">הערה<input class="in" id="ac-nt" autocomplete="off"></label>
+      <div id="ac-err"></div>
+      <button class="btn xl" type="submit" id="ac-ok" style="width:100%">הוסף לאיסוף היומי</button>
+    </form>`);
+  const sel = $('#ac-c', s.el);
+  activeColls().then(L => { const all = [...new Set(L.concat(ctx.coll ? [ctx.coll] : []))]; sel.innerHTML = '<option value="">בחר גובה…</option>' + all.map(c => `<option ${ctx.coll && collKey(c) === collKey(ctx.coll) ? 'selected' : ''}>${esc(c)}</option>`).join(''); }).catch(() => {});
+  // חיפוש לקוח קיים — ממלא שם וטלפון
+  let qt; $('#ac-q', s.el).oninput = (e) => { clearTimeout(qt); const q = e.target.value.trim(); const box = $('#ac-found', s.el); if (q.length < 2) { box.hidden = true; return; }
+    qt = setTimeout(async () => { try { found = (await get('/api/search?q=' + encodeURIComponent(q))).slice(0, 6); } catch { found = []; }
+      box.hidden = !found.length; box.innerHTML = found.map((c, i) => `<button type="button" class="li noc link" data-acpick="${i}" style="text-align:start;width:100%"><div class="t">${esc(c.name)}</div><div class="m"><span>${esc((c.phones || []).map(fmtPhone).join(' · ') || 'אין טלפון')}</span>${(c.collectors || []).length ? `<span>${esc(c.collectors.join(', '))}</span>` : ''}</div></button>`).join(''); }, 250); };
+  $('#ac-found', s.el).onclick = (e) => { const b = e.target.closest('[data-acpick]'); if (!b) return; const c = found[+b.dataset.acpick]; $('#ac-n', s.el).value = c.name; $('#ac-p', s.el).value = (c.phones || [])[0] ? fmtPhone(c.phones[0]) : ''; $('#ac-found', s.el).hidden = true; $('#ac-a', s.el).focus(); };
+  $('#acf', s.el).onsubmit = async (ev) => {
+    ev.preventDefault(); if (busy) return; // לחיצה כפולה — שורה אחת
+    const v = (id) => $('#' + id, s.el).value.trim(), body = { c: sel.value, n: v('ac-n'), a: v('ac-a'), p: v('ac-p'), t: v('ac-t'), nt: v('ac-nt'), opId };
+    const err = !body.c ? 'בחר גובה' : !body.n ? 'כתוב את שם הלקוח' : !(num(body.a) > 0) ? 'כתוב סכום מתוכנן לאיסוף' : '';
+    if (err) { $('#ac-err', s.el).innerHTML = `<div class="note err" role="alert">${esc(err)}</div>`; return; }
+    busy = true; const b = $('#ac-ok', s.el); b.disabled = true; b.textContent = 'שומר…'; SaveCtl.saving();
+    try {
+      const r = await save('POST', `/api/accounts/${a.id}/add-entry`, body, { queue: false, label: 'הוספת לקוח לאיסוף' });
+      if (!(ctx.a.entries || []).some(x => x._k === r.entry._k)) ctx.a.entries = (ctx.a.entries || []).concat([r.entry]);
+      if (r.version > ctx.a._version) ctx.a._version = r.version;
+      s.close(); redraw(ctx); SaveCtl.saved(); toast(`${r.entry.n} נוסף לאיסוף של ${r.entry.c} ✓`);
+    } catch (x) { busy = false; b.disabled = false; b.textContent = 'הוסף לאיסוף היומי'; SaveCtl.failed(); $('#ac-err', s.el).innerHTML = `<div class="note err" role="alert">לא נשמר — ${esc(x.network ? 'אין קליטה. לחץ שוב — לא יירשם פעמיים.' : x.message)}</div>`; }
+  };
+  setTimeout(() => { const i = $(ctx.coll ? '#ac-q' : '#ac-c', s.el); if (i) i.focus(); }, 50);
 }
 function redraw(ctx) {
   const A = anchorCapture(ctx); draw(ctx); anchorApply(ctx, A);

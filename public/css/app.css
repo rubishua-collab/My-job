@@ -329,3 +329,6 @@ tr.exp-row td{background:color-mix(in srgb,var(--warn-bg,#fff1d6) 55%,transparen
 .wnotes{grid-column:2;display:flex;flex-direction:column;gap:2px;margin:2px 0}
 .wnote{white-space:pre-line;font-size:14px;line-height:1.4;color:var(--ink,#16223a);background:color-mix(in srgb,var(--warn-bg,#fff1d6) 70%,transparent);border-inline-start:3px solid var(--gold,#b8913f);padding:3px 8px;border-radius:6px;overflow-wrap:anywhere}
 .edta{min-width:140px;min-height:40px;resize:vertical;white-space:pre-wrap}
+
+/* ״הדפסה״ ו״הוספה של לקוח״ — תמיד צמודים, גם כשהכפתורים בכותרת נשברים לשורה נוספת בנייד */
+.pr-add{display:inline-flex;gap:inherit;gap:6px;flex-wrap:nowrap}
