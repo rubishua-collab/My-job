@@ -1,9 +1,9 @@
 // עובד ברקע: האפליקציה נפתחת גם בלי קליטה. בקשות API לא נשמרות במטמון.
-const V = 'apex-v2';
+const V = 'apex-v3';
 const SHELL = ['/', '/index.html', '/css/app.css', '/manifest.webmanifest', '/icon.svg',
   '/js/app.js', '/js/db.js', '/js/store.js', '/js/ui/common.js', '/js/ui/onboarding.js', '/js/ui/today.js', '/js/ui/workout.js',
   '/js/ui/planview.js', '/js/ui/library.js', '/js/ui/progress.js', '/js/ui/settings.js', '/js/ui/anim.js',
-  '/js/engine/util.js', '/js/engine/exercises.js', '/js/engine/plan.js', '/js/engine/progression.js', '/js/engine/sources.js', '/js/engine/coach.js'];
+  '/js/engine/util.js', '/js/engine/exercises.js', '/js/engine/plan.js', '/js/engine/progression.js', '/js/engine/sources.js', '/js/engine/coach.js', '/js/ui/coach.js'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(V).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== V).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

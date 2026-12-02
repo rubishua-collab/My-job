@@ -51,7 +51,7 @@ const coachHits = new Map();
 function coachAllowed(uid) { const now = Date.now(); const a = (coachHits.get(uid) || []).filter((t) => now - t < 3600e3); if (a.length >= 30) return false; a.push(now); coachHits.set(uid, a); return true; }
 const coachEnabled = () => !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 let anthropic = null;
-async function claudeAnswer(question, context) {
+async function claudeAnswer(question, context, turns) {
   if (!anthropic) { const { default: Anthropic } = await import('@anthropic-ai/sdk'); anthropic = new Anthropic(); }
   const system = `אתה המאמן בתוך אפליקציית אימוני כוח בשם APEX Coach. ענה בעברית פשוטה, בקצרה (עד 120 מילים), בלשון ניטרלית מגדרית.
 השתמש רק בנתונים שבהקשר (פרופיל, תוכנית, יומן ביצועים). אם חסר מידע — אמור זאת. אל תמציא ביצועים.
@@ -60,7 +60,9 @@ async function claudeAnswer(question, context) {
   const resp = await anthropic.beta.messages.create({
     model: 'claude-opus-5-5', max_tokens: 4000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
     output_config: { effort: 'low' }, system,
-    messages: [{ role: 'user', content: `הקשר (JSON):\n${JSON.stringify(context).slice(0, 60000)}\n\nשאלה: ${String(question).slice(0, 1000)}` }],
+    messages: Array.isArray(turns) && turns.length
+      ? turns.slice(-24).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content).slice(0, 80000) }))
+      : [{ role: 'user', content: `הקשר (JSON):\n${JSON.stringify(context).slice(0, 60000)}\n\nשאלה: ${String(question).slice(0, 1000)}` }],
   });
   if (resp.stop_reason === 'refusal') return null;
   return resp.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
@@ -114,8 +116,8 @@ async function handleApi(req, res, url) {
   if (p === '/api/coach' && req.method === 'POST') {
     if (!coachEnabled()) return send(res, 503, { available: false });
     if (!coachAllowed(uid)) return send(res, 429, { error: 'rate' });
-    const { question, context } = await readJSON(req, 3e5);
-    try { const answer = await claudeAnswer(question, context); return send(res, 200, { answer }); }
+    const { question, context, messages } = await readJSON(req, 3e5);
+    try { const answer = await claudeAnswer(question, context, messages); return send(res, 200, { answer }); }
     catch (e) { console.error('coach', e.status || '', e.message); return send(res, 502, { error: 'coach failed' }); }
   }
   return send(res, 404, { error: 'not found' });

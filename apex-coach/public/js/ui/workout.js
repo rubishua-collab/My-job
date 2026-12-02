@@ -44,6 +44,7 @@ function stepFor(ex, ses) {
   return { barbell: lb ? 5 * LB : inc.barbell, machine: lb ? 10 * LB : inc.machine, cable: lb ? 5 * LB : inc.cable, assisted: lb ? 10 * LB : inc.assisted, bodyweight: lb ? 5 * LB : 2.5, timed: lb ? 5 * LB : 2.5 }[ex.load] || 2.5;
 }
 function prefill(ses, it) {
+  const kept = storedEntry(ses, it); if (kept) { const { sid, ...e } = kept; void sid; return e; }
   const ex = EX[it.exId]; const logged = setsOfSession(ses.id).filter((s) => s.exKey === it.key && s.exId === it.exId);
   const lastLogged = logged[logged.length - 1];
   const e = { exKey: it.key, exId: it.exId, type: 'work', weight: null, reps: it.repMin, seconds: it.repMin, assist: null, added: 0, band: '' };
@@ -69,6 +70,7 @@ export function renderWorkout(ses) {
   const t = getTimer();
   const workDone = (it) => sets.filter((s) => s.exKey === it.key && s.type !== 'warmup').length;
   return `<div class="wkHead"><div class="row"><div class="grow"><b>${h(ses.name)}</b><div class="small muted">⏱ <span id="elapsed">${fmtClock((Date.now() - ses.startedAt) / 1000)}</span> · ${ses.exercises.filter((it) => workDone(it) >= it.sets).length}/${ses.exercises.length} תרגילים</div></div>
+    <button class="btn sm ghost" data-act="leaveWorkout" aria-label="למסך הבית, האימון נשמר">בית</button>
     <button class="btn sm" data-act="undo" ${canUndo() ? '' : 'disabled'} aria-label="ביטול הפעולה האחרונה">↶ בטל</button>
     <button class="btn sm pri" data-act="finishOpen">סיום</button></div>
     ${t ? `<div class="timer ${t.kind === 'trans' ? 'trans' : ''}" id="timerBox"><div class="grow"><div class="small" id="timerLbl">${t.kind === 'trans' ? 'מעבר לתרגיל הבא' : 'מנוחה'}${t.label ? ' · ' + h(t.label) : ''}</div><div class="clock" id="clock">${fmtClock(Math.max(0, (t.endAt - Date.now()) / 1000))}</div></div>
@@ -149,8 +151,12 @@ const readInputs = () => {
   const field = ex.load === 'assisted' ? 'assist' : ['bodyweight', 'timed'].includes(ex.load) ? 'added' : ex.load === 'band' ? null : 'weight';
   if (w && field) e[field] = w.value === '' ? null : fromUnit(w.value, units());
   if (r) e[ex.load === 'timed' ? 'seconds' : 'reps'] = r.value === '' ? null : Math.max(0, Math.round(Number(r.value)));
+  saveEntry(ses);
   return { ses, it, ex, e, field };
 };
+// ערכים שהוקלדו ועוד לא נשמרו כסט — נשמרים מקומית, כדי לשרוד פתיחת צ׳אט, מעבר מסך או רענון
+function saveEntry(ses) { try { localStorage.setItem('apexEntry', JSON.stringify({ sid: ses.id, ...UI.entry })); } catch { /* מצב פרטי */ } }
+function storedEntry(ses, it) { try { const e = JSON.parse(localStorage.getItem('apexEntry') || 'null'); return e && e.sid === ses.id && e.exKey === it.key && e.exId === it.exId ? e : null; } catch { return null; } }
 ACT.inW = () => readInputs();
 ACT.inR = () => readInputs();
 ACT.inBand = (el) => { UI.entry.band = el.value; };
@@ -177,6 +183,7 @@ ACT.saveSet = async (el) => {
   el.disabled = true;
   const data = { type: e.type, weight: field === 'weight' ? e.weight : null, assist: field === 'assist' ? e.assist ?? 0 : null, added: field === 'added' ? e.added || 0 : null, band: e.band || null, reps: repK === 'reps' ? e.reps : null, seconds: repK === 'seconds' ? e.seconds : null };
   const s = await addSet(ses, it.key, data);
+  try { localStorage.removeItem('apexEntry'); } catch { /* */ }
   if (!s) { el.disabled = false; return; }
   const work = setsOfSession(ses.id).filter((x) => x.exKey === it.key && x.type !== 'warmup').length;
   if (s.type === 'warmup') { UI.entry.type = work ? 'work' : 'warmup'; }
@@ -190,6 +197,7 @@ ACT.saveSet = async (el) => {
   toast(`נשמר: ${setText(ex.id, s)}`, { undo: async () => { await undo(); UI.rirFor = null; } });
   UI.rerender();
 };
+ACT.leaveWorkout = () => { readInputs(); UI.inWorkout = false; UI.rerender(); window.scrollTo(0, 0); };
 ACT.undo = async () => { const m = await undo(); UI.rirFor = null; UI.entry = null; if (m) toast(m); UI.rerender(); };
 ACT.timerAdd = () => { const t = getTimer(); if (!t) return; t.endAt = Math.max(t.endAt, Date.now()) + 30000; t.alerted = false; setTimer(t); UI.rerender(); };
 ACT.timerStop = () => { setTimer(null); UI.rerender(); };
@@ -302,7 +310,7 @@ ACT.finishOpen = () => {
     b.disabled = true;
     await finishSession(ses, { status: b.dataset.st, fatigue });
     if (ses.cardioMin) await updateSession(ses, { cardioDone: cardio });
-    setTimer(null); UI.entry = null; UI.rirFor = null; closeSheet(); UI.rerender(); window.scrollTo(0, 0);
+    setTimer(null); UI.entry = null; UI.rirFor = null; UI.inWorkout = false; closeSheet(); UI.rerender(); window.scrollTo(0, 0);
     showSummary(ses.id);
   };
 };
@@ -335,3 +343,36 @@ export function showSummary(sid) {
 }
 ACT.showSummary = (el) => showSummary(el.dataset.id);
 void planAt; void today;
+
+// ---------- מה המאמן צריך לדעת על האימון הפתוח ----------
+export function liveWorkout() {
+  const ses = cur(); if (!ses) return null;
+  const it = ses.exercises.find((e) => e.key === ses.focus) || ses.exercises[0]; if (!it) return { ses };
+  if (UI.inWorkout && document.getElementById('inR')) readInputs();
+  const ex = EX[it.exId]; const sets = setsOfSession(ses.id);
+  const mine = sets.filter((x) => x.exKey === it.key && x.exId === it.exId);
+  const t = getTimer();
+  return { ses, it, ex, sets: mine, allSets: sets, entry: UI.entry && UI.entry.exKey === it.key ? UI.entry : prefill(ses, it),
+    setNumber: Math.min(mine.filter((x) => x.type !== 'warmup').length + 1, it.sets), timer: t ? { kind: t.kind, secondsLeft: Math.round((t.endAt - Date.now()) / 1000) } : null,
+    last: exposures(it.exId, ses.id)[0] || null, rec: recommendationFor(it, ses.loc, ses.id),
+    swaps: swapCandidates(it, S.profile, eqFor(ses.loc), ses.exercises.map((e) => e.exId)).slice(0, 6) };
+}
+// עדכון ערכי הסט הקרוב (אחרי ״אשר שינוי״) — לא נשמר כסט עד שלוחצים ״שמור סט״
+export function applyEntry({ load, reps }) {
+  const ses = cur(); const it = ses.exercises.find((e) => e.key === ses.focus); const ex = EX[it.exId];
+  if (!UI.entry || UI.entry.exKey !== it.key) UI.entry = prefill(ses, it);
+  const field = ex.load === 'assisted' ? 'assist' : ['bodyweight', 'timed'].includes(ex.load) ? 'added' : ex.load === 'band' ? null : 'weight';
+  if (field && load != null) UI.entry[field] = load;
+  if (reps != null) UI.entry[ex.load === 'timed' ? 'seconds' : 'reps'] = reps;
+  saveEntry(ses);
+  // גם השדות שעל המסך — כדי שקריאה הבאה שלהם לא תחזיר את הערך הישן
+  const w = document.getElementById('inW'); const r = document.getElementById('inR');
+  if (w && field && load != null) w.value = toUnit(load, units());
+  if (r && reps != null) r.value = reps;
+}
+export async function swapToday(exId) {
+  const ses = cur(); const it = ses.exercises.find((e) => e.key === ses.focus);
+  const before = structuredClone(ses.exercises);
+  Object.assign(it, { swappedFrom: it.swappedFrom || it.exId, exId });
+  await updateSession(ses, { exercises: ses.exercises }); pushUndo({ type: 'swap', ses, before }); UI.entry = null;
+}

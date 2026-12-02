@@ -116,7 +116,7 @@ export function renderOnboarding() {
   const okNext = (!st.ok || st.ok(p)) && !(st.id === 'exp' && p.age && p.age < 18);
   return `<div class="top"><h1><b>APEX</b> Coach AI</h1>${UI.obMode === 'edit' ? '<button class="btn sm" data-act="obCancel">ביטול עריכה</button>' : `<button class="btn sm ghost" data-act="obSaveLater">שמור והמשך מאוחר יותר</button>`}</div>
   <div class="progressBar" aria-label="התקדמות בשאלון"><i style="width:${pct}%"></i></div>
-  ${i === 0 && UI.obMode !== 'edit' ? '<p class="muted">כמה שאלות קצרות, ונבנה תוכנית שמתאימה לזמן, לציוד ולמטרה שלך. אפשר לחזור אחורה בכל שלב.</p>' : ''}
+  ${UI.obNote && i === 0 ? `<div class="note info">${h(UI.obNote)}</div>` : ''}${i === 0 && UI.obMode !== 'edit' ? '<p class="muted">כמה שאלות קצרות, ונבנה תוכנית שמתאימה לזמן, לציוד ולמטרה שלך. אפשר לחזור אחורה בכל שלב.</p>' : ''}
   <h2>${h(st.title)}</h2>
   <div>${st.body(p)}</div>
   ${isRes ? '' : `<div class="obFoot">${i > 0 ? '<button class="btn" data-act="obBack">→ חזרה</button>' : ''}

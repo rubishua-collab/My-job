@@ -149,7 +149,7 @@ async function logSet(p, weight, reps) {
     let rows = await p.locator('.exCard.focus .setRow').count(); assert.equal(rows, 2, 'two sets after double tap');
     assert.match(await p.innerText('#syncDot'), /בלי חיבור/);
     await p.close();
-    const p3 = await newPage(c2, SUNDAY); await p3.goto(URL + '/'); await p3.waitForSelector('[data-act=saveSet]');
+    const p3 = await newPage(c2, SUNDAY); await p3.goto(URL + '/'); await p3.locator('[data-act=resumeWorkout]').click(); await p3.waitForSelector('[data-act=saveSet]');
     assert.equal(await p3.locator('.exCard.focus .hd b').innerText(), swapped);
     rows = await p3.locator('.exCard.focus .setRow').count(); assert.equal(rows, 2);
     await p3.screenshot({ path: path.join(SHOTS, '4-offline-reopen.png') });
@@ -165,7 +165,7 @@ async function logSet(p, weight, reps) {
     await p3.locator('[data-act=finishOpen]').click(); assert.match(await p3.innerText('.sheet'), /לא בוצעו/);
     await p3.locator('[data-act=finDo][data-st=partial]').click(); await p3.waitForSelector('text=מה כדאי לעשות בפעם הבאה');
     await p3.locator('.sheet [data-act=closeSheet]').first().click();
-    assert.match(await p3.innerText('#app'), /נסגר כאימון חלקי/);
+    assert.match(await p3.innerText('#lastDone'), /הושלם חלקית/);
     await p3.close();
   });
 
@@ -201,15 +201,12 @@ async function logSet(p, weight, reps) {
     await p.screenshot({ path: path.join(SHOTS, 'library-demo.png') });
     assert.deepEqual(p.errs, []);
   });
-  await step('מאמן: שאלות בעברית משתמשות בנתונים, ושינוי מוצג לאישור', async () => {
+  await step('מאמן בלי חיבור ל-AI: חלון השיחה נפתח מכל מסך ועונה בתשובה בסיסית מהנתונים', async () => {
     const p = await newPage(c2, '2026-12-02'); await p.goto(URL + '/'); await p.waitForSelector('nav');
-    await p.locator('nav [data-tab=progress]').click();
-    await btn(p, 'איך אספיק היום בחצי שעה?').click(); await p.waitForSelector('.msg.bot');
-    assert.match(await p.locator('.msg.bot').last().innerText(), /ב־30 דקות/);
-    await btn(p, 'לראות את השינוי ולאשר').click(); assert.match(await p.innerText('.sheet'), /נשאר:/);
-    await p.locator('.sheet [data-act=closeSheet]').first().click();
-    await btn(p, 'למה בחרת לי את התרגיל הזה?').click(); await p.waitForTimeout(100);
-    assert.match(await p.locator('.msg.bot').last().innerText(), /ממלא בתוכנית את התפקיד/);
+    for (const tab of ['today', 'plan', 'progress']) { await p.locator(`nav [data-tab=${tab}]`).click(); assert.ok(await p.locator('#coachFab').isVisible(), tab); }
+    await p.locator('#coachFab').click(); await p.locator('#chatIn').fill('איך אספיק היום בחצי שעה?'); await p.locator('[data-act=chatSend]').click();
+    await p.waitForFunction(() => /30 דקות|אין אימון/.test(document.querySelector('#chatLog .msg.bot:last-child')?.innerText || ''));
+    assert.match(await p.locator('#chatLog').innerText(), /תשובה בסיסית/);
   });
   await c2.close();
 
@@ -258,7 +255,7 @@ async function logSet(p, weight, reps) {
       assert.deepEqual(await exNames(p, WED), before, 'same workout on Wednesday');
       await p.locator('nav [data-tab=plan]').click(); assert.match(await dayBtn(p, WED).innerText(), /תחתון B/);
       await p.reload(); await p.waitForSelector('#weekGrid'); await p.locator('nav [data-tab=today]').click();
-      assert.match(await dayBtn(p, WED).innerText(), /תחתון B/); assert.match(await p.innerText('#app'), /בוצע ונשמר/);
+      assert.match(await dayBtn(p, WED).innerText(), /תחתון B/); assert.match(await p.innerText('#app'), /האימון האחרון שהושלם/);
       assert.equal(await planned(p, WED), 'פלג גוף תחתון B'); assert.equal(await planned(p, THU), null);
       if (scope === 'week') { assert.equal(await planned(p, '2026-12-10'), 'פלג גוף תחתון B'); assert.equal(await planned(p, '2026-12-09'), null); }
       else { assert.equal(await planned(p, '2026-12-09'), 'פלג גוף תחתון B'); assert.equal(await planned(p, '2026-12-10'), null); assert.match(await p.locator('nav [data-tab=plan]').click().then(() => p.innerText('#app')), /הימים הקבועים: .*רביעי \(פלג גוף תחתון B\)/); await p.locator('nav [data-tab=today]').click(); }

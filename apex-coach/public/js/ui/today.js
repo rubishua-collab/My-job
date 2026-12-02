@@ -1,6 +1,6 @@
 // מסך ״האימון שלי היום״: מה עושים היום, מה בוצע בפעם הקודמת, והתאמות למצבים שקורים בחיים.
 import { S, today, plannedFor, planAt, activeSession, sessionsOn, missedThisWeek, freeDaysForMove, skipDay, moveDay, clearOverride, exposures, targetFor,
-  startSession, eqFor, fatigueCheck, setKV, setsOfSession, deloadOn, weekStats, doneSessions, weekBoard, rescheduleThisWeek, rescheduleForever } from '../store.js';
+  startSession, eqFor, fatigueCheck, setKV, setsOfSession, deloadOn, weekStats, doneSessions, weekBoard, rescheduleThisWeek, rescheduleForever, lastCompleted, updateSession } from '../store.js';
 import { ACT, UI, h, sheet, closeSheet, toast, whyBtn, confirmChanges, setText, restText, effortText, units } from './common.js';
 import { EX, MUSCLES } from '../engine/exercises.js';
 import { shortenTemplate, adaptToEquipment, templateMinutes, itemSeconds, WARMUP_SEC } from '../engine/plan.js';
@@ -9,10 +9,14 @@ import { renderWorkout } from './workout.js';
 
 export function renderToday() {
   const act = activeSession();
-  if (act) return renderWorkout(act);
+  if (act && UI.inWorkout) return renderWorkout(act);
   const d = today(); const p = plannedFor(d); const out = [];
   const doneToday = sessionsOn(d).filter((s) => s.status !== 'active');
   out.push(`<p class="muted small" style="margin:0">${fmtDate(d)}</p>`);
+  // מאיפה ממשיכים: האימון האחרון שהושלם, ומתחתיו האימון הבא (או ״המשך אימון״)
+  const last = lastCompleted();
+  if (last) out.push(lastCard(last));
+  if (act) { out.push(continueCard(act)); out.push(weekStrip(d)); return out.join(''); }
   // אימון שפוספס
   for (const m of missedThisWeek(d)) {
     out.push(`<div class="card"><h3>פספסת את ״${h(m.template.name)}״ ב${fmtDate(m.date)}</h3>
@@ -24,12 +28,6 @@ export function renderToday() {
   const dl = deloadOn(d);
   if (dl) out.push(`<div class="note info">שבוע הורדת עומס עד ${fmtDate(dl.end)} (${{ volume: 'נפח מופחת', light: 'משקלים קלים יותר', rest: 'שבוע מנוחה' }[dl.mode]}). אחריו חוזרים לתוכנית עם אותם משקלים מלפני ההורדה. <button class="why" data-act="deloadEnd">לסיים עכשיו</button></div>`);
 
-  if (doneToday.length) {
-    const s = doneToday[doneToday.length - 1]; const sets = setsOfSession(s.id).filter((x) => x.type !== 'warmup');
-    out.push(`<div class="card"><span class="pill ok">בוצע ונשמר</span><h2 style="margin-top:6px">${h(s.name)}</h2><p class="small muted">${s.status === 'partial' ? 'נסגר כאימון חלקי · ' : ''}${sets.length} סטים · ${fmtMin((s.endedAt - s.startedAt) / 1000)} דקות</p>
-      ${s.status === 'partial' ? '<button class="btn sm" data-act="resumeSes" data-id="' + s.id + '">להמשיך מאותה נקודה</button>' : ''}
-      <button class="btn sm" data-act="showSummary" data-id="${s.id}">מה בפעם הבאה?</button></div>`);
-  }
   if (!p || ['skipped', 'movedOut', 'deloadRest'].includes(p.status)) {
     const next = nextPlanned(d);
     out.push(`<div class="card"><h2>היום יום מנוחה</h2><p class="muted">${p && p.status === 'skipped' ? 'האימון של היום סומן כדילוג. ' : ''}${p && p.status === 'movedOut' ? (p.to ? `האימון של היום הוזז ל${fmtDate(p.to)}. ` : 'האימון של היום הוזז. ') : ''}${p && p.status === 'deloadRest' ? 'שבוע מנוחה. ' : ''}${next ? `האימון הבא: ${h(next.p.template.name)} ב${fmtDate(next.date)}.` : ''}</p>
@@ -38,7 +36,7 @@ export function renderToday() {
     out.push(weekStrip(d));
     return out.join('');
   }
-  if (doneToday.length) { out.push(weekStrip(d)); return out.join(''); }
+  if (doneToday.length) { const nx = nextPlanned(d); if (nx) out.push(nextCard(nx)); out.push(weekStrip(d)); return out.join(''); }
   const t = p.template; const loc = UI.todayLoc || t.loc;
   const view = todayItems(t, loc);
   out.push(`<div class="card"><p class="small muted" style="margin:0">האימון שלי היום${p.status === 'movedIn' ? ` · הוזז מ${fmtDate(p.from)}` : ''}${dl ? ' · שבוע הורדת עומס' : ''}</p>
@@ -59,6 +57,30 @@ export function renderToday() {
   out.push(weekStrip(d));
   return out.join('');
 }
+function lastCard(s) {
+  const sets = setsOfSession(s.id).filter((x) => x.type !== 'warmup');
+  const exs = (s.exercises || []).filter((e) => !e.skipped).length;
+  return `<div class="card" id="lastDone"><div class="row between"><span class="small muted">האימון האחרון שהושלם</span><span class="pill ${s.status === 'done' ? 'ok' : 'warn'}">${s.status === 'done' ? 'הושלם' : 'הושלם חלקית'}</span></div>
+    <h2 style="margin:4px 0">${h(s.name)}</h2><p class="small muted" style="margin:0 0 8px">${fmtDate(s.date)} · ${exs} תרגילים · ${sets.length} סטים${s.endedAt ? ` · ${fmtMin((s.endedAt - s.startedAt) / 1000)} דק׳` : ''}</p>
+    <div class="row wrap"><button class="btn sm" data-act="sesView" data-id="${s.id}">צפה בביצועים</button><button class="btn sm ghost" data-act="showSummary" data-id="${s.id}">מה בפעם הבאה?</button>${s.status === 'partial' && s.date === today() && !activeSession() ? `<button class="btn sm ghost" data-act="resumeSes" data-id="${s.id}">להמשיך מאותה נקודה</button>` : ''}</div></div>`;
+}
+function continueCard(ses) {
+  const sets = setsOfSession(ses.id); const it = ses.exercises.find((e) => e.key === ses.focus) || ses.exercises[0];
+  const n = it ? sets.filter((x) => x.exKey === it.key && x.type !== 'warmup').length : 0;
+  return `<div class="card" style="border:2px solid var(--acc)"><p class="small muted" style="margin:0">האימון הבא · כבר התחלת</p><h2 style="margin:2px 0">${h(ses.name)}</h2>
+    <p class="small" style="margin:0 0 10px">${it ? `עצרת ב: <b>${h(EX[it.exId].he)}</b> · סט ${Math.min(n + 1, it.sets)} מתוך ${it.sets}${n >= it.sets ? ' (התרגיל הושלם)' : ''}` : ''} · ${sets.filter((x) => x.type !== 'warmup').length} סטים נשמרו</p>
+    <button class="btn pri big" data-act="resumeWorkout">המשך אימון</button></div>`;
+}
+function nextCard(nx) {
+  return `<div class="card"><p class="small muted" style="margin:0">האימון הבא בתוכנית</p><h2 style="margin:2px 0">${h(nx.p.template.name)}</h2><p class="small muted" style="margin:0 0 8px">${fmtDate(nx.date)} · כ־${templateMinutes(nx.p.template)} דקות</p><button class="btn sm" data-act="dayOpen" data-date="${nx.date}">לפרטי האימון</button></div>`;
+}
+ACT.resumeWorkout = () => { UI.inWorkout = true; UI.entry = null; UI.rerender(); window.scrollTo(0, 0); };
+ACT.sesView = (el) => {
+  const s = S.sessions.find((x) => x.id === el.dataset.id); const sets = setsOfSession(s.id);
+  const body = (s.exercises || []).map((it) => { const ss = sets.filter((x) => x.exKey === it.key); const ex = EX[it.exId];
+    return `<div class="exRow"><div class="grow"><b>${h(ex.he)}</b>${it.skipped ? ' <span class="pill warn">לא בוצע</span>' : ''}<div class="small">${ss.length ? ss.map((x) => (x.type === 'warmup' ? 'חימום ' : '') + setText(ex.id, x) + (x.rir != null && x.rir !== 'unsure' ? ` (${x.rir} ברזרבה)` : '')).join(' · ') : '—'}</div></div></div>`; }).join('');
+  sheet(`${fmtDate(s.date)} · ${s.name}`, `<p class="muted">${s.status === 'done' ? 'הושלם' : s.status === 'partial' ? 'הושלם חלקית' : 'בתהליך'}${s.endedAt ? ` · ${fmtMin((s.endedAt - s.startedAt) / 1000)} דקות` : ''}${s.fatigue ? ` · עייפות ${s.fatigue}/5` : ''}${s.cardioDone ? ` · אירובי ${s.cardioDone} דק׳` : ''}</p><div class="card">${body}</div>`);
+};
 function cardioName() { return { walk: 'הליכה מהירה', bike: 'אופניים', run: 'ריצה קלה', row: 'חתירה', elliptical: 'אליפטיקל', none: 'אירובי לבחירה' }[S.profile.cardioType || 'none']; }
 function nextPlanned(d) { for (let i = 1; i <= 14; i++) { const x = addDays(d, i); const p = plannedFor(x); if (p && ['planned', 'movedIn'].includes(p.status)) return { date: x, p }; } return null; }
 
@@ -107,12 +129,12 @@ ACT.startWorkout = async (el) => {
   const d = today(); const p = plannedFor(d); const t = p.template; const loc = UI.todayLoc || t.loc;
   const v = todayItems(t, loc);
   await startSession({ date: d, templateId: p.templateId, items: v.items, loc, shortMinutes: UI.todayShort || null, label: UI.todayShort ? `מקוצר ל־${UI.todayShort} דק׳` : loc !== t.loc ? (loc === 'home' ? 'בבית' : 'בחדר כושר') : '', changes: v.changes });
-  UI.todayShort = null; UI.todayLoc = null; UI.rerender(); window.scrollTo(0, 0);
+  UI.todayShort = null; UI.todayLoc = null; UI.inWorkout = true; UI.rerender(); window.scrollTo(0, 0);
 };
 ACT.trainAnyway = () => {
   const plan = planAt(today());
   sheet('איזה אימון?', Object.values(plan.templates).map((t) => `<button class="opt" data-act="anyTpl" data-id="${t.id}"><b>${h(t.name)}</b><small>כ־${templateMinutes(t)} דקות</small></button>`).join(''));
-  ACT.anyTpl = async (el) => { closeSheet(); const t = plan.templates[el.dataset.id]; await startSession({ date: today(), templateId: t.id, items: t.items, loc: t.loc, label: 'אימון נוסף' }); UI.rerender(); };
+  ACT.anyTpl = async (el) => { closeSheet(); const t = plan.templates[el.dataset.id]; await startSession({ date: today(), templateId: t.id, items: t.items, loc: t.loc, label: 'אימון נוסף' }); UI.inWorkout = true; UI.rerender(); };
 };
 ACT.shortOpen = () => {
   const p = plannedFor(today()); const t = p.template;
@@ -146,7 +168,7 @@ ACT.missMove = (el) => moveSheet(el.dataset.date, 'להזיז את האימון 
 ACT.missSkip = async (el) => { await skipDay(el.dataset.date); UI.rerender(); toast('סומן כדילוג', { undo: () => clearOverride(el.dataset.date) }); };
 ACT.moveToday = () => moveSheet(today(), 'להזיז או לדלג על האימון של היום');
 ACT.undoOverride = async (el) => { await clearOverride(el.dataset.date); UI.rerender(); };
-ACT.resumeSes = async (el) => { const s = S.sessions.find((x) => x.id === el.dataset.id); s.status = 'active'; await (await import('../store.js')).updateSession(s, { status: 'active' }); UI.rerender(); };
+ACT.resumeSes = async (el) => { const s = S.sessions.find((x) => x.id === el.dataset.id); await updateSession(s, { status: 'active' }); UI.inWorkout = true; UI.rerender(); };
 ACT.deloadOpen = () => {
   const d = today(); const ws = weekStart(d); const start = d; const end = addDays(ws, 6);
   sheet('שבוע הורדת עומס', `<p class="muted">שבוע קל כדי להתאושש. כל ההיסטוריה נשמרת, ואחריו חוזרים לאותם משקלים ולאותה התקדמות. ${whyBtn('deload', 'מה ידוע על זה?')}</p>

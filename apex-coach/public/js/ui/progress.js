@@ -1,4 +1,5 @@
 // לשונית ״התקדמות״: התמדה, מגמה לכל תרגיל, שיאים (נמדד מול אומדן), סטים לכל שריר, אירובי, משקל גוף, סיכום שבועי ומאמן.
+import { setsOfSession } from '../store.js';
 import { S, today, weekStats, exposures, prs, bodyWeekly, addBody, setKV, planAt, moveDay, saveProfile, previewPlan, doneSessions } from '../store.js';
 import { ACT, UI, h, sheet, closeSheet, toast, whyBtn, confirmChanges, units, showWhy } from './common.js';
 import { EX, MUSCLES } from '../engine/exercises.js';
@@ -15,7 +16,9 @@ export function renderProgress() {
   if (!UI.progEx || !exIds.includes(UI.progEx)) UI.progEx = exIds[0];
   const pr = prs(); const u = units(); const U = unitLabel(u);
   const hideBody = S.settings.hideBody;
+  const hist = doneSessions().sort((a, b) => b.startedAt - a.startedAt);
   return `<h2 style="margin:4px 0 8px">ההתקדמות שלי</h2>
+  <div class="card" id="history"><h3>היסטוריית אימונים</h3>${hist.length ? hist.slice(0, UI.histAll ? 500 : 8).map((x) => `<button class="opt" data-act="sesView" data-id="${x.id}" style="margin:6px 0"><b>${fmtDate(x.date)} · ${h(x.name)}</b><small>${x.status === 'done' ? 'הושלם' : 'הושלם חלקית'} · ${setsOfSession(x.id).filter((y) => y.type !== 'warmup').length} סטים</small></button>`).join('') + (hist.length > 8 && !UI.histAll ? '<button class="btn sm" data-act="histAll">כל האימונים</button>' : '') : '<p class="muted small">עוד אין אימונים שהושלמו.</p>'}</div>
   <div class="card"><h3>התמדה — 8 שבועות</h3><div class="kpis"><div class="kpi"><b>${cur.done + cur.partial}/${cur.planned}</b><span class="small">השבוע</span></div><div class="kpi"><b>${weeks.reduce((a, w) => a + w.done + w.partial, 0)}</b><span class="small">אימונים ב־8 שבועות</span></div><div class="kpi"><b>${streak(weeks)}</b><span class="small">שבועות רצופים</span></div></div>
     ${barsChart(weeks.map((w) => ({ l: fmtDate(w.ws).split(' ')[1], v: w.done + w.partial, max: Math.max(1, w.planned), skip: w.skipped })))}
     <p class="tiny muted">אימון שדולג לא נספר. אימון חלקי נספר, ותרגילים שלא בוצעו בו לא נספרים.</p>
@@ -25,7 +28,7 @@ export function renderProgress() {
   <div class="card"><h3>סטים השבוע לכל שריר</h3><table class="vol"><thead><tr><th>שריר</th><th>בוצע ישיר</th><th>עקיף</th><th>מתוכנן</th></tr></thead><tbody>${Object.entries(cur.muscles).filter(([m, v]) => v.direct || v.indirect || plan.volume[m].direct).map(([m, v]) => `<tr><td>${MUSCLES[m]}</td><td><b>${v.direct}</b></td><td>${v.indirect}</td><td>${plan.volume[m].direct}</td></tr>`).join('')}</tbody></table>${whyBtn('volume')}</div>
   <div class="card"><h3>אירובי</h3><p>${cur.cardio ? `${cur.cardio} דקות השבוע` : 'לא נרשם אירובי השבוע'}${weeks.some((w) => w.cardio) ? ` · ${weeks.reduce((a, w) => a + w.cardio, 0)} דקות ב־8 שבועות` : ''}</p></div>
   ${S.profile.trackWeight ? bodyCard(hideBody, u, U) : ''}
-  ${coachCard()}`;
+  <p class="small muted">שאלות על האימונים? הכפתור ״שאל את המאמן״ זמין בכל מסך.</p>`;
 }
 const streak = (weeks) => { let n = 0; for (let i = weeks.length - 1; i >= 0; i--) { if (weeks[i].done + weeks[i].partial > 0) n++; else if (i < weeks.length - 1) break; } return n; };
 function prText(id, b, u, U) { const ex = EX[id]; if (b.seconds != null) return `${b.seconds} שנ׳`; if (b.assist != null) return `סיוע ${toUnit(b.assist, u)} ${U} × ${b.reps}`; if (b.weight == null) return `${b.reps} חזרות`; return `${toUnit(b.weight, u)} ${U}${ex.load === 'perHand' ? ' ליד' : ''} × ${b.reps}`; }
@@ -71,6 +74,7 @@ function coachCard() {
   ${S.coachOn ? '<p class="tiny muted">מאמן מורחב פעיל: שאלות שאין להן תשובה מובנית נשלחות לשרת עם סיכום הפרופיל והיומן.</p>' : ''}</div>`;
 }
 
+ACT.histAll = () => { UI.histAll = true; UI.rerender(); };
 ACT.progEx = (el) => { UI.progEx = el.value; UI.rerender(); };
 ACT.toggleBody = async () => { await setKV('settings', { ...S.settings, hideBody: !S.settings.hideBody }); UI.rerender(); };
 ACT.bwSave = async () => { const v = document.getElementById('bwIn').value; if (!v) return; await addBody(today(), fromUnit(v, units())); UI.rerender(); toast('נשמר'); };

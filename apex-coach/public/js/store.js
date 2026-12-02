@@ -8,7 +8,7 @@ import { iso, addDays, weekStart, weekday, uid, daysBetween, sum } from './engin
 export const S = {
   ready: false, profiles: [], profile: null, settings: structuredClone(DEFAULT_SETTINGS), overrides: {}, edits: {},
   dayOverrides: {}, targets: {}, painCleared: {}, deload: null, planStart: null, sessions: [], sets: [], body: [], draft: null,
-  coachOn: false, equipProfiles: null,
+  coachOn: false, equipProfiles: null, chats: [], restoreInfo: null,
 };
 const KV = ['profiles', 'settings', 'overrides', 'edits', 'dayOverrides', 'targets', 'painCleared', 'deload', 'planStart', 'draft', 'coachOn'];
 export const today = () => (globalThis.__TODAY__ || iso());
@@ -20,7 +20,52 @@ export async function load() {
   S.sessions = (await db.all('sessions')).filter((s) => !s._del);
   S.sets = (await db.all('sets')).filter((s) => !s._del);
   S.body = (await db.all('body')).filter((s) => !s._del);
+  S.chats = (await db.all('chats')).filter((c) => !c._del).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   cache.clear(); S.ready = true;
+}
+
+// פתיחה: גיבוי מקומי → זיהוי המשתמש → טעינה ומיזוג עם החשבון → רק אז בחירת מסך.
+// כשל זמני נזרק החוצה, כדי להציג ״נסה שוב״ בלי לכתוב שום נתוני ברירת מחדל.
+export async function boot(onStage = () => {}) {
+  onStage('local');
+  await db.open();
+  const backup = await db.backupLocal('לפני טעינה');
+  onStage('user');
+  const cloud = await db.connectCloud();
+  let merge = null;
+  if (cloud === 'ok') {
+    onStage('account');
+    const docs = await db.cloudPull();
+    merge = await db.mergeCloud(docs);
+    if (backup && merge.uploaded) await db.cloudBackup(backup.data).catch(() => {});
+  } else {
+    try { if (navigator.onLine) await db.pull(); } catch { /* אין שרת — נשארים עם מה שבמכשיר */ }
+  }
+  await load();
+  await recoverProfile();
+  S.restoreInfo = { cloud, merge, backupCount: backup ? backup.count : 0 };
+  db.kick(100);
+  return S.restoreInfo;
+}
+// אם יש היסטוריה אבל חסר פרופיל, ויש שאלון מלא שנשמר — משחזרים ממנו במקום לשלוח לשאלון מחדש
+async function recoverProfile() {
+  if (S.profiles.length) return;
+  const d = S.draft && S.draft.profile;
+  const complete = d && d.goal && d.experience && d.location && d.age;
+  if (complete && (S.sessions.length || d)) {
+    const first = S.sessions.map((x) => x.date).sort()[0] || today();
+    S.profiles = [{ from: first < today() ? first : today(), profile: d, savedAt: Date.now(), recovered: true }];
+    S.profile = d; await db.kvSet('profiles', S.profiles);
+    if (!S.planStart) await setKV('planStart', first);
+    S.draft = null; await db.kvSet('draft', null);
+  }
+}
+export const hasHistory = () => S.sessions.some((x) => x.status === 'done' || x.status === 'partial' || x.status === 'active');
+export function lastCompleted() { return [...doneSessions()].sort((a, b) => (b.endedAt || b.startedAt) - (a.endedAt || a.startedAt))[0] || null; }
+export async function saveChat(conv) {
+  conv.updatedAt = Date.now(); if (conv.messages.length > 80) conv.messages = conv.messages.slice(-80);
+  S.chats = [conv, ...S.chats.filter((c) => c.id !== conv.id)];
+  await db.save('chat', { ...conv, messages: conv.messages.map(({ streaming, ...m }) => m) });
 }
 export async function setKV(k, v) { S[k] = v; cache.clear(); await db.kvSet(k, v); }
 
