@@ -204,8 +204,7 @@ accountPanel('morning', (ctx) => {
   $('#m-rp-reset', box).onclick = () => { set(25); toast('החלוקה הוחזרה ל-75/25'); };
   amt();
 });
-// אותו סרגל חלוקה גם בחשבון החודשי עם השותף — עם האחוזים שהוגדרו לקו המשותף
-accountPanel('pmonth', R.accountPanels.morning[R.accountPanels.morning.length - 1], R.panelBinders.morning[R.panelBinders.morning.length - 1]);
+// בחשבון החודשי עם שותף יש סרגל משלו (rp-bar.js) מעל שורות הגבייה — ״לקרן הקו״ / ״יתרת הריבית לחלוקה״, לחודש הזה בלבד
 
 // ====================== מסך ״היום״: התראות (מלוח הבקרה) ======================
 todayPanel((d, A) => {

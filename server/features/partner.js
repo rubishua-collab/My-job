@@ -1,7 +1,6 @@
 // ״חשבון חודשי עם שותף״: קו נוסף שמתחשבנים בו פעם בחודש. כל חשבון הוא ״חשבון בוקר״ רגיל (אותם שדות וחישובים)
 // מסוג 'pmonth', ששייך לשותף ולחודש מרגע היצירה. חשבון אחד בלבד לכל שותף וחודש — העלאה נוספת לאותו חודש מעדכנת אותו
 // (מחליפה את השורות, לא מוסיפה), אחרי שהמנהל ראה את השינויים ואישר. הנתונים לא נכנסים לשום רשימה או סיכום של הקו הפרטי.
-import { putHooks } from '../db.js';
 import { calcMorning, mRp, num, r2 } from '../../public/js/calc.js';
 
 const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
@@ -53,7 +52,9 @@ export async function register(ctx) {
       if (!okMonth(body.month)) throw err(400, 'בחר חודש ושנה לחשבון');
       const ym = body.month, fromFile = Array.isArray(body.rows);
       let rp = P.data.rp; const rpIn = body.rp == null || body.rp === '' ? null : pct(body.rp);
-      if (rp == null) { if (rpIn == null) throw err(400, 'עוד לא הוגדרו אחוזי חלוקה לקו המשותף — הזן אותם'); rp = rpIn; putDoc('partners', P.id, { ...P.data, rp }, { user, note: 'אחוזי חלוקה לקו המשותף' }); }
+      // החלוקה של החודש: מה שנבחר בסרגל ביצירה; אחרת — מה שהוגדר לקו השותף; אחרת 75% לקרן / 25% ליתרת הריבית (נקודת פתיחה)
+      if (rp == null && rpIn != null) putDoc('partners', P.id, { ...P.data, rp: rpIn }, { user, note: 'אחוזי חלוקה לקו המשותף (הגדרה ראשונה)' });
+      rp = rpIn ?? rp ?? 25;
       const upload = fromFile ? { at: now(), file: String(body.file || '').slice(0, 200), by: user.name || '', rows: cleanRows(body.rows).length, detected: okMonth(body.detected) ? body.detected : null } : null;
       const ex = months(P.id).find(x => x.data.month === ym);
       if (ex) {
@@ -76,9 +77,5 @@ export async function register(ctx) {
     });
   });
 
-  // שינוי אחוזי החלוקה בתוך חשבון של השותף — נשמר גם כאחוזים של הקו המשותף (לחודשים הבאים)
-  putHooks.push((col, id, before, after, user) => {
-    if (col !== 'accounts' || !after || after.kind !== 'pmonth' || !before || before.rp === after.rp || after.rp == null) return;
-    try { const P = getDoc('partners', after.pid); if (P && !P.deleted && P.data.rp !== after.rp) putDoc('partners', P.id, { ...P.data, rp: after.rp }, { user, note: 'אחוזי חלוקה לקו המשותף' }); } catch (e) { console.error('partner rp', e); }
-  });
+  // שינוי החלוקה בתוך חשבון חודשי חל על אותו חודש בלבד (לא משנה את ברירת המחדל של השותף ולא חודשים אחרים)
 }

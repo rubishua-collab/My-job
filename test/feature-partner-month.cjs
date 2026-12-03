@@ -57,7 +57,7 @@ const F_NONE = xl('plain.xlsx', 'דו״ח הכנסות מפורט', ROWS);
     assert.match(await p.innerText('#pmx-per'), /חודש ההתחשבנות לפי הקובץ: נובמבר 2026/);
     assert.strictEqual(await p.inputValue('#pmx-m'), '2026-11'); assert.strictEqual(await p.innerText('#pmx-up'), '03.12.2026');
     assert.match(await p.innerText('#pmx-body'), /נקראו 3 לקוחות/);
-    await p.fill('#pm-nn', 'משה'); await p.fill('#pm-rp', '40'); assert.strictEqual(await p.inputValue('#pm-lp'), '60');
+    await p.fill('#pm-nn', 'משה'); await p.fill('#sheet [data-pmbar] [data-in="r"]', '40'); assert.strictEqual(await p.inputValue('#sheet [data-pmbar] [data-in="l"]'), '60');
     assert.match(await p.innerText('#pmx-save'), /שמור תחת נובמבר 2026/);
     await p.dblclick('#pmx-save'); await p.waitForURL(/#\/acc\/a/, { timeout: 15000 }); await p.waitForSelector('#pm-title');
     ACC = p.url().split('#/acc/')[1].split('?')[0];
@@ -66,9 +66,9 @@ const F_NONE = xl('plain.xlsx', 'דו״ח הכנסות מפורט', ROWS);
     assert.strictEqual(new Date(a.uploadedAt).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }), '2026-12-03');
   });
 
-  await step('המסך של ״חשבון בוקר״: אותם סעיפים וחישובים, עם אחוזי הקו המשותף (רובי 40%)', async () => {
+  await step('המסך של ״חשבון בוקר״: אותם סעיפים וחישובים, עם אחוזי הקו המשותף (40% יתרת ריבית / 60% לקרן הקו)', async () => {
     const t = await p.innerText('.rep'); for (const h of ['ריבית שנגבתה', 'קרן שנגבתה', 'חלוקת הריבית', 'בניית הקרן', 'הלוואות', 'סיכום סופי']) assert.ok(t.includes(h), h);
-    assert.match(t, /רובי \(40%\)/); assert.match(t, /הקו \(60%\)/);
+    assert.match(t, /יתרת הריבית לחלוקה \(40%\)/); assert.match(t, /לקרן הקו \(60%\)/);
     // ריבית 430: רובי 172, הקו 258; קרן 1,500 → סופי 1,758
     assert.match(await p.innerText('tr.final'), /1,758/);
     assert.strictEqual(await p.locator('#dprev').count(), 0, 'בלי ״יום קודם״ של הקו הפרטי');
@@ -76,7 +76,7 @@ const F_NONE = xl('plain.xlsx', 'דו״ח הכנסות מפורט', ROWS);
 
   await step('בהיסטוריה של השותף: פעם אחת, תחת נובמבר 2026 — חודש, סכום מסכם ותאריך עדכון', async () => {
     await openTab(); const H = await hist(); assert.strictEqual(H.length, 1); assert.strictEqual(H[0][0], '2026-11'); assert.strictEqual(H[0][1], 'נובמבר 2026'); assert.strictEqual(numOf(H[0][2]), 1758);
-    assert.match(await p.innerText('#pm-hist'), /עודכן לאחרונה: 03\.12\.2026/); assert.match(await p.innerText('#pm-pct'), /רובי 40% · הקו 60%/);
+    assert.match(await p.innerText('#pm-hist'), /עודכן לאחרונה: 03\.12\.2026/); assert.match(await p.innerText('#pm-pct'), /לקרן הקו 60% · יתרת הריבית לחלוקה 40%/);
   });
 
   await step('אותו קובץ שוב: ״כבר קיים״, השורות זהות; אישור — עדיין חשבון אחד ו־3 שורות (בלי ספירה כפולה)', async () => {

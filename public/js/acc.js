@@ -16,6 +16,7 @@ import { consBtn, openConsDetail } from './split-cons-ui.js';
 import { activeColls, enhanceCollSelect, collsChanged } from './colls.js';
 import { timesHTML } from './acc-times.js';
 import { openExpenseForm } from './expense-form.js';
+import { pmBarHTML, bindPmBar } from './rp-bar.js';
 
 const KINDS = { morning: 'חשבון בוקר', split: 'פיצול', collectors: 'חשבון גובים', work: 'איסוף יום' };
 // ״חשבון חודשי עם שותף״ (pmonth) — הקו המשותף: אותו מסך ״חשבון בוקר״, בלשונית נפרדת ובהיסטוריה חודשית משלו (features/partner.js)
@@ -129,6 +130,28 @@ function pmHeader(ctx) {
   <div class="row no-print">${App.can.finance ? `<a class="btn sm" href="#/acc/${a.id}?edit=1">עריכה</a>` : ''}${SaveCtl.button('id="hsave"')}</div></div>
   <div class="daybar no-print"><a class="btn ghost sm" href="#/accounts" id="pm-back">‹ כל החודשים של ${esc(a.partner || 'השותף')}</a></div>`;
 }
+// סרגל ״חלוקת הריבית״ במסך החשבון החודשי: כל הזזה מעדכנת מיד את הסכומים במסך (מחושבים מחדש מהשורות);
+// היחס נשמר עם החשבון של החודש הזה בלבד בלחיצה על ״שמור שינויים״
+function bindPmView(ctx) {
+  const { view } = ctx; const box = $('[data-pmbar]', view); if (!box) return;
+  if (ctx.pmRp === undefined || ctx.pmRpV !== ctx.a._version) { ctx.pmRp = ctx.a.rp ?? null; ctx.pmRpV = ctx.a._version; }
+  const live = (rp) => { const c = calcMorning({ ...ctx.a, rp }); const put = (k, v) => $$(`[data-m="${k}"]`, view).forEach(el => { el.textContent = v; });
+    put('rp', fmt(c.rp)); put('lp', fmt(c.lp)); ['robi', 'line', 'lineRem', 'kerenTotal', 'final'].forEach(k => put(k, money(c[k]))); };
+  bindPmBar(box, { rp: ctx.pmRp, data: () => ctx.a, onChange: (rp) => { ctx.pmRp = rp; live(rp); SaveCtl.dirty(); } });
+  if (ctx.pmRp != null && ctx.pmRp !== ctx.a.rp) live(ctx.pmRp);
+  let op = null;
+  SaveCtl.register('pm-rp', {
+    isDirty: () => ctx.pmRp != null && ctx.pmRp !== ctx.a.rp,
+    save: async () => {
+      const data = { ...ctx.a, rp: ctx.pmRp }; ['prev', '_version', '_updatedAt', '_updatedBy', '_times', 'id', '_lreq'].forEach(k => delete data[k]);
+      op = op || uid();
+      try { const r = await save('PUT', '/api/accounts/' + ctx.a.id, { data, baseVersion: ctx.a._version, opId: op }, { label: 'חלוקת הריבית ' + (ctx.a.title || ''), queue: false });
+        op = null; ctx.a.rp = ctx.pmRp; ctx.a._version = r.version; ctx.pmRpV = r.version; if (r.times) { ctx.a._times = r.times; paintTimes(r.times); } return true; }
+      catch (e) { if (!e.network) op = null; toast('החלוקה לא נשמרה: ' + (e.network ? 'אין קליטה' : e.message), 6000); return false; }
+    },
+    discard: () => { ctx.pmRp = ctx.a.rp ?? null; },
+  });
+}
 // items לשליחה: {ref,name,phone,amount,time,collector,date}
 function itemsOf(ctx) {
   const a = ctx.a;
@@ -224,6 +247,7 @@ function bind(ctx) {
   const dp = $('#dprev', view); if (dp) dp.onclick = () => stepDay(ctx.a.kind, ctx.a.date, -1);
   const dx = $('#dnext', view); if (dx) dx.onclick = () => stepDay(ctx.a.kind, ctx.a.date, 1);
   const pb = $('#pm-back', view); if (pb) pb.onclick = () => { viewState.set('accounts', { kind: 'pmonth', pid: ctx.a.pid }); }; // חזרה להיסטוריה של אותו שותף
+  if (ctx.a.kind === 'pmonth') bindPmView(ctx);
   const dn = $('#dnew', view); if (dn) dn.onclick = () => openDaySheet(ctx.a.kind, ctx.a.date);
   const dc = $('#dclear', view); if (dc) dc.onclick = () => clearPageSheet(ctx);
   (R.panelBinders[ctx.a.kind] || []).concat(R.panelBinders['*'] || []).forEach(f => { try { f(ctx); } catch (e) { console.error(e); } });
@@ -287,7 +311,7 @@ function bindBar(ctx) {
 
 // ---------- חשבון בוקר ----------
 function morningView(ctx, vis) {
-  const a = ctx.a; const c = calcMorning(a);
+  const a = ctx.a; const c = calcMorning(a); const pm = a.kind === 'pmonth';
   const visSet = new Set(vis.map(v => v.ref));
   const rowsI = (a.rows || []).filter(r => r.i && visSet.has(r._k)), rowsP = (a.rows || []).filter(r => r.p && visSet.has(r._k));
   const tbl = (rows, f) => `<div class="tbl-wrap"><table><thead><tr><th></th><th>#</th><th>לקוח</th><th class="a">סכום</th></tr></thead><tbody>${rows.map((r, i) => `<tr data-key="${esc(r._k)}"><td>${ck(ctx, r._k)}</td><td>${i + 1}</td><td>${esc(r.n)}</td><td class="a">${money(r[f])}</td></tr>`).join('')}<tr class="tot"><td></td><td></td><td>סה״כ ${f === 'i' ? 'ריבית' : 'קרן'}</td><td class="a">${money(f === 'i' ? c.interest : c.principal)}</td></tr></tbody></table></div>`;
@@ -295,20 +319,21 @@ function morningView(ctx, vis) {
   return `<div class="rep">
   ${prev ? `<div class="note ${chain ? 'warn' : 'ok'}">${chain ? `הקרן הקיימת (${fmt(c.keren)}) שונה מהקרן הסופית של החשבון הקודם מ-${prev.month ? pmMonth(prev.month) : dmy(prev.date)} (${fmt(prev.final)}) בהפרש של ${fmt(chain)} ₪.` : `✓ הקרן הקיימת שווה לקרן הסופית של החשבון הקודם (${prev.month ? pmMonth(prev.month) : dmy(prev.date)}) — הקרן נספרת פעם אחת בלבד.`}</div>` : '<div class="note info">זה חשבון הבוקר הראשון — הקרן הקיימת היא הקרן הפותחת.</div>'}
   ${ctx.filter || ctx.coll ? '<div class="note warn">מוצגות רק השורות שתואמות לסינון. הסיכומים מחושבים על כל החשבון.</div>' : ''}
+  ${pm ? pmBarHTML(a.rp ?? null, { unknown: a.rp == null, note: a.rp == null && a.finalKeren != null ? `הסיכום השמור: קרן סופית <b class="num">${money(a.finalKeren)}</b>` : '' }) : ''}
   <h3><span class="n">1</span>ריבית שנגבתה</h3>${tbl(rowsI, 'i')}
   <h3><span class="n">2</span>קרן שנגבתה</h3>${tbl(rowsP, 'p')}
   <h3><span class="n">3</span>חלוקת הריבית</h3><div class="tbl-wrap"><table><tbody>
-    <tr><td>ריבית (100%)</td><td class="a">${money(c.interest)}</td></tr><tr><td>רובי (${fmt(c.rp)}%)</td><td class="a">${money(c.robi)}</td></tr>
-    <tr><td>הקו (${fmt(c.lp)}%)</td><td class="a">${money(c.line)}</td></tr><tr><td>פחות משלוחים</td><td class="a">${money(-c.courier)}</td></tr>
-    <tr class="tot"><td>הקו אחרי משלוחים</td><td class="a">${money(c.lineRem)}</td></tr></tbody></table></div>
+    <tr><td>ריבית (100%)</td><td class="a">${money(c.interest)}</td></tr><tr><td>${pm ? 'יתרת הריבית לחלוקה' : 'רובי'} (<span data-m="rp">${fmt(c.rp)}</span>%)</td><td class="a" data-m="robi">${money(c.robi)}</td></tr>
+    <tr><td>${pm ? 'לקרן הקו' : 'הקו'} (<span data-m="lp">${fmt(c.lp)}</span>%)</td><td class="a" data-m="line">${money(c.line)}</td></tr><tr><td>פחות משלוחים</td><td class="a">${money(-c.courier)}</td></tr>
+    <tr class="tot"><td>הקו אחרי משלוחים</td><td class="a" data-m="lineRem">${money(c.lineRem)}</td></tr></tbody></table></div>
   <h3><span class="n">4</span>בניית הקרן</h3><div class="tbl-wrap"><table><tbody>
-    <tr><td>קרן שנגבתה</td><td class="a">${money(c.principal)}</td></tr><tr><td>הקו אחרי משלוחים</td><td class="a">${money(c.lineRem)}</td></tr>
-    <tr><td>קרן קיימת</td><td class="a">${money(c.keren)}</td></tr><tr class="tot"><td>סה״כ כל הקרנות</td><td class="a">${money(c.kerenTotal)}</td></tr></tbody></table></div>
+    <tr><td>קרן שנגבתה</td><td class="a">${money(c.principal)}</td></tr><tr><td>הקו אחרי משלוחים</td><td class="a" data-m="lineRem">${money(c.lineRem)}</td></tr>
+    <tr><td>קרן קיימת</td><td class="a">${money(c.keren)}</td></tr><tr class="tot"><td>סה״כ כל הקרנות</td><td class="a" data-m="kerenTotal">${money(c.kerenTotal)}</td></tr></tbody></table></div>
   <h3><span class="n">5</span>הלוואות</h3><div class="tbl-wrap"><table><thead><tr><th>#</th><th>הלוואה</th><th class="a">סכום</th></tr></thead><tbody>${(a.loans || []).map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.n)}</td><td class="a">${money(l.a)}</td></tr>`).join('')}<tr class="tot"><td></td><td>סה״כ הלוואות</td><td class="a">${money(c.loansTotal)}</td></tr></tbody></table></div>
   <h3><span class="n">6</span>סיכום סופי</h3><div class="tbl-wrap"><table><tbody>
-    <tr><td>הקו אחרי משלוחים</td><td class="a">${money(c.lineRem)}</td></tr><tr><td>קרן שנגבתה</td><td class="a">${money(c.principal)}</td></tr><tr><td>קרן קיימת</td><td class="a">${money(c.keren)}</td></tr>
-    <tr><td>סה״כ כל הקרנות</td><td class="a">${money(c.kerenTotal)}</td></tr><tr><td>פחות הלוואות</td><td class="a">${money(-c.loansTotal)}</td></tr>
-    <tr class="final ${c.final < 0 ? 'negbg' : ''}"><td>סה״כ סופי</td><td class="a">${money(c.final)}</td></tr></tbody></table></div>
+    <tr><td>הקו אחרי משלוחים</td><td class="a" data-m="lineRem">${money(c.lineRem)}</td></tr><tr><td>קרן שנגבתה</td><td class="a">${money(c.principal)}</td></tr><tr><td>קרן קיימת</td><td class="a">${money(c.keren)}</td></tr>
+    <tr><td>סה״כ כל הקרנות</td><td class="a" data-m="kerenTotal">${money(c.kerenTotal)}</td></tr><tr><td>פחות הלוואות</td><td class="a">${money(-c.loansTotal)}</td></tr>
+    <tr class="final ${c.final < 0 ? 'negbg' : ''}"><td>סה״כ סופי</td><td class="a" data-m="final">${money(c.final)}</td></tr></tbody></table></div>
   ${a.kerenFix ? `<p class="small muted">תיקון שרשרת קרן מתועד: ${esc(a.kerenFix.note || '')}</p>` : ''}
   <p class="small muted">לשליחת וואטסאפ מחשבון בוקר, המספר נלקח מהיסטוריית הלקוח (פיצול/איסוף) כשיש לו מספר אחד בלבד.</p></div>`;
 }
@@ -952,6 +977,7 @@ function renderEditor(ctx) {
     const data = { ...a }; ['prev', '_version', '_updatedAt', '_updatedBy', '_times', 'id'].forEach(k => delete data[k]);
     if (editedAt) data._editedAt = editedAt;
     const errEl = () => $('#ed-err', view);
+    if (a.kind === 'pmonth' && a.rp == null) { if (errEl()) errEl().innerHTML = '<div class="note err" role="alert">בחר יחס בסרגל ״חלוקת הריבית״ לפני שמירת חישוב חדש.</div>'; toast('בחר יחס בסרגל ״חלוקת הריבית״ לפני השמירה', 6000); return false; }
     try {
       const out = await save('PUT', '/api/accounts/' + a.id, { data, baseVersion: ctx.a._version, opId: opIdE }, { label: 'שמירת ' + a.title, queue: false });
       ctx.a._version = out.version; a._version = out.version; opIdE = uid(); dirty = false; editedAt = 0; if (errEl()) errEl().innerHTML = '';
@@ -977,9 +1003,10 @@ function renderEditor(ctx) {
   const summary = () => {
     const el = $('#ed-sum', view); if (!el) return;
     if (isM(a.kind)) {
-      const c = calcMorning(a); const pv = ctx.a.prev;
+      const c = calcMorning(a); const pv = ctx.a.prev; const unk = a.kind === 'pmonth' && a.rp == null;
       el.innerHTML = (pv ? `<div class="note ${r2(+a.keren || 0) === pv.final ? 'ok' : 'warn'}">הקרן הסופית של החשבון הקודם (${pv.month ? pmMonth(pv.month) : dmy(pv.date)}): <b>${fmt(pv.final)}</b>. הקרן הקיימת צריכה להיות שווה לה כדי שהקרן תיספר פעם אחת. ${r2(+a.keren || 0) !== pv.final ? `<button class="btn sm" id="ed-carry">העתק ${fmt(pv.final)}</button>` : '✓'}</div>` : '')
-        + `<div class="note info">קרן סופית לפי הנתונים: <b>${money(c.final)}</b> (ריבית ${fmt(c.interest)}, קרן ${fmt(c.principal)}, משלוחים ${fmt(c.courier)}, הלוואות ${fmt(c.loansTotal)})</div>`;
+        + (unk ? `<div class="note warn" id="ed-final">הסיכום השמור: קרן סופית <b>${money(a.finalKeren ?? 0)}</b>. לא ניתן לזהות בוודאות את החלוקה ששימשה לחישוב — בחר יחס בסרגל לפני השמירה.</div>`
+          : `<div class="note info" id="ed-final">קרן סופית לפי הנתונים: <b>${money(c.final)}</b> (ריבית ${fmt(c.interest)}, קרן ${fmt(c.principal)}${a.kind === 'pmonth' ? `, לקרן הקו ${fmt(c.line)} (${fmt(c.lp)}%), יתרת הריבית ${fmt(c.robi)} (${fmt(c.rp)}%)` : ''}, משלוחים ${fmt(c.courier)}, הלוואות ${fmt(c.loansTotal)})</div>`);
       const cy = $('#ed-carry', view); if (cy) cy.onclick = () => { a.keren = pv.final; $('#ed-keren', view).value = pv.final; summary(); };
     } else if (a.kind === 'work') { const c = calcWork((a.entries || []).filter(e => e && (e.n || e.a))); el.innerHTML = `<div class="note info">צפוי ${money(c.total)} · נגבה ${money(c.gotTotal)} · הוצאות ${money(sum(wExpList(a).map(x => x.a)))}</div>`; }
     else if (a.kind === 'split') { const c = calcSplit(a.records || []); el.innerHTML = `<div class="note info">${customerCount(a.records)} לקוחות · סה״כ גובים ${money(c.grand)} · סה״כ הכול ${money(c.all)}</div>`; const h = $('#ed-h-records', view); if (h) h.textContent = `${LIST_NAMES.records} (${customerCount(a.records)})`; $$('tr.mghead', view).forEach(tr => { const g = mgGroups(a.records).get(tr.dataset.mg); const s = tr.querySelector('.mgsum'); if (g && s) s.innerHTML = money(mgTotal(g)); }); }
@@ -1013,7 +1040,7 @@ function renderEditor(ctx) {
     view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">עריכה${a.kind === 'pmonth' ? ' · ' + PM : ''}</div><h1 id="pm-title">${esc(a.kind === 'pmonth' ? pmTitle(a) : a.title)}</h1></div><div class="row no-print">${SaveCtl.button('id="hsave"')}</div></div>
     <div class="card"><div class="grid">${a.kind === 'pmonth' ? `<div class="f"><span>חודש החשבון</span><b>${esc(pmMonth(a.month))}</b></div><div class="f"><span>שותף</span><b>${esc(a.partner || '')}</b></div>` : `<label class="f">תאריך<input class="in" type="date" id="ed-date" value="${esc(a.date)}"></label><label class="f">כותרת<input class="in" id="ed-title" value="${esc(a.title)}"></label>`}
     ${isM(a.kind) ? `<label class="f">קרן קיימת<input class="in n" id="ed-keren" inputmode="decimal" value="${esc(a.keren ?? '')}"></label><label class="f">משלוחים<input class="in n" id="ed-courier" inputmode="decimal" value="${esc(a.courier ?? '')}"></label>` : ''}</div>
-    <div id="ed-sum"></div></div>
+    <div id="ed-sum"></div>${a.kind === 'pmonth' ? pmBarHTML(a.rp ?? null, { unknown: a.rp == null }) : ''}</div>
     ${Object.entries(spec).map(([li, cols]) => `<div class="card"><div class="row sp"><h2 id="ed-h-${li}">${LIST_NAMES[li]} (${a.kind === 'split' && li === 'records' ? customerCount(a[li]) : (a[li] || []).length})</h2><div class="row" style="flex-wrap:wrap;gap:6px"><button class="btn ghost sm" data-paste="${li}">הדבקה מאקסל</button><button class="btn sm" data-add="${li}">+ שורה</button>${a.kind === 'collectors' && li === 'entries' ? `<button class="btn sm exp-add" data-addx="${li}">+ הוצאה</button>` : ''}</div></div>
       ${searchable(li) ? `<div class="edsearch" role="search"><input class="in" type="search" data-edq="${li}" value="${esc(edQ[li] || '')}" placeholder="חיפוש לפי שם הלקוח" aria-label="חיפוש לפי שם הלקוח" dir="rtl" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><button type="button" class="edq-x" data-edqx="${li}" aria-label="נקה חיפוש" ${edQ[li] ? '' : 'hidden'}>נקה חיפוש</button></div>` : ''}
       <div class="tbl-wrap"><table data-tl="${li}"><thead><tr><th>#</th>${cols.map(c => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${tbody(li, cols)}</tbody></table></div>${searchable(li) ? `<div class="empty edq-empty" data-edqe="${li}" hidden>לא נמצאו שורות בשם הזה</div>` : ''}</div>`).join('')}
@@ -1023,6 +1050,7 @@ function renderEditor(ctx) {
       <div class="ed-body" id="edbody"><div class="wa-top"><b>פעולות</b><button type="button" class="btn plain sm wa-minbtn" id="edmin" aria-expanded="true" aria-controls="edbody">מזער <span aria-hidden="true">⌄</span></button></div>
       <div id="ed-err"></div><div class="row" style="align-items:center"><button class="btn xl" data-save id="ed-savestay" style="flex:2">שמור שינויים</button><button class="btn ghost" id="ed-save" style="flex:1">שמור וסיים</button><a class="btn plain" href="#/acc/${a.id}" style="flex:1">ביטול</a></div><span class="savest small" data-savest role="status" aria-live="polite"></span><div class="acctimes small" data-acctimes>${timesHTML(ctx.a._times)}</div></div></div>`;
     summary();
+    if (a.kind === 'pmonth') bindPmBar($('[data-pmbar]', view), { rp: a.rp ?? null, data: () => a, onChange: (rp) => { a.rp = rp; touch(); summary(); } });
     paintSave(); // בעריכה הכפתור נמצא גם בפס התחתון הדביק
     $('#edmin', view).onclick = () => setEdMin(true); $('#edtab', view).onclick = () => setEdMin(false);
     $$('[data-edq]', view).forEach(inp => { inp.addEventListener('input', () => { edQ[inp.dataset.edq] = inp.value; applyQ(inp.dataset.edq); }); inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } }); applyQ(inp.dataset.edq); });

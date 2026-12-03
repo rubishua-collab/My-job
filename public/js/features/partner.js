@@ -7,6 +7,7 @@ import { $, $$, esc, money, fmt, dmy, todayISO, toast, openSheet, viewState } fr
 import { R } from '../registry.js';
 import { calcMorning, num, r2, sum, normName } from '../calc.js';
 import { readTables, morningFromTables, extractRows, mRowsOf, cell } from './imports-core.js';
+import { pmBarHTML, bindPmBar } from '../rp-bar.js';
 
 const HE_M = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
 const HM = { 'ינואר': 1, 'פברואר': 2, 'מרץ': 3, 'מרס': 3, 'אפריל': 4, 'מאי': 5, 'יוני': 6, 'יולי': 7, 'אוגוסט': 8, 'ספטמבר': 9, 'אוקטובר': 10, 'נובמבר': 11, 'דצמבר': 12 };
@@ -46,7 +47,7 @@ export function detectPeriod(tables, fileName = '', hdrRow = 0) {
 // ---- הלשונית ----
 let PCACHE = [];
 async function partners() { PCACHE = await get('/api/partners'); return PCACHE; }
-const pctText = (p) => p.rp == null ? '<b class="neg">טרם הוגדרו אחוזים לקו המשותף</b>' : `רובי <b class="num">${fmt(p.rp)}%</b> · הקו <b class="num">${fmt(r2(100 - p.rp))}%</b>`;
+const pctText = (p) => p.rp == null ? '<b class="neg">טרם הוגדרה חלוקה לקו (נקודת פתיחה: 75% לקרן / 25% ליתרת הריבית)</b>' : `לקרן הקו <b class="num">${fmt(r2(100 - p.rp))}%</b> · יתרת הריבית לחלוקה <b class="num">${fmt(p.rp)}%</b>`;
 
 R.partnerTab = async (el) => {
   el.innerHTML = '<div class="boot">טוען את הקו המשותף…</div>';
@@ -95,9 +96,9 @@ function partnerSheet(p, done, cancel) {
     catch (x) { err(x.network ? 'אין קליטה — נסה שוב.' : x.message); }
   };
 }
-const rpFields = (rp) => `<div class="grid2 pm-rp"><label class="f">חלק רובי (%)<input class="in num" id="pm-rp" inputmode="decimal" autocomplete="off" value="${rp == null ? '' : esc(String(rp))}"></label>
-  <label class="f">חלק הקו (%)<input class="in num" id="pm-lp" inputmode="decimal" autocomplete="off" value="${rp == null ? '' : esc(String(r2(100 - rp)))}"></label></div>
-  <p class="small muted">האחוזים של הקו המשותף בלבד — לא משנים את החלוקה בקו הפרטי.</p>`;
+const rpFields = (rp) => `<div class="grid2 pm-rp"><label class="f">לקרן הקו (%)<input class="in num" id="pm-lp" inputmode="decimal" autocomplete="off" value="${rp == null ? '' : esc(String(r2(100 - rp)))}"></label>
+  <label class="f">יתרת הריבית לחלוקה (%)<input class="in num" id="pm-rp" inputmode="decimal" autocomplete="off" value="${rp == null ? '' : esc(String(rp))}"></label></div>
+  <p class="small muted">ברירת המחדל לחודשים חדשים של השותף הזה בלבד — לא משנה חודשים שכבר נשמרו ולא את הקו הפרטי.</p>`;
 function bindRp(root) {
   const a = $('#pm-rp', root), b = $('#pm-lp', root); if (!a) return;
   a.oninput = () => { const n = pctOk(a.value); if (n != null) b.value = String(r2(100 - n)); };
@@ -108,14 +109,16 @@ const partnerPick = (pid) => `<label class="f">שותף<select class="in" id="pm
   <label class="f" id="pm-np" hidden>שם השותף החדש<input class="in" id="pm-nn" maxlength="60" autocomplete="off"></label><div id="pm-rpbox"></div>`;
 function bindPick(root) {
   const sel = $('#pm-sp', root);
-  const upd = () => { const p = PCACHE.find(x => x.id === sel.value); $('#pm-np', root).hidden = sel.value !== '+'; $('#pm-rpbox', root).innerHTML = !p || p.rp == null ? `<div class="note warn small">עוד לא הוגדרו אחוזי חלוקה לקו המשותף${p ? ' עם ' + esc(p.name) : ''}. הזן אותם:</div>${rpFields(null)}` : `<div class="small">חלוקת הריבית בקו המשותף: ${pctText(p)}</div>`; bindRp(root); };
+  // אותו סרגל ״חלוקת הריבית״ כמו במסך החשבון: החלוקה שהוגדרה לקו השותף, ואם אין — 75% לקרן / 25% ליתרת הריבית
+  const upd = () => { const p = PCACHE.find(x => x.id === sel.value); $('#pm-np', root).hidden = sel.value !== '+';
+    $('#pm-rpbox', root).innerHTML = pmBarHTML(p && p.rp != null ? p.rp : 25, { note: p && p.rp != null ? `החלוקה שהוגדרה לקו של ${esc(p.name)}. אפשר לשנות לחודש הזה.` : 'טרם הוגדרה חלוקה לקו הזה — נקודת פתיחה 75% לקרן ו־25% ליתרת הריבית. אפשר לשנות.' });
+    root._pmBar = bindPmBar($('[data-pmbar]', root), { rp: p && p.rp != null ? p.rp : 25, data: () => (root._pmData ? root._pmData() : { rows: [] }) }); };
   sel.onchange = upd; upd();
 }
 // מחזיר את מזהה השותף (יוצר שותף חדש אם צריך) ואת האחוז, או זורק שגיאה בעברית
 async function pickedPartner(root) {
-  const sel = $('#pm-sp', root).value, rpEl = $('#pm-rp', root);
-  const rp = rpEl ? pctOk(rpEl.value) : null;
-  if (rpEl && rp == null) throw new Error('הזן את אחוזי החלוקה של הקו המשותף (0 עד 100)');
+  const sel = $('#pm-sp', root).value, rp = root._pmBar ? root._pmBar.get() : null;
+  if (rp == null) throw new Error('בחר יחס בסרגל ״חלוקת הריבית״');
   if (sel !== '+') return { pid: sel, rp };
   const name = $('#pm-nn', root).value.trim(); if (!name) throw new Error('כתוב את שם השותף');
   root._npOp ||= uid();
@@ -164,6 +167,7 @@ async function uploadSheet(pid) {
     ${partnerPick(pid)}
     <input type="file" id="pmx-f" accept=".xlsx,.xls,.xml,.csv,.htm,.html" hidden><button class="btn xl" type="button" id="pmx-pick">בחר קובץ Excel</button>
     <div id="pmx-body"></div><div id="pmx-err"></div>`);
+  s.el._pmData = () => ({ rows: F ? F.rows : [] });
   bindPick(s.el);
   const body = $('#pmx-body', s.el), errEl = $('#pmx-err', s.el);
   const err = (h) => { errEl.innerHTML = h ? `<div class="note err" role="alert">${h}</div>` : ''; };
@@ -176,6 +180,7 @@ async function uploadSheet(pid) {
       if (!M.found) { body.innerHTML = ''; return err('לא מצאתי בקובץ עמודות ״תשלום קרן״ ו״תשלום ריבית״. בדוק שזה דו״ח ההכנסות המפורט.'); }
       const ex = extractRows(M.raw, M.hdrRow, M.map); const rows = mRowsOf(ex.rows);
       F = { name: f.name, rows, per: detectPeriod(tables, f.name, M.hdrRow), i: sum(rows.map(r => r.i)), p: sum(rows.map(r => r.p)) };
+      if (s.el._pmBar && s.el._pmBar.repaint) s.el._pmBar.repaint();
       draw();
     } catch (x) { body.innerHTML = ''; err('לא הצלחתי לקרוא את הקובץ: ' + esc(x.message || '')); }
   };

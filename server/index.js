@@ -100,6 +100,7 @@ r.put('/api/accounts/:id', (req, res, { user, params, body }) => {
     const cur0 = getDoc('accounts', params.id);
     if (cur0 && !cur0.deleted && ((cur0.data.kind === 'pmonth') !== (keyed.kind === 'pmonth'))) throw err(400, 'אי אפשר להעביר חשבון בין הקו הפרטי לקו המשותף');
     if (cur0 && cur0.data.kind === 'pmonth') for (const f of ['pid', 'partner', 'month', 'date', 'title', 'uploads', 'uploadedAt', 'createdAt']) { if (cur0.data[f] !== undefined) keyed[f] = cur0.data[f]; }
+    if (keyed.kind === 'pmonth') { const v = +keyed.rp; if (keyed.rp == null || keyed.rp === '' || !isFinite(v) || v < 0 || v > 100) throw err(400, 'בחר יחס בסרגל ״חלוקת הריבית״ לפני שמירת חישוב חדש'); }
     if (keyed.kind === 'morning' || keyed.kind === 'pmonth') keyed.finalKeren = calcMorning(keyed).final;
     keyed.updatedAt = now(); keyed.edits = (keyed.edits || 0) + 1;
     const out = putDoc('accounts', params.id, keyed, { user, baseVersion: body.baseVersion, note: body.note });
