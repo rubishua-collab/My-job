@@ -64,10 +64,10 @@ function plineHTML(acc){
   const R=[['השקעה מקורית',c.invest],['גידול מצטבר עד תחילת החודש',c.accBefore],['קרן הפתיחה של החודש',c.open,'hl'],['ריבית שנגבתה החודש',c.interest],
     ['הופרש לקו ('+pctS(c.lp)+')',c.line],['יתרת הריבית לחלוקה ('+pctS(c.rp)+')',c.robi],
     ...(c.pay?[['↳ משכורת רובי ('+pctS(c.pay.ss)+' מהיתרה)',c.pay.robiPay],['↳ משכורת '+pn+' ('+pctS(c.pay.ps)+' מהיתרה)',c.pay.partnerPay]]:[['↳ משכורות רובי ו'+pn+': טרם הוגדר יחס',null]]),
-    ['משלוחים שנוכו מחלק הקו',-c.courier],c.workerIn?['שכר העובד — כלול בסכום המשלוחים, לא מנוכה שוב',c.worker]:['שכר העובד שנוכה מחלק הקו',-c.worker],['גידול נטו בקרן החודש',c.growth,'hl'],
+    ['משלוחים — הוצאות העובד, נוכו מחלק הקו',-c.courier],...(c.worker?[c.workerIn?['שכר העובד — כלול בסכום המשלוחים, לא מנוכה שוב',c.worker]:['שכר העובד שנוכה מחלק הקו',-c.worker]]:[]),['גידול נטו בקרן החודש',c.growth,'hl'],
     ['קרן הקו בסוף החודש',c.close,'final'],['גידול מצטבר מאז ההשקעה המקורית',c.accAfter]];
   h+=sec(1,'קרן הקו','<table class="rt slate"><thead><tr><th>פריט</th><th class="a">סכום</th></tr></thead><tbody>'+R.map(r=>'<tr class="'+(r[2]||'')+'"><td>'+esc(r[0])+'</td><td class="a">'+(r[1]==null?'—':money(r[1]))+'</td></tr>').join('')+'</tbody></table>'+
-    '<div class="rnote">הריבית מתחלקת קודם לפי הסרגל. המשלוחים ושכר העובד מנוכים מחלק הקו בלבד, כל הוצאה פעם אחת. יתרת הריבית לחלוקה מתחלקת במלואה בין רובי ל'+esc(pn)+'.</div>');
+    '<div class="rnote">הריבית מתחלקת קודם לפי הסרגל. המשלוחים הם הוצאות העובד, והם מנוכים מחלק הקו בלבד, פעם אחת. יתרת הריבית לחלוקה מתחלקת במלואה בין רובי ל'+esc(pn)+'.</div>');
   h+=sec(2,'שורות הגבייה ('+rows.length+')','<table class="rt pm-rows"><thead><tr><th class="ix">#</th><th>לקוח</th><th class="a">ריבית</th><th class="a">החזר קרן</th></tr></thead><tbody>'+
     (rows.length?rows.map((r,i)=>'<tr><td class="ix">'+(i+1)+'</td><td>'+esc(r.n||'(ללא שם)')+'</td><td class="a">'+money(+r.i||0)+'</td><td class="a">'+money(+r.p||0)+'</td></tr>').join(''):'<tr class="none"><td colspan="4">אין שורות גבייה</td></tr>')+
     '</tbody><tfoot><tr class="tot"><td></td><td>סה״כ ('+rows.length+' שורות)</td><td class="a">'+money(c.interest)+'</td><td class="a">'+money(c.principal)+'</td></tr></tfoot></table>'+
