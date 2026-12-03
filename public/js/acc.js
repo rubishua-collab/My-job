@@ -13,7 +13,7 @@ import { openPdfSheet } from './acc-pdf.js';
 import { mgGroups, mgTotal, customerCount, unmerge, partStatus, collNotes, collShare } from './split-merge.js';
 import { SaveCtl, watchHeader, paintSave } from './savectl.js';
 import { consBtn, openConsDetail } from './split-cons-ui.js';
-import { activeColls, enhanceCollSelect } from './colls.js';
+import { activeColls, enhanceCollSelect, collsChanged } from './colls.js';
 import { timesHTML } from './acc-times.js';
 import { openExpenseForm } from './expense-form.js';
 
@@ -80,7 +80,7 @@ export async function renderAccount(view, [id], q) {
   const a = await get('/api/accounts/' + id);
   if (App.nav !== my) return; // בינתיים עברו למסך אחר (למשל לעריכה) — לא מציירים מעליו
   const st = viewState.get('acc:' + id);
-  const ctx = { a, id, view, q, sel: new Set(st.sel || []), filter: st.filter || '', coll: st.coll || '', nav: my, today: q.get('today') === '1' };
+  const ctx = { a, id, view, q, sel: new Set(st.sel || []), filter: st.filter || '', coll: st.coll || '', nav: my, today: q.get('today') === '1', xcolls: st.xcolls || [] };
   if (q.get('edit') === '1' && App.can.finance) return renderEditor(ctx);
   draw(ctx);
   const hl = q.get('hl'); if (hl) { const el = view.querySelector(`[data-key="${CSS.escape(hl)}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.style.outline = '3px solid var(--gold)'; } }
@@ -146,7 +146,8 @@ function draw(ctx) {
   const vis = all.filter(it => matches(it, ctx.filter) && (!ctx.coll || collKey(it.collector) === collKey(ctx.coll)));
   ctx.visible = new Set(vis.map(v => v.ref));
   const xc = a.kind === 'work' ? (a.expenses || []).map(x => cleanColl(x.c)) : a.kind === 'split' && a._day ? a._day.exp.map(x => cleanColl(x.c)) : [];
-  const colls = [...new Set((a.kind === 'split' ? (a.records || []).map(r => String(r.c || '').trim()) : all.map(i => i.collector)).concat(xc).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'he'));
+  const colls = [...new Set((a.kind === 'split' ? (a.records || []).map(r => String(r.c || '').trim()).concat(ctx.xcolls || []) : all.map(i => i.collector)).concat(xc).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'he'));
+  const spAdd = a.kind === 'split' && App.can.finance; // ״＋ הוספת גובה״ בפיצול — גם בלי עריכה
   let body = '';
   if (a.kind === 'morning') body = morningView(ctx, vis);
   else if (a.kind === 'collectors') body = collectorsView(ctx, vis);
@@ -154,7 +155,7 @@ function draw(ctx) {
   else if (a.kind === 'work') body = workView(ctx, vis);
   view.innerHTML = header(ctx) + `
   <div class="search no-print"><div class="saverow"><input class="in" id="fq" type="search" placeholder="סינון: שם, טלפון, גובה, שליח או שעה…" value="${esc(ctx.filter)}" autocomplete="off">${SaveCtl.button('id="ssave"')}${a.kind === 'split' && App.can.finance ? '<button class="btn sm mgbtn" id="mgbtn">איחוד חובות לפי לווה</button>' : ''}</div>
-  ${colls.length > 1 ? `<div class="chips" style="margin-top:8px">${['', ...colls].map(c => `<button class="chip" data-c="${esc(c)}" aria-pressed="${ctx.coll === c}">${c ? esc(c) : 'כל הגובים'}</button>`).join('')}</div>` : ''}</div>
+  ${colls.length > 1 || spAdd ? `<div class="chips" style="margin-top:8px">${['', ...colls].map(c => `<button class="chip" data-c="${esc(c)}" aria-pressed="${ctx.coll === c}">${c ? esc(c) : 'כל הגובים'}</button>${!c && spAdd ? '<button class="chip chip-add no-print" type="button" id="spaddc">＋ הוספת גובה</button>' : ''}`).join('')}</div>` : ''}</div>
   ${body}${(R.accountPanels[a.kind] || []).concat(R.accountPanels['*'] || []).map(f => { try { return f(ctx) || ''; } catch (e) { console.error(e); return ''; } }).join('')}${App.can.send ? actionBar(ctx, vis) : ''}`;
   bind(ctx); if (App.can.send && ctx.sel.size) exactCount(ctx);
   paintSave(); // ״שמור שינויים״ גם בפס החיפוש הדביק — נשאר בראש המסך בזמן גלילה
@@ -218,6 +219,8 @@ function bind(ctx) {
   $$('[data-mkretry]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); const m = ctx.mk?.get(b.dataset.mkretry); if (m) runMark(ctx, b.dataset.mkretry, m.s, m.reason, m.opId); });
   $$('[data-mkx]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); ctx.mk?.delete(b.dataset.mkx); redraw(ctx); });
   const acb = $('#addcl', view); if (acb) acb.onclick = () => addClientSheet(ctx);
+  const spa = $('#spaddc', view); if (spa) spa.onclick = () => addCollSheet(ctx);
+  $$('[data-spassign]', view).forEach(b => b.onclick = () => assignToSheet(ctx, b.dataset.spassign));
   $$('[data-delent]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); delEntrySheet(ctx, b.dataset.delent); });
   $$('[data-rhist]', view).forEach(b => b.onclick = async (ev) => { ev.stopPropagation(); const e = (ctx.a.entries || []).find(x => x._k === b.dataset.rhist); const m = await import('./features/coll-watch.js'); m.rowHistory(ctx.a.id, b.dataset.rhist, e ? e.n : ''); });
   $$('[data-consd]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); openConsDetail((ctx.a.records || []).find(r => r._k === b.dataset.consd)); });
@@ -324,6 +327,8 @@ function splitView(ctx, vis) {
     return `<div class="dayx">${xs.length ? `<h3 style="margin:10px 0 4px">הוצאות</h3><div class="list">${xs.map(x => `<div class="li noc"><div class="t">${x.t ? `<span class="num">${esc(x.t)}</span> · ` : ''}${esc(String(x.n || '').trim() || 'הוצאה')}</div><div class="a">${money(num(x.a))}</div></div>`).join('')}</div>` : ''}
       <dl class="kv" style="margin-top:6px"><dt>נגבה בפועל (איסוף יום)</dt><dd>${money(got)}</dd><dt>סה״כ הוצאות</dt><dd>${money(et)}</dd><dt>נטו למסירה</dt><dd><b>${money(r2(got - et))}</b></dd></dl></div>`; };
   const blockNames = new Set(c.blocks.map(b => collKey(b.c)));
+  const xEmpty = (ctx.xcolls || []).filter(cn => !blockNames.has(collKey(cn)) && !ctx.filter && (!ctx.coll || collKey(ctx.coll) === collKey(cn)))
+    .map(cn => `<div class="card spx" data-xc="${esc(cn)}"><div class="row sp"><h2>${esc(cn)}</h2><b>${money(0)}</b></div><div class="muted small">0 לקוחות</div>${App.can.finance ? `<button class="btn sm" type="button" data-spassign="${esc(cn)}" style="margin-top:8px">שייך לקוח לגובה</button>` : ''}</div>`).join('');
   const xOnlyCards = D ? [...new Map(D.exp.filter(x => collKey(cleanColl(x.c)) && !blockNames.has(collKey(cleanColl(x.c)))).map(x => [collKey(cleanColl(x.c)), cleanColl(x.c)])).values()]
     .filter(cn => !ctx.filter && (!ctx.coll || collKey(ctx.coll) === collKey(cn))).map(cn => `<div class="card"><div class="row sp"><h2>${esc(cn)}</h2><b>${money(0)}</b></div><div class="muted small">אין גביות בפיצול היום</div>${dayBox(cn)}</div>`).join('') : '';
   const blocks = c.blocks.map(b => { const rows = b.sections.flatMap(s => s.rows.map(r => ({ r, s: s.t }))).filter(x => visSet.has(x.r._k)); if (!rows.length && (ctx.filter || ctx.coll) && !(dxOf(b.c).length && !ctx.filter && collKey(ctx.coll) === collKey(b.c))) return '';
@@ -334,7 +339,7 @@ function splitView(ctx, vis) {
   const mcard = merged.length ? `<div class="card mgcard"><div class="row sp"><h2>לווים מאוחדים</h2><b>${money(r2(sum(merged.map(m => m.amount))))}</b></div><div class="muted small">שורה אחת לכל לווה, עם הסכום הכולל לתשלום היום. החשבון של כל גובה נשאר בכרטיס שלו (בחר את הגובה למעלה).</div><div class="list" style="margin-top:8px">${merged.map(mrow).join('')}</div></div>` : '';
   const fx = (a._foreign || []);
   const fwarn = fx.length && App.can.finance ? `<div class="note warn no-print" id="fornote"><b>נמצאו ${fx.length} שורות שהגיעו מחשבון של יום אחר</b> (העתק זהה של שורות מ־${[...new Set(fx.map(x => dmy(x.from)))].join(', ')}): ${fx.slice(0, 6).map(x => esc(x.n) + ' ' + money(num(x.a))).join(' · ')}${fx.length > 6 ? ' …' : ''}<br><button class="btn danger sm" id="forrm" style="margin-top:6px">הסר אותן מהחשבון הזה בלבד</button> <span class="small">החשבון של היום הקודם לא משתנה. אפשר גם לייבא שוב את האקסל של היום.</span></div>` : '';
-  return `${fwarn}${mcard}${blocks}${sides.length ? `<div class="card"><div class="row sp"><h2>לא נגבה היום</h2><b>${money(c.sideTotal)}</b></div><div class="list">${sides.map(rec).join('')}</div></div>` : ''}
+  return `${fwarn}${mcard}${xEmpty}${blocks}${sides.length ? `<div class="card"><div class="row sp"><h2>לא נגבה היום</h2><b>${money(c.sideTotal)}</b></div><div class="list">${sides.map(rec).join('')}</div></div>` : ''}
   <div class="card"><h2>סיכום</h2><dl class="kv"><dt>לקוחות</dt><dd>${customerCount(a.records)}</dd><dt>סה״כ גובים</dt><dd>${money(c.grand)}</dd>${c.specialTotal ? `<dt>לשנות / ללא גובה</dt><dd>${money(c.specialTotal)}</dd>` : ''}${c.sideTotal ? `<dt>לא נגבה היום</dt><dd>${money(c.sideTotal)}</dd>` : ''}<dt>סה״כ הכול</dt><dd>${money(c.all)}</dd></dl>
   ${MG.size && ctx.coll ? `<details class="mgview" style="margin-top:8px"><summary>לקוחות עם כמה חובות (${MG.size})</summary><div class="list">${[...MG.values()].map(g => `<div class="li noc"><div class="t">${esc(String(g[0].n || '').trim())}</div><div class="a">${money(mgTotal(g))}</div><div class="m">${g.map(x => `<span>${esc(String(x.c || '').trim() || 'ללא גובה')} — ${money(num(x.a))}</span>`).join('')}</div></div>`).join('')}</div></details>` : ''}
   ${c.dups.filter(d => !MG.size || !(a.records || []).some(r => r.mg && normName(r.n) === normName(d.n))).length ? `<div class="note warn">אותו שם אצל כמה גובים: ${c.dups.filter(d => !(a.records || []).some(r => r.mg && normName(r.n) === normName(d.n))).map(d => esc(d.n) + ' (' + d.cs.map(esc).join(', ') + ')').join(' · ')}</div>` : ''}</div>`;
@@ -447,6 +452,51 @@ function anchorApply(ctx, A) {
   if (!el) for (const k of A.next) { el = q(k); if (el) break; }
   if (!el) { for (const k of A.prev) { const p = q(k); if (p) { const d = p.getBoundingClientRect().bottom - A.top; if (Math.abs(d) > 0.5) window.scrollBy(0, d); return; } } return; }
   const d = el.getBoundingClientRect().top - A.top; if (Math.abs(d) > 0.5) window.scrollBy(0, d);
+}
+// ---- ״＋ הוספת גובה״ בפיצול: גובה קיים מהמאגר או חדש (נשמר ב״ניהול גובים״), נבחר מיד — גם בלי לקוחות ----
+function addCollSheet(ctx) {
+  const opId = uid(); let busy = false, all = [];
+  const s = openSheet(`<div class="hd"><h2>הוספת גובה</h2><button class="x" data-close aria-label="סגירה">×</button></div>
+    <form id="spcf" novalidate><label class="f">שם הגובה<input class="in" id="spc-n" autocomplete="off" maxlength="40" required></label>
+    <div class="list" id="spc-ex" hidden></div><div id="spc-err"></div>
+    <div class="row"><button class="btn xl" type="submit" id="spc-ok" style="flex:2">הוסף גובה</button><button class="btn ghost xl" type="button" data-close style="flex:1">ביטול</button></div></form>`);
+  get('/api/collectors/all').then(L => { all = L || []; }).catch(() => {});
+  const inp = $('#spc-n', s.el);
+  inp.oninput = () => { const q = normName(inp.value); const box = $('#spc-ex', s.el); const hits = q ? all.filter(x => normName(x.name).includes(q)).slice(0, 6) : [];
+    box.hidden = !hits.length; box.innerHTML = hits.map(x => `<button type="button" class="li noc link" data-spex="${esc(x.name)}" style="text-align:start;width:100%"><div class="t">${esc(x.name)}</div><div class="m"><span>קיים במאגר${x.active ? '' : ' (לא פעיל — יחזור לפעילות)'}</span></div></button>`).join(''); };
+  $('#spc-ex', s.el).onclick = (e) => { const b = e.target.closest('[data-spex]'); if (b) { inp.value = b.dataset.spex; $('#spc-ex', s.el).hidden = true; } };
+  $('#spcf', s.el).onsubmit = async (ev) => {
+    ev.preventDefault(); if (busy) return; // לחיצה כפולה — רשומה אחת
+    const name = inp.value.trim(); if (!name) { $('#spc-err', s.el).innerHTML = '<div class="note err" role="alert">כתוב את שם הגובה</div>'; return; }
+    busy = true; const b = $('#spc-ok', s.el); b.disabled = true; b.textContent = 'שומר…';
+    try {
+      const r = await save('POST', '/api/collectors/add', { name, opId }, { queue: false, label: 'הוספת גובה' });
+      collsChanged();
+      if (!(ctx.xcolls || []).some(x => collKey(x) === collKey(r.name))) ctx.xcolls = (ctx.xcolls || []).concat([r.name]);
+      ctx.coll = r.name; persist(ctx); viewState.set('acc:' + ctx.id, { xcolls: ctx.xcolls });
+      s.close(); redraw(ctx); toast(r.existed ? `${r.name} (קיים במאגר) נוסף לפיצול של היום` : `${r.name} נוסף למאגר ולפיצול של היום`);
+    } catch (x) { busy = false; b.disabled = false; b.textContent = 'הוסף גובה'; $('#spc-err', s.el).innerHTML = `<div class="note err" role="alert">${esc(x.network ? 'אין קליטה — לחץ שוב, לא יירשם פעמיים.' : x.message)}</div>`; }
+  };
+  setTimeout(() => inp.focus(), 50);
+}
+// ״שייך לקוח לגובה״: בוחרים לקוח מהפיצול הנוכחי — השיוך נשמר דרך השמירה של הפיצול (יחד עם עריכות שעוד לא נשמרו)
+function assignToSheet(ctx, cn) {
+  const recs = (ctx.a.records || []).filter(r => r && (r.n || num(r.a)) && collKey(cleanColl(r.c)) !== collKey(cn));
+  const s = openSheet(`<div class="hd"><h2>שייך לקוח ל${esc(cn)}</h2><button class="x" data-close aria-label="סגירה">×</button></div>
+    <input class="in" id="spa-q" type="search" placeholder="חיפוש לקוח בפיצול…" autocomplete="off">
+    <div class="list" id="spa-l" style="margin-top:8px;max-height:55vh;overflow:auto"></div><div id="spa-err"></div>`);
+  const paint = () => { const q = normName($('#spa-q', s.el).value); $('#spa-l', s.el).innerHTML = recs.filter(r => !q || normName(r.n).includes(q)).map(r => `<button type="button" class="li noc link" data-spk="${esc(r._k)}" style="text-align:start;width:100%"><div class="t">${esc(r.n)}</div><div class="a">${money(num(r.a))}</div><div class="m"><span>גובה: ${esc(cleanColl(r.c) || 'ללא גובה')}</span>${r.t ? `<span class="num">${esc(r.t)}</span>` : ''}</div></button>`).join('') || '<div class="empty">אין לקוחות לשיוך</div>'; };
+  $('#spa-q', s.el).oninput = paint; paint();
+  let busy = false;
+  $('#spa-l', s.el).onclick = async (e) => {
+    const b = e.target.closest('[data-spk]'); if (!b || busy) return; busy = true; b.disabled = true;
+    const k = b.dataset.spk, r0 = recs.find(r => r._k === k), from = cleanColl(r0.c) || 'ללא גובה';
+    try {
+      const ok = R.splitAssign ? await R.splitAssign(ctx, k, cn) : false; if (!ok) throw new Error('השיוך לא נשמר — נסה שוב');
+      s.close(); redraw(ctx); toast(`${r0.n} שויך ל${cn} (קודם: ${from})`);
+    } catch (x) { busy = false; b.disabled = false; $('#spa-err', s.el).innerHTML = `<div class="note err" role="alert">${esc(x.message)}</div>`; }
+  };
+  setTimeout(() => $('#spa-q', s.el).focus(), 50);
 }
 // ---- ״הוספה של לקוח״: טופס קצר באותו מסך — נשמר מיד כשורה ״ממתין״ אצל הגובה שנבחר, בתאריך של הרשימה ----
 function addClientSheet(ctx) {

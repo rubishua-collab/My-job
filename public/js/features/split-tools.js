@@ -4,7 +4,7 @@
 // הנוסחאות וכללי החלוקה הועתקו כמו שהם. שינויים מהמקור רק בשמירה: הכל נשמר בשרת על מסמך הפיצול עצמו
 // (במקום טיוטה בדפדפן), היסטוריית האיזון בין ימים ב-settings/ar_hist, בחירת הגובים ב-settings/coll.sel,
 // וההעברה עצמה היא פעולה אחת אטומית בשרת (server/features/split-tools.js).
-import { route, accountAction, accountPanel } from '../registry.js';
+import { route, accountAction, accountPanel, R } from '../registry.js';
 import { SaveCtl } from '../savectl.js';
 import { get, save, uid } from '../api.js';
 import { $, $$, esc, money, dmy, todayISO, toast, openSheet } from '../ui.js';
@@ -577,6 +577,13 @@ function panelHolder(ctx) {
   SaveCtl.register('split-panel', { isDirty: () => !!(H.pend || H.failed), save: async () => { const ok = await H.save('שמירה ידנית'); if (ok) ctx.a = H.a; return ok; } });
   return H;
 }
+// שיוך לקוח לגובה מתוך מסך הפיצול (״שייך לקוח לגובה״) — באותה שמירה של הפיצול, כך שעריכות שעוד ממתינות לא נדרסות
+R.splitAssign = async (ctx, key, c) => {
+  const H = panelHolder(ctx); const r = (H.a.records || []).find(x => x && x._k === key); if (!r) return false;
+  r.c = c; r.xs = true; H.editedAt = Date.now(); // שיוך ידני — נשמר גם במסך ״העברה לאיסוף יומי״
+  const ok = await H.save('שיוך לקוח לגובה'); if (ok) { ctx.a = H.a; rememberCollectors(H.a.records); }
+  return ok;
+};
 async function commit(ctx, H, label, msg) {
   const f = focusKey(); const ok = await H.save(label);
   if (ok) { ctx.a = H.a; rememberCollectors(H.a.records); }
