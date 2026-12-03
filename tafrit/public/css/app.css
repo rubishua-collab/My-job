@@ -331,3 +331,12 @@ form.ac-open { padding-bottom: 70vh; }
 .sugg .si .m small .prep { display: inline !important; }
 .prep.block { margin: 6px 0; font-size: 14px; }
 .ring .prepn { display: block; font-weight: 600; color: var(--ink); }
+/* כרטיס מזון: הכמות שנבחרה בגדול + −/+ */
+.fdq { margin: 10px 0 4px; padding: 12px 14px; border-radius: 14px; background: var(--brand-soft); }
+.fdq .big { font-size: 24px; font-weight: 800; line-height: 1.2; }
+.fdn { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 15px; }
+.fdn b { font-size: 19px; }
+.stepper { display: flex; align-items: center; gap: 8px; }
+.stepper .in { width: 90px; text-align: center; font-size: 20px; font-weight: 700; }
+.stepper [data-step] { min-width: 48px; min-height: 48px; font-size: 24px; padding: 0; }
+.stepper [data-gtoggle] { margin-inline-start: auto; }

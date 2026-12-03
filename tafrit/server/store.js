@@ -130,7 +130,7 @@ export function previewTargets(uid, kg, profile) {
 }
 
 // ---- יומן ----
-const SNAP = f => ({ n: f.n, src: f.src, k: f.k, p: f.p, f: f.f, c: f.c, fi: f.fi ?? null, u: f.u || [], st: f.st || null, g: f.g, vf: f.vf, ...(f.pp ? { pp: f.pp } : {}) });
+const SNAP = f => ({ n: f.n, src: f.src, k: f.k, p: f.p, f: f.f, c: f.c, fi: f.fi ?? null, u: f.u || [], st: f.st || null, g: f.g, vf: f.vf, ...(f.pp ? { pp: f.pp } : {}), ...(f.ul ? { ul: f.ul } : {}), ...(f.ua ? { ua: 1 } : {}) });
 export function entriesFor(uid, from, to) { return listDocs(uid, 'entries').filter(e => e.date >= from && e.date <= to).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.order || 0) - (b.order || 0) || a.createdAt - b.createdAt); }
 export function addEntries(uid, list) {
   const foods = foodsFor(uid);

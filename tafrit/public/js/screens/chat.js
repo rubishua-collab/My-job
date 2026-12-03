@@ -1,6 +1,7 @@
 // "מלווה התזונה שלי" — עוזר AI. החשבון נעשה בשרת מול המאגר, ולכן הכמויות בכרטיסים זהות ליומן.
 import { route } from '../app.js';
-import { D, refresh, entriesOn } from '../data.js';
+import { D, refresh, entriesOn, slots } from '../data.js';
+import { israelDate } from '/shared/dates.js';
 import { get, save, del } from '../api.js';
 import { $, esc, n0, n1, kg, toast, on, openSheet } from '../ui.js';
 import { suggestionHtml, addOption, budgetOn } from './today.js';
@@ -24,17 +25,31 @@ export function openAiConsent() {
   });
 }
 
-const QUICK = ['מצא לי ארוחת ערב ברמת שף שמתאימה למה שנשאר לי היום', 'מה כדאי לי לאכול הערב?', 'איך אגיע לחלבון שלי בלי לבשל?', 'יש לי בבית ביצים, קוטג׳ ופיתה, מה אפשר להכין?', 'כמה נשאר לי היום?', 'למה המלצת להשאיר השבוע את אותן קלוריות?', 'איך חישבת לי את היעדים?'];
+const QUICK = ['כמה חלבון נשאר לי היום?', 'כמה קלוריות יש בביצה L?', 'מה כדאי לי לאכול הערב?', 'במה אפשר להחליף את המנה הזאת?', 'איך אגיע לחלבון שלי בלי לבשל?', 'יש לי בבית ביצים, קוטג׳ ופיתה, מה אפשר להכין?', 'למה המלצת להשאיר השבוע את אותן קלוריות?'];
 
 function cardsHtml(cards = [], seq) {
   return cards.map((c, i) => {
     const key = `${seq}:${i}`;
     if (c.type === 'meal') return `<div data-card="${key}"><div class="tiny muted" style="margin-bottom:4px">${esc(c.slotLabel)} · ${dmy(c.date)}</div>${suggestionHtml(c, key, {}, { swap: false, addLabel: cardState(c) === 'none' ? 'הוסף לארוחה' : 'כבר ביומן ✓' }).replace(`data-addopt="${key}"`, `data-addcard="${key}"`).replace(/<\/div>\s*$/, cardActs(c, key) + '</div>')}</div>`;
     if (c.type === 'weight') return `<div class="sugg" data-card="${key}">${c.saved ? `✓ נשמר: <b>${kg(c.kg)}</b> ק״ג ל-${dmy(c.date)}${c.existed ? ` (עודכן מ-${kg(c.previous)})` : ''}${c.weekAvg ? `<div class="small muted">ממוצע השבוע: ${kg(c.weekAvg)} · ${esc(c.weekLabel)}</div>` : ''}` : `כבר רשום ${kg(c.previous)} ק״ג ל-${dmy(c.date)}.<button class="btn block sm" style="margin-top:8px" data-wupd="${key}">עדכן ל-${kg(c.kg)} ק״ג</button>`}</div>`;
+    if (c.type === 'food') return foodCardHtml(c, key);
     if (c.type === 'sources') return `<details class="how" data-card="${key}"><summary>על מה מבוססת ההמלצה?</summary>${sourcesHtml(c.items)}</details>`;
     return '';
   }).join('');
 }
+
+/** כרטיס מזון מהצ׳אט: מידע בלבד, עד שלוחצים. אותם ערכים כמו בכרטיס "אבחר בעצמי" */
+function foodCardHtml(c, key) {
+  const st = cardState(c); const ap = c.approx ? 'כ־' : '';
+  const today = c.date === israelDate();
+  return `<div class="sugg" data-card="${key}"><b>${esc(c.label)} · ${esc(c.name)}</b>
+    <div class="small"><b class="num">${ap}${n0(c.kcal)}</b> קק״ל · <b class="num">${n1(c.protein)}</b> ג׳ חלבון · ${n1(c.carbs)} ג׳ פחמימה · ${n1(c.fat)} ג׳ שומן${c.unit !== 'g' ? ` <span class="muted">(${ap}${n0(c.grams)} ג׳)</span>` : ''}</div>
+    ${!today ? '' : st === 'eaten' ? '<div class="note ok small" style="margin-top:6px">נרשם כ"אכלתי" ✓</div>' : `<div class="cardacts">
+      <select class="in sm" data-fslot="${key}" aria-label="לארוחה">${slots(c.date).map(x => `<option value="${x.id}" ${x.id === curSlot(c.date) ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+      ${st === 'planned' ? '<span class="small muted">שמור להמשך היום ✓</span>' : `<button type="button" class="btn sm plain" data-fplan="${key}">שמור להמשך היום</button>`}
+      <button type="button" class="btn sm" data-feat="${key}">✓ אכלתי</button></div>`}</div>`;
+}
+const curSlot = date => { const ss = slots(date); const now = new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour12: false }).slice(0, 5); let cur = ss[0]?.id; for (const x of ss) if (x.time && x.time <= now) cur = x.id; return cur; };
 
 /** מצב הכרטיס ביומן: לא נוסף / נוסף לתכנון / נרשם כאכלתי — כל כרטיס נרשם פעם אחת */
 const cardState = c => { const es = entriesOn(c.date).filter(e => e.once === c.id); return !es.length ? 'none' : es.every(e => e.status === 'eaten') ? 'eaten' : 'planned'; };
@@ -99,5 +114,23 @@ route('chat', async (el) => {
     await refresh(); b.disabled = true; b.textContent = 'נשמר כקבועה ✓'; toast('נשמרה ארוחה קבועה — אלמד מזה מה אתה אוהב');
   });
   on(el, '[data-othercard]', 'click', (e, b) => { const c = byKey.get(b.dataset.othercard); send(`תציע משהו אחר ל${c.slotLabel} במקום "${c.name}" — מנה שונה בטעם או בשיטת ההכנה, שמתאימה למה שנשאר לי היום.`); });
+  // כרטיס מזון: "שמור להמשך היום" = מתוכנן; "אכלתי" = נספר פעם אחת (אם כבר נשמר — מסמנים אותו)
+  const foodEntry = (c, key, status) => ({ date: c.date, meal: $(`[data-fslot="${key}"]`, el)?.value || curSlot(c.date), foodId: c.foodId, grams: c.grams, unit: c.unit, qty: c.qty, status, source: 'chat', once: c.id });
+  on(el, '[data-fplan]', 'click', async (e, b) => {
+    const c = byKey.get(b.dataset.fplan); if (cardState(c) !== 'none') return;
+    b.disabled = true;
+    try { await save('POST', '/api/entries', { entries: [foodEntry(c, b.dataset.fplan, 'planned')] }); await refresh(); b.outerHTML = '<span class="small muted">שמור להמשך היום ✓</span>'; toast('נשמר להמשך היום — נספר רק כשתסמן "אכלתי"'); } catch (err) { b.disabled = false; toast(err.message); }
+  });
+  on(el, '[data-feat]', 'click', async (e, b) => {
+    const key = b.dataset.feat; const c = byKey.get(key); b.disabled = true;
+    try {
+      const mine = entriesOn(c.date).filter(x => x.once === c.id);
+      if (mine.length) { for (const x of mine.filter(x => x.status !== 'eaten')) await save('PUT', '/api/entries/' + x.id, { status: 'eaten' }); }
+      else await save('POST', '/api/entries', { entries: [foodEntry(c, key, 'eaten')] });
+      await refresh();
+      b.closest('.cardacts').outerHTML = `<div class="note ok small" style="margin-top:6px">נרשם כ"אכלתי" ✓ ${esc(remainLine(c.date))}</div>`;
+      toast(remainLine(c.date) || 'נרשם');
+    } catch (err) { b.disabled = false; toast(err.message); }
+  });
   on(el, '[data-wupd]', 'click', async (e, b) => { const c = byKey.get(b.dataset.wupd); await save('PUT', '/api/weights/' + c.date, { kg: c.kg }); await refresh(); b.outerHTML = `<div class="note ok" style="margin-top:8px">עודכן ל-${kg(c.kg)} ק״ג — נספר פעם אחת.</div>`; });
 });

@@ -5,12 +5,15 @@ import { save, get, del } from '../api.js';
 import { decodeBarcode, normBc, findByBarcode, readLabelPhoto } from './scan.js';
 import { EATOUT, EATOUT_CATS, eatoutById, defaultChoice, composeDish, dishTitle, searchEatout } from '/shared/eatout.js';
 import { $, $$, esc, n0, n1, toast, openSheet, on } from '../ui.js';
-import { nutrients, unitsFor, defaultUnit, STATE, SRC_LABEL, MAKOR_LABEL, recipeFood, fmtQty, perLabel, qtyText, manualFood } from '/shared/foods.js';
+import { nutrients, unitsFor, defaultUnit, STATE, SRC_LABEL, MAKOR_LABEL, recipeFood, fmtQty, perLabel, qtyText, manualFood, portionOf, unitQtyLabel } from '/shared/foods.js';
 
 const stPill = f => f.st ? `<span class="pill st-${f.st}">${esc(STATE[f.st].short)}</span>` : '';
 const srcLine = f => `${esc(SRC_LABEL[f.src] || '')}${f.src === 'moh' && f.mk ? ` · ${esc(MAKOR_LABEL[f.mk] || '')}` : ''}`;
 
 export function foodRow(f) {
+  // מזון עם יחידה טבעית (ביצה L, פיתה, פרוסה): מציגים את הערכים ליחידה אחת — כמו שנפתח הכרטיס
+  const du = !f.pp && defaultUnit(f); const pu = du && portionOf(f, du[0], 1);
+  if (pu) return `<li class="li" data-food="${esc(f.id)}"><div class="m"><b>${esc(f.n)}</b><small>${stPill(f)} ${esc(unitQtyLabel(f, du[0], 1))} (${pu.approx ? 'כ־' : ''}${n0(pu.grams)} ג׳): ${n0(pu.kcal)} קק״ל · ${n1(pu.protein)} ג׳ חלבון${f.src === 'chain' ? ' · מזון מהיר' : ''}</small></div><div class="a">›</div></li>`;
   return `<li class="li" data-food="${esc(f.id)}"><div class="m"><b>${esc(f.n)}</b><small>${stPill(f)} ${n0(f.k)} קק״ל · ${n1(f.p)} ג׳ חלבון ${esc(perLabel(f))}${f.src === 'chain' ? ' · מזון מהיר' : f.src === 'usda' ? ' · USDA ארה״ב' : f.src === 'cofid' ? ' · CoFID בריטניה' : ''}</small></div><div class="a">›</div></li>`;
 }
 
@@ -222,7 +225,9 @@ export function openFoodDetail(f, { date, meal, entry, onDone } = {}) {
   const du = entry ? (entry.unit || 'g') : (defaultUnit(f)?.[0] || 'g');
   let unit = units.find(u => u.key === du) ? du : 'g';
   let qty = entry ? (entry.unit && entry.unit !== 'g' && entry.qty ? entry.qty : entry.grams) : (unit === 'g' ? 100 : 1);
-  const grams = () => unit === 'g' ? +qty : +qty * units.find(u => u.key === unit).g;
+  const natural = units.find(u => u.key === (defaultUnit(f)?.[0])) || units.find(u => u.key !== 'g') || null;
+  const uOf = k => units.find(u => u.key === k);
+  const grams = () => unit === 'g' ? +qty : +qty * uOf(unit).g;
   const isFav = () => favorites().has(f.id);
   const s = openSheet({ title: f.n, body: '<div id="fdb"></div>', foot: entry
     ? `<button class="btn" data-save>שמור כמות</button>`
@@ -237,6 +242,13 @@ export function openFoodDetail(f, { date, meal, entry, onDone } = {}) {
     const slot = slots(date).find(x => x.id === meal)?.label || '';
     return `<p class="note small" style="margin:8px 0" data-fafter>אם תאכל את זה, יישארו לך היום: ${[part(a.kcal, 'קק״ל'), part(a.protein, 'ג׳ חלבון'), part(a.carbs, 'ג׳ פחמימה'), part(a.fat, 'ג׳ שומן')].filter(Boolean).join(' · ')}.<br><span class="tiny muted">"שמור להמשך היום" שומר ב${esc(slot)} ומשריין את הערכים — נספר רק כשתסמן "אכלתי".</span></p>`;
   };
+  // הכמות שנבחרה — בגדול, עם הערכים שלה (אותו חישוב כמו בצ׳אט וביומן)
+  const headHtml = () => {
+    const g = grams() || 0; const n = nutrients(f, g); const ap = unit !== 'g' && f.ua ? 'כ־' : '';
+    const q = unit === 'g' ? `${n0(g)} ג׳` : `${unitQtyLabel(f, unit, +qty || 0)}`;
+    return `<div class="fdq" data-fqty><div class="big">${esc(q)}</div>${unit === 'g' ? '' : `<div class="small muted">${ap}${n0(g)} ג׳${f.ua ? ' (משקל ממוצע ליחידה)' : ''}</div>`}
+      <div class="fdn"><span><b class="num" data-fk>${ap}${n0(n.kcal)}</b> קק״ל</span><span><b class="num" data-fp>${n1(n.protein)}</b> ג׳ חלבון</span><span><b class="num">${n1(n.carbs)}</b> ג׳ פחמימה</span><span><b class="num">${n1(n.fat)}</b> ג׳ שומן</span></div></div>`;
+  };
   const table = () => { const g = grams(); const n = nutrients(f, g || 0); return `<table class="nut"><thead><tr><th></th><th>${esc(perLabel(f))}</th><th>לכמות שלך (${esc(qtyText(f, g, unit, qty))})</th></tr></thead><tbody>
         <tr><td>קלוריות</td><td class="num">${n0(f.k)}</td><td class="num"><b>${n0(n.kcal)}</b></td></tr>
         <tr><td>חלבון (ג׳)</td><td class="num">${n1(f.p)}</td><td class="num"><b>${n1(n.protein)}</b></td></tr>
@@ -245,21 +257,38 @@ export function openFoodDetail(f, { date, meal, entry, onDone } = {}) {
         <tr><td>סיבים (ג׳)</td><td class="num">${f.fi == null ? '—' : n1(f.fi)}</td><td class="num">${f.fi == null ? '—' : n1(n.fiber)}</td></tr>
         ${f.na != null ? `<tr><td>נתרן (מ״ג)</td><td class="num">${n0(f.na)}</td><td class="num">${n0(n.sodium)}</td></tr>` : ''}
       </tbody></table>`; };
+  const live = () => { $('#fdh', s.el).innerHTML = headHtml(); $('#fdt', s.el).innerHTML = table() + afterHtml(); };
   const draw = () => {
+    const sizes = units.filter(u => u.key !== 'g').slice(0, 6);
     $('#fdb', s.el).innerHTML = `
       <div class="row between"><div class="small muted">${srcLine(f)}</div>${f.src === 'manual' ? '' : `<button class="iconbtn" data-fav aria-label="מועדף">${isFav() ? '★' : '☆'}</button>`}</div>
       ${(f.src === 'usda' || f.src === 'cofid') ? `<div class="small muted" dir="ltr" style="text-align:right">${esc(f.e)}</div>${f.he === 1 ? '<div class="tiny muted">השם העברי תורגם אוטומטית מהתיאור באנגלית.</div>' : ''}` : ''}
-      ${f.st ? `<div class="note ${f.st === 'dry' || f.st === 'raw' ? 'warn' : ''}" style="margin:8px 0"><b>${esc(STATE[f.st].label)}</b><br><span class="small">${esc(STATE[f.st].hint)}</span></div>` : ''}
+      ${f.st && unit === 'g' ? `<div class="note ${f.st === 'dry' || f.st === 'raw' ? 'warn' : ''}" style="margin:8px 0"><b>${esc(STATE[f.st].label)}</b><br><span class="small">${esc(STATE[f.st].hint)}</span></div>` : ''}
       ${f.src === 'recipe' ? `<div class="note" style="margin:8px 0">מתכון: ${n0(f.rawGrams)} ג׳ רכיבים (כולל שמן ורטבים) → ${n0(f.finalGrams)} ג׳ בסיר. הערכים לפי החלק שאכלת.</div>` : ''}
-      <div class="grid2" style="margin-top:10px"><label class="field"><span>כמות</span><input class="in" id="fq" inputmode="decimal" value="${qty}"></label>
-        <label class="field"><span>יחידה</span><select class="in" id="fu">${units.map(u => `<option value="${esc(u.key)}" ${u.key === unit ? 'selected' : ''}>${esc(u.label)}${u.key === 'g' || f.pp ? '' : ` (${u.g} ג׳)`}</option>`).join('')}</select></label></div>
-      ${units.length > 1 ? `<div class="chips" style="margin:-4px 0 10px">${units.filter(u => u.key !== 'g').slice(0, 5).map(u => `<button type="button" class="chip" data-quick="${esc(u.key)}">1 ${esc(u.label)}</button>`).join('')}</div>` : ''}
+      <div id="fdh">${headHtml()}</div>
+      <div class="stepper" style="margin-top:10px"><button type="button" class="btn soft" data-step="-1" aria-label="פחות">−</button>
+        <input class="in" id="fq" inputmode="decimal" aria-label="כמות" value="${unit === 'g' ? n0(+qty) : fmtNum(+qty)}">
+        <button type="button" class="btn soft" data-step="1" aria-label="יותר">+</button>
+        ${f.pp ? '' : natural ? `<button type="button" class="btn plain sm" data-gtoggle>${unit === 'g' ? `לפי ${esc(natural.label)}` : 'בגרמים'}</button>` : ''}</div>
+      ${sizes.length > 1 || (sizes.length && unit === 'g') ? `<div class="chips" style="margin:8px 0" role="group" aria-label="יחידה">${sizes.map(u => `<button type="button" class="chip ${u.key === unit ? 'on' : ''}" data-quick="${esc(u.key)}">${esc(u.label)}${f.pp ? '' : ` · ${f.ua ? 'כ־' : ''}${fmtNum(u.g)} ג׳`}</button>`).join('')}</div>` : ''}
+      ${units.length > 2 ? `<label class="field"><span>יחידה</span><select class="in" id="fu">${units.map(u => `<option value="${esc(u.key)}" ${u.key === unit ? 'selected' : ''}>${esc(u.label)}${u.key === 'g' || f.pp ? '' : ` (${u.g} ג׳)`}</option>`).join('')}</select></label>` : ''}
+      ${f.usrc && unit !== 'g' ? `<p class="tiny muted">${esc(f.usrc)}.</p>` : ''}
       <div id="fdt">${table()}${afterHtml()}</div>
       ${entry ? `<p class="saved">נשמר לאחרונה: ${new Date(entry.updatedAt).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })}</p>` : ''}`;
-    $('#fq', s.el).addEventListener('input', e => { qty = +e.target.value.replace(',', '.') || 0; $('#fdt', s.el).innerHTML = table() + afterHtml(); });
-    $('#fu', s.el).addEventListener('change', e => { const g0 = grams(); unit = e.target.value; qty = unit === 'g' ? Math.round(g0) : Math.round(g0 / units.find(u => u.key === unit).g * 4) / 4 || 1; draw(); });
+    $('#fq', s.el).addEventListener('input', e => { qty = +e.target.value.replace(',', '.') || 0; live(); });
+    $('#fu', s.el)?.addEventListener('change', e => setUnit(e.target.value));
   };
-  on(s.el, '[data-quick]', 'click', (e, b) => { unit = b.dataset.quick; qty = 1; draw(); });
+  // מעבר יחידה שומר על אותה כמות בגרמים (מעוגל לחצי יחידה)
+  const setUnit = k => { const g0 = grams(); unit = k; qty = unit === 'g' ? Math.round(g0) : Math.max(0.5, Math.round(g0 / uOf(unit).g * 2) / 2); draw(); };
+  on(s.el, '[data-quick]', 'click', (e, b) => { if (unit === 'g') { unit = b.dataset.quick; qty = 1; draw(); } else { unit = b.dataset.quick; draw(); } });
+  on(s.el, '[data-gtoggle]', 'click', () => setUnit(unit === 'g' ? natural.key : 'g'));
+  // −/+: ביחידות — יחידה שלמה, ומתחת ל-1 חצי יחידה (חצי פיתה); בביצים לא יורדים מתחת לאחת. בגרמים — 10 ג׳
+  on(s.el, '[data-step]', 'click', (e, b) => {
+    const d = +b.dataset.step; const q = +qty || 0;
+    if (unit === 'g') qty = Math.max(0, Math.round((q + 10 * d) / 10) * 10);
+    else { const halfOk = !/^(ביצה|חלבון|חלמון)/.test(uOf(unit).label); qty = d > 0 ? (q < 1 ? 1 : Math.floor(q) + 1) : (q > 1 ? Math.ceil(q) - 1 : halfOk ? 0.5 : 1); }
+    $('#fq', s.el).value = unit === 'g' ? n0(qty) : fmtNum(qty); live();
+  });
   on(s.el, '[data-fav]', 'click', async () => { if (isFav()) await del('/api/favorites/' + encodeURIComponent(f.id)); else await save('PUT', '/api/favorites/' + encodeURIComponent(f.id)); await refresh(); draw(); });
   on(s.el, '[data-add]', 'click', async (e, b) => {
     const g = grams(); if (!(g > 0)) return toast('הזן כמות');
@@ -274,6 +303,7 @@ export function openFoodDetail(f, { date, meal, entry, onDone } = {}) {
   draw();
   return s;
 }
+const fmtNum = x => String(Math.round(x * 100) / 100);
 
 /** מוצר אישי לפי תווית: ערכים ל-100 גרם (כפי שמופיע בטבלה התזונתית על האריזה) */
 export function openCustomForm({ name = '', data = null, onSaved } = {}) {

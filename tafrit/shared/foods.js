@@ -1,3 +1,4 @@
+import { withPortions } from './portions.js';
 // מאגר המזון: חיפוש בעברית, יחידות מידה, מצב (יבש/מבושל/מסונן) וחישוב ערכים לכמות.
 
 export const SRC_LABEL = {
@@ -34,8 +35,9 @@ export function normQuery(q) { return norm(q).split(' ').filter(Boolean).map(w =
 export class FoodIndex {
   constructor(foods = []) { this.byId = new Map(); this.list = []; this.add(foods); }
   add(foods) {
-    for (const f of foods) {
-      const item = { ...f, _n: norm(f.n + ' ' + (f.brand || '') + ' ' + (f.e || '')) };
+    for (const f0 of foods) {
+      const f = withPortions(f0);
+      const item = { ...f, _n: norm(f.n + ' ' + (f.n0 || '') + ' ' + (f.brand || '') + ' ' + (f.e || '')) };
       if (this.byId.has(f.id)) this.list = this.list.filter(x => x.id !== f.id);
       this.byId.set(f.id, item); this.list.push(item);
     }
@@ -49,6 +51,7 @@ export class FoodIndex {
     const out = [];
     for (const f of this.list) {
       const n = f._n;
+      if (f.hide) continue;
       if (!words.every(w => n.includes(w))) continue;
       const head = norm(f.n).split(' ')[0];
       let s = 0;
@@ -64,6 +67,7 @@ export class FoodIndex {
       if (f.mk === 4) s -= 2;
       if (boost.has(f.id)) s += 40;
       if (common.has(f.id)) s += 20;
+      if (f.pin) s += f.pin; // ביצה שלמה / חלבון / חלמון — ראשונים בחיפוש "ביצה"
       out.push([s, f]);
     }
     out.sort((a, b) => b[0] - a[0]);
@@ -80,7 +84,7 @@ export function unitsFor(f) {
   const list = [{ key: 'g', label: 'גרם', g: 1 }];
   for (const [name, g] of f.u || []) {
     if (!(g > 0)) continue;
-    const label = isEgg(f) && EGG_SIZE[name] ? `${EGG_SIZE[name]}` : name;
+    const label = f.ul?.[name] || (isEgg(f) && EGG_SIZE[name] ? `${EGG_SIZE[name]}` : name);
     list.push({ key: name, label, g });
   }
   return list;
@@ -95,6 +99,7 @@ export function defaultUnit(f) {
   if (f.pp) return [f.pp, 100];
   const u = f.u || [];
   const pick = names => names.map(n => u.find(x => x[0] === n)).find(Boolean);
+  if (f.du && pick([f.du])) return pick([f.du]);
   if (isEgg(f)) return pick(['יחידה גדולה', 'יחידה']);
   return pick(['יחידה', 'פרוסה בינונית', 'פרוסה', 'גביע', 'יחידה בינונית']) || null;
 }
@@ -131,7 +136,7 @@ export function isVegFruit(f) {
 }
 /** כמות בטקסט קריא: "2 ביצה L (116 ג׳)" */
 // רבים ליחידות נפוצות: "4 פרוסות", "3 ביצים L", "2 גביעים"
-const PLURAL = { 'פרוסה': 'פרוסות', 'יחידה': 'יחידות', 'ביצה': 'ביצים', 'כוס': 'כוסות', 'כף': 'כפות', 'כפית': 'כפיות', 'גביע': 'גביעים', 'קציצה': 'קציצות', 'המבורגר': 'המבורגרים', 'מנה': 'מנות', 'פיתה': 'פיתות', 'כריך': 'כריכים', 'כוס': 'כוסות', 'משולש': 'משולשים', 'אריזה': 'אריזות', 'חטיף': 'חטיפים', 'קונוס': 'קונוסים', 'פאי': 'פאים', 'פרוסות': 'פרוסות', 'מקמאפין': 'מקמאפינים', 'ארוחה': 'ארוחות', 'עוגה': 'עוגות' };
+const PLURAL = { 'פריכייה': 'פריכיות', 'לחמניה': 'לחמניות', 'חלבון': 'חלבונים', 'חלמון': 'חלמונים', 'טורטייה': 'טורטיות', 'קופסה': 'קופסאות', 'פרוסה': 'פרוסות', 'יחידה': 'יחידות', 'ביצה': 'ביצים', 'כוס': 'כוסות', 'כף': 'כפות', 'כפית': 'כפיות', 'גביע': 'גביעים', 'קציצה': 'קציצות', 'המבורגר': 'המבורגרים', 'מנה': 'מנות', 'פיתה': 'פיתות', 'כריך': 'כריכים', 'כוס': 'כוסות', 'משולש': 'משולשים', 'אריזה': 'אריזות', 'חטיף': 'חטיפים', 'קונוס': 'קונוסים', 'פאי': 'פאים', 'פרוסות': 'פרוסות', 'מקמאפין': 'מקמאפינים', 'ארוחה': 'ארוחות', 'עוגה': 'עוגות' };
 const ADJ_PL = { 'קטנה': 'קטנות', 'בינונית': 'בינוניות', 'גדולה': 'גדולות', 'דקה': 'דקות', 'קטן': 'קטנים', 'בינוני': 'בינוניים', 'גדול': 'גדולים', 'מאד': 'מאד', 'אישית': 'אישיות' };
 export function plural(label, n) {
   if (!(n > 1)) return label;
@@ -145,9 +150,22 @@ export function qtyText(f, grams, unitKey, qty) {
   if (f.pp) { const q = unitKey === f.pp && qty ? qty : grams / 100; return `${fmtQty(q)} ${plural(f.pp, q)}`; }
   if (unitKey && unitKey !== 'g' && qty) {
     const u = unitsFor(f).find(x => x.key === unitKey);
-    if (u) return qty === 1 ? `${u.label} (${g} ג׳)` : `${fmtQty(qty)} ${plural(u.label, qty)}, ${g} גרם בסך הכול`;
+    if (u) { const ap = f.ua ? 'כ־' : ''; return qty === 1 ? `${u.label} (${ap}${g} ג׳)` : `${fmtQty(qty)} ${plural(u.label, qty)} (${ap}${g} ג׳ בסך הכול)`; }
   }
   return `${g} ג׳`;
+}
+/** "1 ביצה L" / "2 ביצים L" / "½ פיתה" — הכמות ביחידה, בלי גרמים */
+export function unitQtyLabel(f, unitKey, qty) {
+  const u = unitsFor(f).find(x => x.key === unitKey);
+  if (!u || unitKey === 'g') return `${Math.round(qty)} ג׳`;
+  return `${fmtQty(qty)} ${plural(u.label, qty)}`;
+}
+/** חישוב אחד לכל המקומות (צ׳אט, כרטיס, יומן): כמות ביחידה → גרמים וערכים מעוגלים */
+export function portionOf(f, unitKey, qty = 1) {
+  const ug = unitKey && unitKey !== 'g' ? (unitsFor(f).find(x => x.key === unitKey)?.g ?? null) : 1;
+  if (ug == null) return null;
+  const grams = Math.round(ug * qty * 10) / 10; const n = nutrients(f, grams);
+  return { grams, unit: unitKey || 'g', qty, approx: !!f.ua && unitKey !== 'g', kcal: Math.round(n.kcal), protein: r1(n.protein), carbs: r1(n.carbs), fat: r1(n.fat) };
 }
 export function fmtQty(q) {
   const w = Math.floor(q); const fr = Math.round((q - w) * 4) / 4;

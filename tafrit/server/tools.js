@@ -4,7 +4,7 @@ import { israelDate, israelMinutes, addDays, weekStart, dmy, hebDay } from '../s
 import { mealWeights, mealSlots, GOALS } from '../shared/nutrition.js';
 import { suggestMeals, budgetForSlot, nextSlot, familyContext, recipeContext, chefOption } from '../shared/planner.js';
 import { componentsInText, COMPONENTS, COMMON_IDS } from '../shared/catalog.js';
-import { nutrients, unitsFor, unitGrams, STATE, SRC_LABEL } from '../shared/foods.js';
+import { nutrients, unitsFor, unitGrams, defaultUnit, portionOf, unitQtyLabel, STATE, SRC_LABEL } from '../shared/foods.js';
 import { recentWeeks, parseWeightText } from '../shared/weights.js';
 import { weeklyReview } from '../shared/adjust.js';
 import { SOURCES, sourcesFor } from '../shared/sources.js';
@@ -149,14 +149,24 @@ export function suggestMeal(uid, { slot, pantry_text, no_cook, max_prep_minutes,
 
 export function searchFood(uid, { query, limit = 8 }) {
   const fav = new Set(listDocs(uid, 'favorites').map(f => f.id));
-  return S.foodsFor(uid).search(query, { limit: Math.min(15, +limit || 8), boost: fav, common: COMMON_IDS }).map(f => ({ id: f.id, name: f.n, source: SRC_LABEL[f.src], state: f.st ? STATE[f.st].label : null, per100g: { kcal: f.k, protein: f.p, fat: f.f, carbs: f.c, fiber: f.fi }, units: unitsFor(f).filter(u => u.key !== 'g').map(u => `${u.label} = ${u.g} ג׳`) }));
+  return S.foodsFor(uid).search(query, { limit: Math.min(15, +limit || 8), boost: fav, common: COMMON_IDS }).map(f => ({ id: f.id, name: f.n, source: SRC_LABEL[f.src], state: f.st ? STATE[f.st].label : null, per100g: { kcal: f.k, protein: f.p, fat: f.f, carbs: f.c, fiber: f.fi }, units: unitsFor(f).filter(u => u.key !== 'g').map(u => `${u.label} = ${f.ua ? 'כ־' : ''}${u.g} ג׳ (unit key: ${u.key})`), natural_unit: defaultUnit(f)?.[0] || null }));
 }
-export function portion(uid, { food_id, grams, unit, qty }) {
+export function portion(uid, { food_id, grams, unit, qty }, cards) {
   const f = S.foodsFor(uid).get(food_id); if (!f) return { error: 'מזון לא נמצא' };
-  let g = +grams;
-  if (!g && unit) { const ug = unitGrams(f, unit) ?? unitsFor(f).find(u => u.label === unit)?.g; if (!ug) return { error: 'היחידה לא ידועה למזון הזה', units: unitsFor(f).map(u => u.label) }; g = ug * (+qty || 1); }
-  const n = nutrients(f, g);
-  return { food: f.n, grams: Math.round(g), kcal: r(n.kcal), protein: Math.round(n.protein * 10) / 10, fat: Math.round(n.fat * 10) / 10, carbs: Math.round(n.carbs * 10) / 10, fiber: Math.round(n.fiber * 10) / 10, state: f.st ? STATE[f.st].label : null };
+  // יחידה לפי המפתח או לפי השם שמוצג ("ביצה L"); בלי כמות ובלי יחידה — היחידה הטבעית של המזון
+  let key = null;
+  if (!+grams) {
+    key = unit ? (unitGrams(f, unit) ? unit : unitsFor(f).find(u => u.label === unit)?.key) : (defaultUnit(f)?.[0] || null);
+    if (unit && !key) return { error: 'היחידה לא ידועה למזון הזה', units: unitsFor(f).map(u => u.label) };
+  }
+  const p = key ? portionOf(f, key, +qty || 1) : portionOf(f, 'g', +grams || 100);
+  const n = nutrients(f, p.grams);
+  cards?.push(foodCard(f, p));
+  return { food: f.n, amount: key ? unitQtyLabel(f, key, p.qty) : `${Math.round(p.grams)} ג׳`, approx_unit_weight: p.approx, grams: Math.round(p.grams), kcal: p.kcal, protein: p.protein, fat: p.fat, carbs: p.carbs, fiber: Math.round(n.fiber * 10) / 10, state: f.st ? STATE[f.st].label : null, note: p.approx ? 'משקל ליחידה הוא ממוצע — כתוב "כ־"' : undefined };
+}
+/** כרטיס מזון לצ׳אט: מידע בלבד, עם "שמור להמשך היום" / "אכלתי" (נרשם פעם אחת) */
+export function foodCard(f, p) {
+  return { type: 'food', foodId: f.id, name: f.n, unit: p.unit, qty: p.unit === 'g' ? null : p.qty, grams: p.grams, label: p.unit === 'g' ? `${Math.round(p.grams)} ג׳` : unitQtyLabel(f, p.unit, p.qty), approx: p.approx, kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat, date: israelDate(), id: 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) };
 }
 
 /** רישום שקילה. אם כבר יש שקילה לאותו יום — לא דורס בלי אישור, ומציג כרטיס עדכון */
@@ -250,7 +260,7 @@ export function runTool(uid, name, input, cards, ctx) {
     case 'get_status': return getStatus(uid, input);
     case 'suggest_meal': return suggestMeal(uid, input, cards);
     case 'search_food': return searchFood(uid, input);
-    case 'portion': return portion(uid, input);
+    case 'portion': return portion(uid, input, cards);
     case 'log_weight': return logWeight(uid, input, cards);
     case 'weekly_review': return weekly(uid);
     case 'explain_targets': return explainTargets(uid);
@@ -297,11 +307,17 @@ export function localReply(uid, text) {
     if (!st.target) return { text: 'עוד אין יעד יומי. סיים את השאלון.', cards };
     return { text: `היום אכלת ${st.eaten.kcal} מתוך ${st.target.kcal} קק״ל ו-${st.eaten.protein} מתוך ${st.target.protein} ג׳ חלבון. נשארו ${st.remaining.kcal} קק״ל ו-${st.remaining.protein} ג׳ חלבון.${st.planned_not_eaten.kcal ? ` מתוכננים עוד ${st.planned_not_eaten.kcal} קק״ל שעדיין לא סומנו כ"אכלתי".` : ''}`, cards };
   }
+  if (/להחליף|במקום|חלופה|תחליף/.test(t)) {
+    const res = suggestMeal(uid, { slot: slotIn(t) }, cards);
+    if (res.error) return { text: res.error, cards };
+    return { text: `אפשר להחליף בכל אחת מהאפשרויות האלה ל${res.slot_label} — הן בנויות על מה שנשאר לך היום (כ-${res.budget_for_meal.kcal} קק״ל ו-${res.budget_for_meal.protein} ג׳ חלבון לארוחה). ביומן אפשר גם ללחוץ על פריט ← "החלף" כדי לקבל תחליף עם ערכים דומים.`, cards };
+  }
   if (/מה (כדאי|לאכול|אוכל)|הצע|ארוחה|ערב|צהריים|בוקר|ביניים/.test(t)) {
     const res = suggestMeal(uid, { slot: slotIn(t) }, cards);
     if (res.error) return { text: res.error, cards };
     return { text: `ל${res.slot_label} נשארו לך כ-${res.budget_for_meal.kcal} קק״ל ו-${res.budget_for_meal.protein} ג׳ חלבון (מתוך מה שנשאר היום). שלוש אפשרויות:`, cards };
   }
-  return { text: 'אפשר לכתוב לי למשל:\n• "הבוקר שקלתי 119.8"\n• "מה כדאי לי לאכול הערב?"\n• "יש לי בבית ביצים, קוטג׳ ופיתה, מה אפשר להכין?"\n• "איך אגיע לחלבון שלי בלי לבשל?"\n• "למה השארת את אותן קלוריות?"', cards };
+  if (/כמה (קלוריות|קלוריה|חלבון|פחמימות|שומן)|ערכים/.test(t)) return { text: 'לא מצאתי את המזון הזה במאגר. נסה לכתוב את שמו אחרת (למשל "פיתה", "ביצה L", "גביע יוגורט"), או חפש ב"אבחר בעצמי".', cards };
+  return { text: 'במצב הזה אני עונה מהמאגר ומהיומן שלך: ערכים של מזון ("כמה קלוריות יש בביצה L?"), כמה נשאר לך היום, מה לאכול בארוחה הבאה, ורישום שקילה ("הבוקר שקלתי 119.8").', cards };
 }
 function slotIn(t) { for (const [re, s] of SLOT_WORDS) if (re.test(t)) return s; return undefined; }

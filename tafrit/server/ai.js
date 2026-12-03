@@ -2,6 +2,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { TOOL_DEFS, runTool, localReply, normUrl } from './tools.js';
 import { chatAppend, chatList } from './db.js';
+import { instantReply } from './quick.js';
 import { israelDate, israelTime, hebDay } from '../shared/dates.js';
 
 export const MODEL = process.env.TAFRIT_MODEL || 'claude-opus-5-5';
@@ -10,7 +11,10 @@ let client = null;
 const getClient = () => (client ||= new Anthropic());
 
 const SYSTEM = `אתה "מלווה התזונה שלי" באפליקציה "תפריטי פרו". אתה עוזר AI ולא איש מקצוע רפואי.
-כתוב בעברית פשוטה, חמה וקצרה (2–5 משפטים), בלי כותרות ובלי טבלאות.
+כתוב בעברית פשוטה, חמה וקצרה (2–5 משפטים), בלי כותרות ובלי טבלאות. ענה ישר על מה שנשאל, בחופשיות — לא רשימת דוגמאות.
+- שאלת ערכים ("כמה קלוריות/חלבון יש ב…"): המספר במשפט הראשון. מצא את המזון ב-search_food וחשב ב-portion לפי יחידה טבעית (ביצה L, פיתה, פרוסה, גביע) — לא לפי 100 ג׳. משקל ליחידה הוא ממוצע, אז כתוב "כ־". שאלת המשך ("ואם אכלתי שתיים?") מתייחסת לאותו מזון ולאותו גודל מההודעה הקודמת.
+- שאלה בצ׳אט היא מידע בלבד: אל תרשום ביומן. הכרטיס מאפשר "שמור להמשך היום" (מתוכנן) או "אכלתי" (נספר פעם אחת).
+- מתכונים — רק כשמבקשים במפורש מתכון/שף. "במה אפשר להחליף…" = חלופה עם ערכים דומים מהמאגר (suggest_meal), לא מתכון.
 
 כללים:
 - כל מספר (קלוריות, חלבון, גרמים, משקל, ממוצעים, יעדים) חייב לבוא מתוצאת כלי. אל תחשב בראש ואל תמציא כמויות.
@@ -55,6 +59,12 @@ export async function chat(user, message, { chef = false, slot = null } = {}) {
   const text = String(message || '').trim().slice(0, 2000);
   if (!text) throw Object.assign(new Error('הודעה ריקה'), { status: 400 });
   chatAppend(uid, 'user', { text });
+  // שאלות ערכים / "כמה נשאר לי" / "ואם אכלתי שתיים?" — ישר מהמאגר והיומן: מיידי, וזהה לכרטיס המזון גם כשה-AI לא זמין
+  if (!chef) {
+    let quick = null;
+    try { quick = instantReply(uid, text); } catch (e) { console.error('[quick]', e?.message); }
+    if (quick) { chatAppend(uid, 'assistant', quick); return quick; }
+  }
   // מצב בסיסי: בלי ספק חיצוני; גם כשאין למשתמש הסכמה לשליחה לספק AI
   if (!aiEnabled() || !user.ai_consent_at) {
     const rep = localReply(uid, text);
@@ -73,14 +83,7 @@ export async function chat(user, message, { chef = false, slot = null } = {}) {
   const wantChef = chef || CHEF_RE.test(text);
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
-      const res = await getClient().beta.messages.create({
-        model: MODEL, max_tokens: 16000,
-        betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
-        output_config: { effort: wantChef ? 'medium' : 'low' },
-        system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
-        tools: [...TOOL_DEFS, ...WEB_TOOLS],
-        messages,
-      });
+      const res = await callClaude(messages, wantChef);
       if (res.stop_reason === 'refusal') { finalText = 'אני לא יכול לעזור בבקשה הזו. אפשר לשאול על ארוחות, שקילות או היעדים שלך.'; break; }
       messages.push({ role: 'assistant', content: res.content });
       collectFetched(res.content, fetched);
@@ -108,6 +111,22 @@ export async function chat(user, message, { chef = false, slot = null } = {}) {
   const reply = { text: finalText || 'הנה מה שמצאתי:', cards: dedupe(cards), mode: 'ai', ...(webUsed ? { web: true } : {}) };
   chatAppend(uid, 'assistant', reply);
   return reply;
+}
+
+/** קריאה ל-Claude. אם הקריאה המלאה נכשלת (לא בגלל מפתח או עומס) — ניסיון נוסף בצורה הפשוטה: בלי חיפוש ברשת ובלי תוספות בטא */
+let simpleMode = false;
+async function callClaude(messages, wantChef) {
+  const base = { model: MODEL, max_tokens: 16000, system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }], messages };
+  if (!simpleMode) {
+    try {
+      return await getClient().beta.messages.create({ ...base, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', output_config: { effort: wantChef ? 'medium' : 'low' }, tools: [...TOOL_DEFS, ...WEB_TOOLS] });
+    } catch (e) {
+      if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.RateLimitError || !(e?.status >= 400 && e?.status < 500)) throw e;
+      console.error('[ai] full request rejected, retrying simple:', e?.status, e?.message);
+      if (!messages.some(m => Array.isArray(m.content) && m.content.some(b => b.type === 'server_tool_use'))) simpleMode = true;
+    }
+  }
+  return getClient().messages.create({ ...base, tools: TOOL_DEFS });
 }
 
 function merge(list) { const out = []; for (const m of list) { if (out.length && out[out.length - 1].role === m.role) out[out.length - 1].content += '\n' + m.content; else out.push({ ...m }); } return out; }
