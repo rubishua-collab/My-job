@@ -8,6 +8,7 @@ import { R } from '../registry.js';
 import { calcMorning, num, r2, sum, normName } from '../calc.js';
 import { readTables, morningFromTables, extractRows, mRowsOf, cell } from './imports-core.js';
 import { pmBarHTML, bindPmBar } from '../rp-bar.js';
+import { openPdfSheet } from '../acc-pdf.js';
 
 const HE_M = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
 const HM = { 'ינואר': 1, 'פברואר': 2, 'מרץ': 3, 'מרס': 3, 'אפריל': 4, 'מאי': 5, 'יוני': 6, 'יולי': 7, 'אוגוסט': 8, 'ספטמבר': 9, 'אוקטובר': 10, 'נובמבר': 11, 'דצמבר': 12 };
@@ -69,12 +70,13 @@ R.partnerTab = async (el) => {
       <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn" id="pm-new">＋ חשבון חודשי חדש</button><button class="btn ghost" id="pm-xl">העלאת קובץ Excel</button></div></div>
     <div class="card pm-sum" id="pm-sum"><div class="row sp"><b>סיכום הקו המשותף עם ${esc(p.name)}</b><span class="muted small">${H.items.length} ${H.items.length === 1 ? 'חודש' : 'חודשים'}</span></div>
       <div class="pm-tot"><span>ריבית <b class="num">${money(H.total.interest)}</b></span><span>קרן <b class="num">${money(H.total.principal)}</b></span><span>סה״כ סופי <b class="num" id="pm-tot-final">${money(H.total.final)}</b></span></div></div>
-    <div class="list" id="pm-hist">${H.items.map(x => `<a class="li noc link pm-row" href="#/acc/${esc(x.id)}" data-month="${esc(x.month)}" style="text-decoration:none;color:inherit">
+    <div class="list" id="pm-hist">${H.items.map(x => `<div class="accrow pm-acc" data-pmacc="${esc(x.month)}"><a class="li noc link pm-row" href="#/acc/${esc(x.id)}" data-month="${esc(x.month)}" style="text-decoration:none;color:inherit">
       <div class="t">${esc(x.label)}</div><div class="a"><span data-pmfinal>${money(x.final)}</span><div class="small muted">סה״כ סופי</div></div>
-      <div class="m"><span>עודכן לאחרונה: <span class="num">${esc(full(x.updatedAt))}</span></span><span>${x.rows} שורות</span>${x.uploadedAt ? `<span>הועלה מקובץ: <span class="num">${esc(full(x.uploadedAt))}</span></span>` : ''}</div></a>`).join('') || '<div class="empty">עוד אין חשבונות לשותף הזה. פתח חשבון חודשי חדש או העלה קובץ Excel.</div>'}</div>`;
+      <div class="m"><span>עודכן לאחרונה: <span class="num">${esc(full(x.updatedAt))}</span></span><span>${x.rows} שורות</span>${x.uploadedAt ? `<span>הועלה מקובץ: <span class="num">${esc(full(x.uploadedAt))}</span></span>` : ''}</div></a><div class="accbtns"><button class="accpdf" type="button" data-pmpdf="${esc(x.id)}" aria-label="שליחת PDF — ${esc(x.label)}">שליחת<br>PDF</button></div></div>`).join('') || '<div class="empty">עוד אין חשבונות לשותף הזה. פתח חשבון חודשי חדש או העלה קובץ Excel.</div>'}</div>`;
   $('#pm-p', el).onchange = (e) => { if (e.target.value === '+') return partnerSheet(null, (np) => { viewState.set('accounts', { pid: np.id }); R.partnerTab(el); }, () => { e.target.value = pid; }); viewState.set('accounts', { pid: e.target.value }); R.partnerTab(el); };
   $('#pm-pct-ed', el).onclick = () => partnerSheet(p, () => R.partnerTab(el));
   $('#pm-new', el).onclick = () => newMonthSheet(pid);
+  $('#pm-hist', el).onclick = (e) => { const b = e.target.closest('[data-pmpdf]'); if (!b) return; e.preventDefault(); e.stopPropagation(); openPdfSheet(b.dataset.pmpdf); };
   $('#pm-xl', el).onclick = () => uploadSheet(pid);
 };
 R.partnerNew = () => { viewState.set('accounts', { kind: 'pmonth' }); newMonthSheet(viewState.get('accounts').pid || ''); };

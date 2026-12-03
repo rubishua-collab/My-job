@@ -16,7 +16,41 @@ export const money=n=>'<span class="num'+(n<0?' neg':'')+'">'+fmt(n)+' ₪</span
 export function isoLabel(iso){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||'');return m?m[3]+'.'+m[2]+'.'+m[1]:(iso||'');}
 export function weekday(iso){try{return new Date(iso+'T12:00:00').toLocaleDateString('he-IL',{weekday:'long'});}catch(e){return '';}}
 export const pctS=n=>String(Math.round(n*100)/100)+'%';
-export const KL={morning:'חשבון בוקר',collectors:'חשבון גובים',split:'פיצול',work:'איסוף יומי'};
+export const KL={morning:'חשבון בוקר',collectors:'חשבון גובים',split:'פיצול',work:'איסוף יומי',pmonth:'חשבון חודשי עם שותף'};
+const HE_MONTHS=['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
+export const monthHeP=ym=>{const m=/^(\d{4})-(\d{2})$/.exec(ym||'');return m?HE_MONTHS[+m[2]-1]+' '+m[1]:'';};
+/* חשבון חודשי עם שותף: אותם חישובים ועיגול כמו במסך (calcMorning על הנתונים השמורים), כל שורות הגבייה בטבלה אחת
+   (שם, ריבית, קרן), חלוקת הריבית במפורש — לקרן הקו / יתרת הריבית לחלוקה, באחוזים ובשקלים — וסעיפי הסיכום */
+export function pmonthHTML(acc){
+  const c=calcMorning(acc), rows=(acc.rows||[]).filter(r=>r&&(r.n||+r.i||+r.p)), mon=monthHeP(acc.month);
+  const sec=(n,t,inner)=>'<section class="rs"><h3 class="rh"><span class="rn">'+n+'</span>'+esc(t)+'</h3>'+inner+'</section>';
+  const calc=(list,cls)=>'<table class="rt '+(cls||'slate')+'"><thead><tr><th>פריט</th><th class="a">סכום</th></tr></thead><tbody>'+
+    list.map(r=>'<tr class="'+(r[2]||'')+'"><td>'+esc(r[0])+'</td><td class="a">'+money(r[1])+'</td></tr>').join('')+'</tbody></table>';
+  const made=new Date().toLocaleString('he-IL',{timeZone:'Asia/Jerusalem',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).replace(',','');
+  let h='<header class="rhead">'+RSEAL+'<div class="rht"><span class="rbrand">יומן חשבון בוקר · קו משותף</span><h2 class="rtitle">חשבון חודשי עם '+esc(acc.partner||'השותף')+'</h2>'+
+    '<div class="rsub">חודש ההתחשבנות: <b>'+esc(mon)+'</b> · הופק: <span class="num">'+esc(made)+'</span></div></div></header>';
+  h+='<div class="pm-hl"><div><span>השותף</span><b>'+esc(acc.partner||'')+'</b></div><div><span>חודש ההתחשבנות</span><b>'+esc(mon)+'</b></div><div class="fin"><span>סה״כ סופי</span><b class="num">'+money(c.final)+'</b></div></div>';
+  h+=sec(1,'שורות הגבייה ('+rows.length+')','<table class="rt pm-rows"><thead><tr><th class="ix">#</th><th>לקוח</th><th class="a">ריבית</th><th class="a">קרן</th></tr></thead><tbody>'+
+    (rows.length?rows.map((r,i)=>'<tr><td class="ix">'+(i+1)+'</td><td>'+esc(r.n||'(ללא שם)')+'</td><td class="a">'+money(+r.i||0)+'</td><td class="a">'+money(+r.p||0)+'</td></tr>').join(''):'<tr class="none"><td colspan="4">אין שורות גבייה</td></tr>')+
+    '</tbody><tfoot><tr class="tot"><td></td><td>סה״כ ('+rows.length+' שורות)</td><td class="a">'+money(c.interest)+'</td><td class="a">'+money(c.principal)+'</td></tr></tfoot></table>');
+  h+=sec(2,'חלוקת הריבית',calc([['סה״כ ריבית (100%)',c.interest],['הופרש לקרן הקו ('+pctS(c.lp)+')',c.line,'hl'],['נותר לחלוקה — יתרת הריבית ('+pctS(c.rp)+')',c.robi,'hl'],
+    ['ניכוי משלוחים',-c.courier],['לקרן הקו לאחר משלוחים',c.lineRem]]));
+  h+=sec(3,'בניית הקרן',calc([['קרן שנגבתה',c.principal],['לקרן הקו לאחר משלוחים',c.lineRem],['קרן קיימת',c.keren],['סה״כ כל הקרנות',c.kerenTotal,'hl']]));
+  h+=sec(4,'הלוואות','<table class="rt brown"><thead><tr><th class="ix">#</th><th>הלוואה</th><th class="a">סכום</th></tr></thead><tbody>'+
+    (c.loans.length?c.loans.map((l,i)=>'<tr><td class="ix">'+(i+1)+'</td><td>'+esc(l.n||'(ללא שם)')+'</td><td class="a">'+money(l.a)+'</td></tr>').join(''):'<tr class="none"><td colspan="3">אין הלוואות</td></tr>')+
+    '</tbody><tfoot><tr class="tot"><td></td><td>סה״כ הלוואות</td><td class="a">'+money(c.loansTotal)+'</td></tr></tfoot></table>');
+  h+=sec(5,'סיכום סופי','<table class="rt slate"><thead><tr><th>פריט</th><th class="a">סכום</th></tr></thead><tbody>'+
+    '<tr><td>ריבית שנגבתה</td><td class="a">'+money(c.interest)+'</td></tr>'+
+    '<tr><td>הופרש לקרן הקו ('+pctS(c.lp)+')</td><td class="a">'+money(c.line)+'</td></tr>'+
+    '<tr><td>נותר לחלוקה — יתרת הריבית ('+pctS(c.rp)+')</td><td class="a">'+money(c.robi)+'</td></tr>'+
+    '<tr><td>לקרן הקו לאחר משלוחים</td><td class="a">'+money(c.lineRem)+'</td></tr>'+
+    '<tr><td>קרן שנגבתה</td><td class="a">'+money(c.principal)+'</td></tr>'+
+    '<tr><td>קרן קיימת</td><td class="a">'+money(c.keren)+'</td></tr>'+
+    '<tr class="hl"><td>סה״כ כל הקרנות</td><td class="a">'+money(c.kerenTotal)+'</td></tr>'+
+    '<tr><td>ניכוי הלוואות</td><td class="a">'+money(-c.loansTotal)+'</td></tr>'+
+    '<tr class="final'+(c.final<0?' negbg':'')+'"><td>סה״כ סופי</td><td class="a">'+money(c.final)+'</td></tr></tbody></table>');
+  return h;
+}
 export const KC={morning:'',collectors:'c',split:'s',work:'w'};
 // app.html 4814
 export const origView=a=>a.kind==='split'?Object.assign({},a,{records:a.orig}):Object.assign({},a,a.orig);
@@ -77,11 +111,12 @@ export function collectorsHTML(acc,opts){
   if(!acc.coll&&c.noCollector) h+='<div class="rnote"><b>יש שורות ללא שם גובה.</b> כדאי להשלים אותן לפני שליחה.</div>';
   return h;
 }
-export const reportHTML=(acc,opts)=>acc.kind==='morning'?morningHTML(acc,opts):(acc.kind==='split'?splitHTML(acc,opts):(acc.kind==='work'?workHTML(acc,opts):collectorsHTML(acc,opts)));
+export const reportHTML=(acc,opts)=>acc.kind==='pmonth'?pmonthHTML(acc):acc.kind==='morning'?morningHTML(acc,opts):(acc.kind==='split'?splitHTML(acc,opts):(acc.kind==='work'?workHTML(acc,opts):collectorsHTML(acc,opts)));
 export function shareText(acc){
   const dl=isoLabel(acc.date);
   if(acc.kind==='work') return workText(acc);
   if(acc.kind==='split'){const sc=calcSplit(acc.records||[]);return 'פיצול '+dl+'\n'+sc.blocks.filter(b=>!b.special).map(b=>b.c+': '+fmt(b.total)+' ₪').join('\n')+'\nסה״כ: '+fmt(sc.grand)+' ₪';}
+  if(acc.kind==='pmonth') return 'חשבון חודשי עם '+(acc.partner||'השותף')+' · '+monthHeP(acc.month)+'\nסה״כ סופי: '+fmt(calcMorning(acc).final)+' ₪';
   if(acc.kind==='morning') return 'חשבון בוקר '+dl+'\nסה״כ סופי: '+fmt(calcMorning(acc).final)+' ₪';
   const c=calcCollectors(acc.entries);
   if(acc.coll&&c.groups.length===1){const g=c.groups[0]; return 'חשבון גובים · '+g.c+' · '+dl+'\nחובות: '+fmt(g.debtTotal)+' ₪\nהוצאות: '+fmt(g.expTotal)+' ₪\nנטו: '+fmt(g.net)+' ₪';}
@@ -227,7 +262,8 @@ export function splitHTML(acc,opts){
 
 /* ====================== PDF + WhatsApp — app.html 5179-5237 ====================== */
 function stageEl(){ let s=document.getElementById('pdf-stage'); if(!s){ s=document.createElement('div'); s.id='pdf-stage'; document.body.appendChild(s); } return s; }
-export async function buildPdf(html,acc){
+export async function buildPdf(html,acc,popts){
+  popts=popts||{};
   await Promise.all([loadVendor('html2canvas.min.js'),loadVendor('jspdf.umd.min.js')]);
   lgvStyle(); const stage=stageEl(); stage.innerHTML='<article class="report">'+html+'</article>';
   try{
@@ -237,26 +273,33 @@ export async function buildPdf(html,acc){
     const measure=st=>{ const r=st.getBoundingClientRect(), c=[];
       st.querySelectorAll('tbody tr, tfoot tr, .rl').forEach(tr=>c.push(tr.getBoundingClientRect().bottom-r.top));
       st.querySelectorAll('.rs, .cblock').forEach(s=>c.push(s.getBoundingClientRect().top-r.top));
-      return {cand:c.sort((a,b)=>a-b),h:Math.ceil(st.scrollHeight)}; };
+      const T=[]; st.querySelectorAll('table').forEach(t=>{ const th=t.tHead; if(!th) return; const a=th.getBoundingClientRect(), b=t.getBoundingClientRect(); T.push({h0:a.top-r.top,h1:a.bottom-r.top,end:b.bottom-r.top}); });
+      return {cand:c.sort((a,b)=>a-b),h:Math.ceil(st.scrollHeight),T}; };
     let M=measure(stage);
     const scale=Math.max(1,Math.min(2,Math.sqrt(14e6/(W*M.h))));
     const canvas=await window.html2canvas(stage,{scale,backgroundColor:'#ffffff',useCORS:true,logging:false,onclone:d=>{ const st=d.getElementById(stage.id); if(st) M=measure(st); }});
     const k=canvas.width/W, pageH=W*(277/190);
     const cand=M.cand, totalH=Math.max(M.h,Math.ceil(canvas.height/k));
-    const slices=[]; let y=0;
+    const slices=[]; let y=0, head=null;
     while(y<totalH-1){
-      const limit=y+pageH;
-      if(limit>=totalH){slices.push([y,totalH]);break;}
+      const hh=head?head[1]-head[0]:0, limit=y+pageH-hh;
+      if(limit>=totalH){slices.push([y,totalH,head]);break;}
       let b=0; for(const c of cand){ if(c>y+pageH*0.35&&c<=limit) b=c; }
-      if(!b) b=limit; slices.push([y,b]); y=b;
+      if(!b) b=limit; slices.push([y,b,head]); y=b;
+      // טבלה שממשיכה לעמוד הבא — כותרות העמודות חוזרות בראש העמוד
+      head=null; if(popts.repeatHead) for(const t of (M.T||[])){ if(t.h1<b-1&&t.end>b+2){ head=[t.h0,t.h1]; } }
     }
+    if(window.__pdfDebug) window.__pdfDebug.push(slices.map(x=>({y0:x[0],y1:x[1],head:!!x[2]}))); // לבדיקות בלבד
     const {jsPDF}=window.jspdf; const pdf=new jsPDF({unit:'mm',format:'a4',orientation:'p'});
     slices.forEach((s,i)=>{
       const sy=Math.round(s[0]*k), sh=Math.max(1,Math.round((s[1]-s[0])*k));
-      const pc=document.createElement('canvas'); pc.width=canvas.width; pc.height=sh;
-      const ctx=pc.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,pc.width,sh); ctx.drawImage(canvas,0,sy,canvas.width,sh,0,0,canvas.width,sh);
+      const hy=s[2]?Math.round(s[2][0]*k):0, hh=s[2]?Math.max(1,Math.round((s[2][1]-s[2][0])*k)):0;
+      const pc=document.createElement('canvas'); pc.width=canvas.width; pc.height=sh+hh;
+      const ctx=pc.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,pc.width,sh+hh);
+      if(hh) ctx.drawImage(canvas,0,hy,canvas.width,hh,0,0,canvas.width,hh);
+      ctx.drawImage(canvas,0,sy,canvas.width,sh,0,hh,canvas.width,sh);
       if(i) pdf.addPage();
-      pdf.addImage(pc.toDataURL('image/jpeg',0.92),'JPEG',10,10,190,(s[1]-s[0])*(190/W));
+      pdf.addImage(pc.toDataURL('image/jpeg',0.92),'JPEG',10,10,190,((s[1]-s[0])+(s[2]?s[2][1]-s[2][0]:0))*(190/W));
     });
     const name=(acc.kind==='morning'?'חשבון-בוקר-':(acc.kind==='report'?'דוח-תקופה-':(acc.kind==='split'?'פיצול-גובים-':(acc.kind==='work'?'איסוף-יומי-'+(acc.coll?String(acc.coll).replace(/[\\\/:*?"<>|\s]+/g,'-')+'-':''):'חשבון-גובים-'+(acc.coll?String(acc.coll).replace(/[\\\/:*?"<>|\s]+/g,'-')+'-':'')))))+isoLabel(acc.date)+'.pdf';
     return {blob:pdf.output('blob'),name};
@@ -288,6 +331,10 @@ export async function sharePdf(html,acc,text,box,btn){
 
 /* ---- עיצוב החשבון המודפס — app.html 241-291, 365, 377-383, 405-407, 418, 891-897. נשאר בהיר בשני מצבי התצוגה, זה מסמך ---- */
 export const REPORT_CSS=`
+.report .pm-hl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 4px}
+.report .pm-hl>div{border:1px solid var(--rline);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;background:var(--r-tint)}
+.report .pm-hl span{font-size:12px;color:var(--ink-muted)}.report .pm-hl b{font-size:16px}.report .pm-hl .fin{background:var(--r-hl);border-color:var(--r-gold)}.report .pm-hl .fin b{font-size:19px}
+.report .rt tr{break-inside:avoid}
 .report .rnotes{white-space:pre-line;font-size:12.5px;color:#4d3a08;margin-top:2px}
 .report,#pdf-stage{--paper:#ffffff;--ink:#16223a;--ink-muted:#5a6678;--rline:#cfd6df;--zebra:#f4f6fa;
   --r-blue:#1d3f6e;--r-brown:#7a4a1c;--r-slate:#3a4a60;--r-green:#17603f;--r-hl:#fbf1d6;--r-neg:#b3261e;--r-hit:#ffd978;

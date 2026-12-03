@@ -4,9 +4,10 @@
 // ״נשלח״ לא מוצג לעולם: הדפדפן לא מקבל אישור שליחה מוואטסאפ או מהמייל, רק שהקובץ הועבר לאפליקציה.
 import { get } from './api.js';
 import { $, esc, dmy, weekday, openSheet } from './ui.js';
-import { reportHTML, buildPdf, shareText, KL } from './features/reports-print.js';
+import { reportHTML, buildPdf, shareText, KL, monthHeP } from './features/reports-print.js';
 
-export const pdfName = (a) => `${KL[a.kind] || 'חשבון'} ${String(a.date || '').split('-').reverse().join('-')}.pdf`;
+const safe = (t) => String(t || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+export const pdfName = (a) => a.kind === 'pmonth' ? `חשבון חודשי עם ${safe(a.partner) || 'שותף'} - ${monthHeP(a.month)}.pdf` : `${KL[a.kind] || 'חשבון'} ${String(a.date || '').split('-').reverse().join('-')}.pdf`;
 const canShareFile = (f) => { try { return !!(navigator.canShare && navigator.share && navigator.canShare({ files: [f] })); } catch { return false; } };
 function download(blob, name) { const u = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
 
@@ -18,7 +19,9 @@ export async function openPdfSheet(id) {
   const kind = KL[a.kind] || '';
   const name = pdfName(a); const dname = name.replace(/\.pdf$/, '');
   const disp = `<b>״${esc(dname)}״</b> (PDF)`;
-  $('#pdfhead', s.el).innerHTML = `<div class="note info" style="margin:0"><b style="font-size:17px">${esc(a.title || kind)}</b><br>${esc(kind)} · ${esc(weekday(a.date))} ${dmy(a.date)}</div>`;
+  $('#pdfhead', s.el).innerHTML = a.kind === 'pmonth'
+    ? `<div class="note info" style="margin:0"><b style="font-size:17px">חשבון עם ${esc(a.partner || '')} · ${esc(monthHeP(a.month))}</b><br>${esc(kind)} · ${(a.rows || []).length} שורות</div>`
+    : `<div class="note info" style="margin:0"><b style="font-size:17px">${esc(a.title || kind)}</b><br>${esc(kind)} · ${esc(weekday(a.date))} ${dmy(a.date)}</div>`;
   const body = $('#pdfbody', s.el);
   body.innerHTML = `<p class="small muted" id="pdfst" role="status">מכין את הקובץ ${disp}…</p>
     <div class="grid" style="grid-template-columns:1fr;gap:8px">
@@ -30,7 +33,7 @@ export async function openPdfSheet(id) {
     <div id="pout" style="margin-top:10px"></div><div id="pview"></div>`;
   const html = reportHTML(a); const text = shareText(a);
   let file, blob;
-  try { ({ blob } = await buildPdf(html, a)); file = new File([blob], name, { type: 'application/pdf' }); }
+  try { ({ blob } = await buildPdf(html, a, { repeatHead: a.kind === 'pmonth' })); file = new File([blob], name, { type: 'application/pdf' }); }
   catch (e) { $('#pdfst', s.el).innerHTML = `<span class="neg">לא הצלחתי ליצור PDF: ${esc(e && e.message || '')}</span>`; return; }
   if (!document.body.contains(body)) return; // החלון נסגר בינתיים
   const kb = Math.max(1, Math.round(blob.size / 1024));

@@ -124,10 +124,24 @@ function header(ctx, extra = '') {
 const HE_M = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
 export const pmMonth = (ym) => { const m = /^(\d{4})-(\d{2})$/.exec(ym || ''); return m ? HE_M[+m[2] - 1] + ' ' + m[1] : ''; };
 const pmTitle = (a) => `חשבון עם ${a.partner || 'השותף'} · ${pmMonth(a.month)}`;
+// ״שליחת PDF״ ליד ״שמור שינויים״. יש שינויים שטרם נשמרו — פעולה אחת ״שמור ושתף PDF״: השיתוף נפתח רק אחרי שהשמירה הצליחה,
+// וה־PDF נבנה מהנתונים השמורים (לא ממה שמוצג במסך)
+const pmPdfBtn = () => { const d = SaveCtl.isDirty(); return `<button class="btn sm wa" type="button" data-pmpdf-here data-dirtylabel="שמור ושתף PDF" data-cleanlabel="שליחת PDF">${d ? 'שמור ושתף PDF' : 'שליחת PDF'}</button>`; };
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-pmpdf-here]'); if (!b) return; e.preventDefault();
+  const m = /^#\/acc\/([^?]+)/.exec(location.hash); if (!m || b.disabled) return;
+  if (SaveCtl.isDirty()) {
+    b.disabled = true; const t0 = b.textContent; b.textContent = 'שומר…';
+    const ok = await SaveCtl.saveAll(); b.disabled = false; b.textContent = t0;
+    if (!ok) { toast('השמירה נכשלה — ה־PDF לא נשלח. נסה שוב.', 6000); return; }
+    b.textContent = 'שליחת PDF';
+  }
+  openPdfSheet(decodeURIComponent(m[1]));
+});
 function pmHeader(ctx) {
   const a = ctx.a;
   return `<div class="band pm-band"><div class="grow"><div class="eyebrow">${PM} · קו משותף</div><h1 id="pm-title">${esc(pmTitle(a))}</h1><div class="acctimes band-t" data-acctimes>${timesHTML(a._times)}</div></div>
-  <div class="row no-print">${App.can.finance ? `<a class="btn sm" href="#/acc/${a.id}?edit=1">עריכה</a>` : ''}${SaveCtl.button('id="hsave"')}</div></div>
+  <div class="row no-print">${App.can.finance ? `<a class="btn sm" href="#/acc/${a.id}?edit=1">עריכה</a>` : ''}${SaveCtl.button('id="hsave"')}${pmPdfBtn()}</div></div>
   <div class="daybar no-print"><a class="btn ghost sm" href="#/accounts" id="pm-back">‹ כל החודשים של ${esc(a.partner || 'השותף')}</a></div>`;
 }
 // סרגל ״חלוקת הריבית״ במסך החשבון החודשי: כל הזזה מעדכנת מיד את הסכומים במסך (מחושבים מחדש מהשורות);
@@ -1037,7 +1051,7 @@ function renderEditor(ctx) {
     return out;
   };
   const drawE = () => {
-    view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">עריכה${a.kind === 'pmonth' ? ' · ' + PM : ''}</div><h1 id="pm-title">${esc(a.kind === 'pmonth' ? pmTitle(a) : a.title)}</h1></div><div class="row no-print">${SaveCtl.button('id="hsave"')}</div></div>
+    view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">עריכה${a.kind === 'pmonth' ? ' · ' + PM : ''}</div><h1 id="pm-title">${esc(a.kind === 'pmonth' ? pmTitle(a) : a.title)}</h1></div><div class="row no-print">${SaveCtl.button('id="hsave"')}${a.kind === 'pmonth' ? pmPdfBtn() : ''}</div></div>
     <div class="card"><div class="grid">${a.kind === 'pmonth' ? `<div class="f"><span>חודש החשבון</span><b>${esc(pmMonth(a.month))}</b></div><div class="f"><span>שותף</span><b>${esc(a.partner || '')}</b></div>` : `<label class="f">תאריך<input class="in" type="date" id="ed-date" value="${esc(a.date)}"></label><label class="f">כותרת<input class="in" id="ed-title" value="${esc(a.title)}"></label>`}
     ${isM(a.kind) ? `<label class="f">קרן קיימת<input class="in n" id="ed-keren" inputmode="decimal" value="${esc(a.keren ?? '')}"></label><label class="f">משלוחים<input class="in n" id="ed-courier" inputmode="decimal" value="${esc(a.courier ?? '')}"></label>` : ''}</div>
     <div id="ed-sum"></div>${a.kind === 'pmonth' ? pmBarHTML(a.rp ?? null, { unknown: a.rp == null }) : ''}</div>
