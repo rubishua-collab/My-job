@@ -102,6 +102,44 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
     assert.match(t, /החזרי קרן שנגבו: 6,000/); assert.match(t, /לפירוט בלבד/);
   });
 
+  const stageText = async (n0) => { await p.waitForFunction((n) => window.__stage.length > n, n0, { timeout: 30000 });
+    return p.evaluate(() => { const el = document.createElement('div'); el.innerHTML = window.__stage[window.__stage.length - 1].replace(/<\/(td|th|div|span|b|h2|h3)>/g, ' </$1>'); return el.textContent.replace(/[‎‏]/g, '').replace(/−/g, '-').replace(/\s+/g, ' '); }); };
+  await step('משכורות רובי וצחי מתוך יתרת הריבית: טרם הוגדר → הזנה 50/50 → 5,422.68 + 5,422.67 = 10,845.35; הסרגל מעדכן', async () => {
+    await p.goto(URL + '/#/acc/' + NOV); await p.reload(); await p.waitForSelector('.pl-break');
+    assert.match(await txt('[data-m="robiPay"]'), /טרם הוגדר יחס/); assert.ok(await p.locator('[data-ssunk]').count());
+    await p.fill('[data-ss="r"]', '50'); assert.strictEqual(await p.inputValue('[data-ss="p"]'), '50');
+    assert.match(await txt('[data-m="robiPay"]'), /6,778\.35/); assert.match(await txt('[data-m="partnerPay"]'), /6,778\.34/); // 13,556.69 בחלוקה שווה
+    await p.fill('[data-pmbar] [data-in="l"]', '60'); // 60% לקו, 40% למשכורות
+    assert.match(await txt('[data-m="robi"]'), /10,845\.35/); assert.match(await txt('[data-m="robiPay"]'), /5,422\.68/); assert.match(await txt('[data-m="partnerPay"]'), /5,422\.67/);
+    const T = await txt('.pl-break'); const i0 = T.indexOf('יתרת הריבית לחלוקה'), i1 = T.indexOf('משכורת רובי (50% מהיתרה) 5,422.68'), i2 = T.indexOf('משכורת צחי (50% מהיתרה) 5,422.67');
+    assert.ok(i0 >= 0 && i1 > i0 && i2 > i1, T);
+    await p.click('#hsave'); await p.waitForFunction(() => /נשמר בשעה/.test(document.querySelector('[data-savest]')?.textContent || ''), null, { timeout: 10000 });
+    const a = await api('GET', '/api/accounts/' + NOV); assert.strictEqual(a.rp, 40); assert.strictEqual(a.ss, 50); assert.strictEqual(a.finalKeren, 223639.03);
+    assert.strictEqual((await api('GET', '/api/partners')).find(x => x.id === PID).ss, 50);
+    await p.reload(); await p.waitForSelector('.pl-break'); assert.match(await txt('[data-m="partnerPay"]'), /5,422\.67/); assert.strictEqual(await p.inputValue('[data-ss="r"]'), '50');
+  });
+
+  await step('שכר העובד +100 ₪: גידול נטו וקרן הסגירה יורדים ב־100 בדיוק; הריבית, היתרה והמשכורות זהות — במסך וב־PDF', async () => {
+    const b0 = await api('GET', '/api/accounts/' + NOV), d0 = (await api('GET', '/api/accounts/' + DEC)).finalKeren;
+    const a = await put(NOV, { worker: 100 }, 'w100');
+    assert.strictEqual(a.finalKeren, 223539.03); assert.strictEqual((await api('GET', '/api/accounts/' + DEC)).finalKeren, Math.round((d0 - 100) * 100) / 100);
+    await p.goto(URL + '/#/acc/' + NOV); await p.waitForSelector('.pl-break'); const T = await txt('.pl-break');
+    for (const x of ['ריבית שנגבתה החודש 27,113.38', 'יתרת הריבית לחלוקה (40%) 10,845.35', 'משכורת רובי (50% מהיתרה) 5,422.68', 'משכורת צחי (50% מהיתרה) 5,422.67', 'משלוחים שנוכו מחלק הקו -4,000', 'שכר העובד שנוכה מחלק הקו -100', 'גידול נטו בקרן החודש 12,168.03', 'קרן הקו בסוף החודש 223,539.03']) assert.ok(T.includes(x), x + '\n' + T);
+    assert.match(await txt('.pm-close'), /223,539\.03/);
+    const n0 = await p.evaluate(() => window.__stage.length); await p.click('[data-pmpdf-here]'); const S = await stageText(n0);
+    for (const x of ['ריבית שנגבתה החודש 27,113.38', 'יתרת הריבית לחלוקה (40%) 10,845.35', 'משכורת רובי (50% מהיתרה) 5,422.68', 'משכורת צחי (50% מהיתרה) 5,422.67', 'שכר העובד שנוכה מחלק הקו -100', 'גידול נטו בקרן החודש 12,168.03', 'קרן הקו בסוף החודש 223,539.03']) assert.ok(S.includes(x), 'PDF: ' + x + '\n' + S.slice(0, 1500));
+    assert.ok(S.indexOf('יתרת הריבית לחלוקה') < S.indexOf('משכורת רובי') && S.indexOf('משכורת צחי') < S.indexOf('משלוחים שנוכו'));
+    await p.reload();
+  });
+
+  await step('שכר כלול במשלוחים — מוצג בפירוט בלי ניכוי נוסף; בעריכה יש שדה שכר העובד', async () => {
+    const a = await put(NOV, { worker: 100, workerIn: true }, 'win'); assert.strictEqual(a.finalKeren, 223639.03);
+    await p.goto(URL + '/#/acc/' + NOV); await p.waitForSelector('.pl-break'); assert.ok((await txt('.pl-break')).includes('שכר העובד — כלול בסכום המשלוחים, לא מנוכה שוב 100'));
+    await p.goto(URL + '/#/acc/' + NOV + '?edit=1'); await p.waitForSelector('#ed-worker'); assert.ok(await p.isChecked('#ed-workerin'));
+    await p.uncheck('#ed-workerin'); assert.match(await txt('#ed-final'), /223,539\.03/); assert.match(await txt('#ed-final'), /משכורת רובי 5,422\.68/);
+    await put(NOV, { worker: 0, workerIn: false }, 'w0');
+  });
+
   await step('שותף אחר והקו הפרטי — ללא שינוי', async () => {
     const o = await api('GET', '/api/accounts/' + OM); assert.strictEqual(o.finalKeren, O0); assert.ok(!o._line);
     assert.strictEqual(JSON.stringify(await api('GET', '/api/accounts/' + MOR).then(a => [a.rp, a.finalKeren])), M0);

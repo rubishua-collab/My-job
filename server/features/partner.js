@@ -20,17 +20,19 @@ export async function register(ctx) {
   const invOf = (pid) => { const P = getDoc('partners', pid); return P && !P.deleted && P.data.inv && +P.data.inv.amount > 0 ? P.data.inv : null; };
   const chainFor = (pid, over) => { const inv = invOf(pid); if (!inv) return null; const L = months(pid).map(x => ({ id: x.id, ...(over && over.id === x.id ? over.data : x.data) })); if (over && !L.some(a => a.id === over.id)) L.push({ id: over.id, ...over.data }); return { inv, map: pLineChain(L, inv) }; };
   const lineOf = (id, data) => { const pid = data && data.pid; if (!pid) return null; const ch = chainFor(pid, { id, data }); if (!ch) return null; const c = ch.map.get(id); if (!c) return null;
-    const L = [...ch.map.entries()]; const i = L.findIndex(([k]) => k === id); return { inv: r2(ch.inv.amount), open: c.open, close: c.close, growth: c.growth, first: c.first, needOpen: c.needOpen, prevId: i > 0 ? L[i - 1][0] : null }; };
+    const L = [...ch.map.entries()]; const i = L.findIndex(([k]) => k === id); const P = getDoc('partners', pid); return { inv: r2(ch.inv.amount), ssDef: P && P.data.ss != null ? P.data.ss : null, open: c.open, close: c.close, growth: c.growth, first: c.first, needOpen: c.needOpen, prevId: i > 0 ? L[i - 1][0] : null }; };
   ctx.pmLine = (id, data) => lineOf(id, data);
   // אחרי שינוי בחודש (ריבית, אחוז, משלוחים) — יתרות הפתיחה והסגירה של החודשים שאחריו מתעדכנות לפי הסדר
   const recalc = (pid, user) => { const ch = chainFor(pid); if (!ch) return; for (const x of months(pid).sort((a, b) => a.data.month.localeCompare(b.data.month))) { const c = ch.map.get(x.id); if (c && x.data.finalKeren !== c.close) putDoc('accounts', x.id, { ...x.data, finalKeren: c.close }, { user, action: 'עדכון קרן הקו', note: 'חישוב מחדש אחרי שינוי בחודש קודם' }); } };
   ctx.pmRecalc = recalc;
+  // יחס המשכורות (האחוז של רובי מתוך יתרת הריבית): נשמר בחודש, וגם אצל השותף כנקודת פתיחה לחודשים הבאים
+  ctx.pmSs = (pid, ss, user) => { const d = getDoc('partners', pid); if (d && !d.deleted && d.data.ss !== ss) putDoc('partners', pid, { ...d.data, ss }, { user, note: `יחס משכורות: רובי ${ss}%` }); };
   const summary = (x, ch) => { const a = x.data, c = ch ? ch.map.get(x.id) : calcMorning(a); return { id: x.id, version: x.version, month: a.month, label: monthHe(a.month), title: a.title, final: c.final, interest: c.interest, principal: c.principal, rows: (a.rows || []).length, rp: mRp(a), line: ch ? { open: c.open, growth: c.growth, close: c.close, line: c.line, courier: c.courier, needOpen: c.needOpen } : null, updatedAt: a.changedAt || a.updatedAt || x.updated_at, uploadedAt: a.uploadedAt || null, file: (a.uploads || []).slice(-1)[0]?.file || '' }; };
 
   // השותפים + אחוזי החלוקה שהוגדרו לקו המשותף
   r.get('/api/partners', (req, res, { user }) => {
     need(can.finance(user));
-    return partners().map(p => { const ch = chainFor(p.id); const M = months(p.id).map(x => summary(x, ch)).sort((x, y) => y.month.localeCompare(x.month)); return { id: p.id, name: p.name, rp: p.rp ?? null, inv: p.inv || null, count: M.length, last: M[0] || null }; }).sort((x, y) => x.name.localeCompare(y.name, 'he'));
+    return partners().map(p => { const ch = chainFor(p.id); const M = months(p.id).map(x => summary(x, ch)).sort((x, y) => y.month.localeCompare(x.month)); return { id: p.id, name: p.name, rp: p.rp ?? null, inv: p.inv || null, ss: p.ss ?? null, count: M.length, last: M[0] || null }; }).sort((x, y) => x.name.localeCompare(y.name, 'he'));
   });
   r.post('/api/partners', (req, res, { user, body }) => {
     need(can.finance(user));

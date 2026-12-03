@@ -2,7 +2,7 @@
 import { get, save, uid } from './api.js';
 import { $, $$, esc, fmt, money, dmy, weekday, todayISO, when, toast, openSheet, viewState } from './ui.js';
 import { App, onLive } from './app.js';
-import { calcPLine } from './calc.js';
+import { calcPLine, ssOk } from './calc.js';
 import { calcMorning, calcCollectors, calcSplit, workGroups, calcWork, wExpList, normName, num, r2, sum, collKey, cleanColl, normStatus, normTime, CHANGE, NOC_SP } from './calc.js';
 import { normPhone, phoneProblem, fmtPhone } from './phone.js';
 import { openSendSheet } from './wa-ui.js';
@@ -151,22 +151,28 @@ function bindPmView(ctx) {
   const { view } = ctx; const box = $('[data-pmbar]', view); if (!box) return;
   if (ctx.pmRp === undefined || ctx.pmRpV !== ctx.a._version) { ctx.pmRp = ctx.a.rp ?? null; ctx.pmRpV = ctx.a._version; }
   const live = (rp) => { const put = (k, v) => $$(`[data-m="${k}"]`, view).forEach(el => { el.innerHTML = v; });
-    if (ctx.a._line) { const c = plc({ ...ctx.a, rp }); put('rp', fmt(c.rp)); put('lp', fmt(c.lp)); ['robi', 'line', 'courierNeg', 'growth', 'close', 'accAfter'].forEach(k => put(k, money(k === 'courierNeg' ? -c.courier : c[k]))); return; }
+    if (ctx.a._line) { const c = plc({ ...ctx.a, rp, ss: ctx.pmSs ?? ctx.a.ss }); put('rp', fmt(c.rp)); put('lp', fmt(c.lp)); ['robi', 'line', 'courierNeg', 'growth', 'close', 'accAfter'].forEach(k => put(k, money(k === 'courierNeg' ? -c.courier : c[k])));
+      put('ssR', c.pay ? fmt(c.pay.ss) + '%' : '—'); put('ssP', c.pay ? fmt(c.pay.ps) + '%' : '—'); put('robiPay', c.pay ? money(c.pay.robiPay) : 'טרם הוגדר יחס'); put('partnerPay', c.pay ? money(c.pay.partnerPay) : 'טרם הוגדר יחס'); return; }
     const c = calcMorning({ ...ctx.a, rp }); put('rp', fmt(c.rp)); put('lp', fmt(c.lp)); ['robi', 'line', 'lineRem', 'kerenTotal', 'final'].forEach(k => put(k, money(c[k]))); };
   bindPmBar(box, { rp: ctx.pmRp, data: () => ctx.a, finalOf: ctx.a._line ? (rp) => plc({ ...ctx.a, rp }).close : null, onChange: (rp) => { ctx.pmRp = rp; live(rp); SaveCtl.dirty(); } });
   pmOpenBind(ctx);
-  if (ctx.pmRp != null && ctx.pmRp !== ctx.a.rp) live(ctx.pmRp);
+  if (ctx.pmSsV !== ctx.a._version) { ctx.pmSs = null; ctx.pmSsV = ctx.a._version; }
+  const ssDirty = () => ctx.pmSs != null && ctx.pmSs !== (ctx.a.ss ?? null);
+  if (ctx.a._line) { bindSs($('[data-ssbox]', view), (n) => { ctx.pmSs = n; live(ctx.pmRp ?? ctx.a.rp); SaveCtl.dirty(); }); if (ssDirty()) { $('[data-ss="r"]', view).value = ctx.pmSs; $('[data-ss="p"]', view).value = r2(100 - ctx.pmSs); } }
+  if ((ctx.pmRp != null && ctx.pmRp !== ctx.a.rp) || ssDirty()) live(ctx.pmRp ?? ctx.a.rp);
   let op = null;
   SaveCtl.register('pm-rp', {
-    isDirty: () => ctx.pmRp != null && ctx.pmRp !== ctx.a.rp,
+    isDirty: () => (ctx.pmRp != null && ctx.pmRp !== ctx.a.rp) || ssDirty(),
     save: async () => {
-      const data = { ...ctx.a, rp: ctx.pmRp }; ['prev', '_version', '_updatedAt', '_updatedBy', '_times', 'id', '_lreq'].forEach(k => delete data[k]);
+      const ss = ctx.pmSs ?? ctx.a.ss ?? (ctx.a._line ? ctx.a._line.ssDef : null) ?? null;
+      if ((ctx.pmRp ?? ctx.a.rp) == null) { toast('בחר יחס בסרגל ״חלוקת הריבית״ לפני השמירה', 6000); return false; }
+      const data = { ...ctx.a, rp: ctx.pmRp ?? ctx.a.rp, ...(ctx.a._line ? { ss } : {}) }; delete data._line; ['prev', '_version', '_updatedAt', '_updatedBy', '_times', 'id', '_lreq'].forEach(k => delete data[k]);
       op = op || uid();
       try { const r = await save('PUT', '/api/accounts/' + ctx.a.id, { data, baseVersion: ctx.a._version, opId: op }, { label: 'חלוקת הריבית ' + (ctx.a.title || ''), queue: false });
-        op = null; ctx.a.rp = ctx.pmRp; ctx.a._version = r.version; ctx.pmRpV = r.version; if (r.times) { ctx.a._times = r.times; paintTimes(r.times); } return true; }
+        op = null; ctx.a.rp = data.rp; if (ctx.a._line) { ctx.a.ss = ss; ctx.pmSs = null; ctx.pmSsV = r.version; } ctx.a._version = r.version; ctx.pmRpV = r.version; if (r.times) { ctx.a._times = r.times; paintTimes(r.times); } return true; }
       catch (e) { if (!e.network) op = null; toast('החלוקה לא נשמרה: ' + (e.network ? 'אין קליטה' : e.message), 6000); return false; }
     },
-    discard: () => { ctx.pmRp = ctx.a.rp ?? null; },
+    discard: () => { ctx.pmRp = ctx.a.rp ?? null; ctx.pmSs = null; },
   });
 }
 // items לשליחה: {ref,name,phone,amount,time,collector,date}
@@ -328,7 +334,7 @@ function bindBar(ctx) {
 
 // ---------- חשבון בוקר ----------
 // ---- ״קרן הקו״ לפי השקעה מקורית (הקו עם צחי): פתיחה → הפרשה מהריבית → משלוחים → סגירה. החזרי קרן — לפירוט בלבד ----
-const plc = (a) => calcPLine(a, a._line.open, a._line.inv);
+const plc = (a) => calcPLine(a, a._line.open, a._line.inv, a._line.ssDef);
 const plBreak = (c, a) => `<div class="tbl-wrap"><table class="pl-break"><tbody>
     <tr><td>השקעה מקורית</td><td class="a">${money(c.invest)}</td></tr>
     <tr><td>גידול מצטבר עד תחילת החודש</td><td class="a">${money(c.accBefore)}</td></tr>
@@ -336,10 +342,22 @@ const plBreak = (c, a) => `<div class="tbl-wrap"><table class="pl-break"><tbody>
     <tr><td>ריבית שנגבתה החודש</td><td class="a">${money(c.interest)}</td></tr>
     <tr><td>הופרש לקו (<span data-m="lp">${fmt(c.lp)}</span>%)</td><td class="a" data-m="line">${money(c.line)}</td></tr>
     <tr><td>יתרת הריבית לחלוקה (<span data-m="rp">${fmt(c.rp)}</span>%)</td><td class="a" data-m="robi">${money(c.robi)}</td></tr>
+    <tr class="pl-pay"><td>↳ משכורת רובי (<span data-m="ssR">${c.pay ? fmt(c.pay.ss) + '%' : '—'}</span> מהיתרה)</td><td class="a" data-m="robiPay">${c.pay ? money(c.pay.robiPay) : 'טרם הוגדר יחס'}</td></tr>
+    <tr class="pl-pay"><td>↳ משכורת ${esc(a.partner || 'השותף')} (<span data-m="ssP">${c.pay ? fmt(c.pay.ps) + '%' : '—'}</span> מהיתרה)</td><td class="a" data-m="partnerPay">${c.pay ? money(c.pay.partnerPay) : 'טרם הוגדר יחס'}</td></tr>
     <tr><td>משלוחים שנוכו מחלק הקו</td><td class="a" data-m="courierNeg">${money(-c.courier)}</td></tr>
+    <tr><td>${c.workerIn ? 'שכר העובד — כלול בסכום המשלוחים, לא מנוכה שוב' : 'שכר העובד שנוכה מחלק הקו'}</td><td class="a" data-m="workerNeg">${c.workerIn ? money(c.worker) : money(-c.worker)}</td></tr>
     <tr class="tot"><td>גידול נטו בקרן החודש</td><td class="a" data-m="growth">${money(c.growth)}</td></tr>
     <tr class="final"><td>קרן הקו בסוף החודש</td><td class="a" data-m="close">${money(c.close)}</td></tr>
-    <tr><td>גידול מצטבר מאז ההשקעה המקורית</td><td class="a" data-m="accAfter">${money(c.accAfter)}</td></tr></tbody></table></div>`;
+    <tr><td>גידול מצטבר מאז ההשקעה המקורית</td><td class="a" data-m="accAfter">${money(c.accAfter)}</td></tr></tbody></table></div>
+  <p class="small muted pl-ded">הריבית מתחלקת קודם לפי הסרגל. המשלוחים ושכר העובד מנוכים מחלק הקו בלבד, כל הוצאה פעם אחת. יתרת הריבית לחלוקה מתחלקת במלואה בין רובי ל${esc(a.partner || 'שותף')}.</p>`;
+// יחס המשכורות בין רובי לשותף (מתוך יתרת הריבית לחלוקה) — נשמר לחודש החשבון
+const ssBox = (ss, a) => `<div class="pl-ss no-print" data-ssbox><b>חלוקת היתרה בין רובי ל${esc(a.partner || 'שותף')}</b>${ss == null ? '<div class="note warn small" data-ssunk>טרם הוגדר יחס. הזן אותו ושמור — הוא יישמר לחודש הזה.</div>' : ''}
+  <div class="grid2"><label class="f">רובי (%)<input class="in num" data-ss="r" inputmode="decimal" autocomplete="off" value="${ss == null ? '' : ss}"></label><label class="f">${esc(a.partner || 'השותף')} (%)<input class="in num" data-ss="p" inputmode="decimal" autocomplete="off" value="${ss == null ? '' : r2(100 - ss)}"></label></div></div>`;
+function bindSs(box, onChange) {
+  if (!box) return; const r = $('[data-ss="r"]', box), p = $('[data-ss="p"]', box);
+  const set = (v, other, val) => { const n = ssOk(val); if (n == null) return; other.value = String(r2(100 - n)); const u = $('[data-ssunk]', box); if (u) u.remove(); onChange(other === p ? n : r2(100 - n)); };
+  r.oninput = () => set(r.value, p, r.value); p.oninput = () => set(p.value, r, p.value);
+}
 // קרן פתיחה של החודש הראשון שלא אושרה (בחשבון הישן רשומה ״קרן קיימת״ אחרת) — בוחרים לפני עדכון החשבון השמור
 const plOpenCard = (a) => { const n = a._line && a._line.needOpen; if (!n) return ''; const c1 = calcPLine(a, n.invest, a._line.inv), c2 = calcPLine(a, n.legacy, a._line.inv);
   return `<div class="note warn pl-open" id="pl-open" role="alert"><b>אשר את קרן הפתיחה של ${esc(pmMonth(n.month))}</b><br>בחשבון השמור רשומה ״קרן קיימת״ של ${money(n.legacy)}, ומקורה לא מתועד. בחר מה הייתה קרן הפתיחה:
@@ -358,7 +376,7 @@ function plineView(ctx, vis) {
   return `<div class="rep">${plOpenCard(a)}
   ${pmBarHTML(a.rp ?? null, { unknown: a.rp == null })}
   ${ctx.filter ? '<div class="note warn">מוצגות רק השורות שתואמות לסינון. הסיכומים מחושבים על כל החשבון.</div>' : ''}
-  <h3><span class="n">1</span>קרן הקו</h3>${plBreak(c, a)}
+  <h3><span class="n">1</span>קרן הקו</h3>${plBreak(c, a)}${ssBox(a.ss ?? a._line.ssDef ?? null, a)}
   <h3><span class="n">2</span>שורות הגבייה</h3><div class="tbl-wrap"><table><thead><tr><th></th><th>#</th><th>לקוח</th><th class="a">ריבית</th><th class="a">החזר קרן</th></tr></thead><tbody>${rows.map((r, i) => `<tr data-key="${esc(r._k)}"><td>${ck(ctx, r._k)}</td><td>${i + 1}</td><td>${esc(r.n)}</td><td class="a">${money(+r.i || 0)}</td><td class="a">${money(+r.p || 0)}</td></tr>`).join('')}
     <tr class="tot"><td></td><td></td><td>סה״כ</td><td class="a">${money(c.interest)}</td><td class="a">${money(c.principal)}</td></tr></tbody></table></div>
   <div class="note info pl-princ">החזרי קרן שנגבו: <b class="num">${money(c.principal)}</b> — חלק מהכסף שכבר הושקע. מוצגים בפירוט בלבד ולא נוספים שוב לקרן הקו.</div>
@@ -1029,7 +1047,7 @@ function renderEditor(ctx) {
   timesHooks(ctx);
   const saveE = async () => {
     if (a.kind === 'split') (a.records || []).forEach(r => { if (r.n && !r.fn) { const p = String(r.n).trim().split(' '); r.fn = p[0]; r.ln = p.slice(1).join(' '); } });
-    const data = { ...a }; ['prev', '_version', '_updatedAt', '_updatedBy', '_times', 'id'].forEach(k => delete data[k]);
+    const data = { ...a }; ['prev', '_line', '_version', '_updatedAt', '_updatedBy', '_times', 'id'].forEach(k => delete data[k]);
     if (editedAt) data._editedAt = editedAt;
     const errEl = () => $('#ed-err', view);
     if (a.kind === 'pmonth' && ctx.a._line && ctx.a._line.needOpen) { if (errEl()) errEl().innerHTML = '<div class="note err" role="alert">אשר קודם את קרן הפתיחה של החודש (למעלה), ואז שמור.</div>'; toast('אשר קודם את קרן הפתיחה של החודש', 6000); return false; }
@@ -1062,7 +1080,7 @@ function renderEditor(ctx) {
       const c = calcMorning(a); const pv = ctx.a.prev; const unk = a.kind === 'pmonth' && a.rp == null;
       if (a.kind === 'pmonth' && ctx.a._line) { const L = { ...a, _line: ctx.a._line }, p = plc(L);
         el.innerHTML = plOpenCard(L) + (unk ? `<div class="note warn" id="ed-final">הסיכום השמור: קרן הקו בסוף החודש <b>${money(a.finalKeren ?? 0)}</b>. בחר יחס בסרגל לפני השמירה.</div>`
-          : `<div class="note info" id="ed-final">קרן הקו בסוף החודש לפי הנתונים: <b>${money(p.close)}</b> (קרן פתיחה ${fmt(p.open)} + הופרש לקו ${fmt(p.line)} (${fmt(p.lp)}%) − משלוחים ${fmt(p.courier)} = גידול נטו ${fmt(p.growth)}; יתרת הריבית לחלוקה ${fmt(p.robi)} (${fmt(p.rp)}%); החזרי קרן ${fmt(p.principal)} — לפירוט בלבד)</div>`);
+          : `<div class="note info" id="ed-final">קרן הקו בסוף החודש לפי הנתונים: <b>${money(p.close)}</b> (קרן פתיחה ${fmt(p.open)} + הופרש לקו ${fmt(p.line)} (${fmt(p.lp)}%) − משלוחים ${fmt(p.courier)}${p.workerIn ? ` (כולל שכר העובד ${fmt(p.worker)})` : ` − שכר העובד ${fmt(p.worker)}`} = גידול נטו ${fmt(p.growth)}; יתרת הריבית לחלוקה ${fmt(p.robi)} (${fmt(p.rp)}%)${p.pay ? `: משכורת רובי ${fmt(p.pay.robiPay)} (${fmt(p.pay.ss)}%), משכורת ${esc(a.partner || 'השותף')} ${fmt(p.pay.partnerPay)} (${fmt(p.pay.ps)}%)` : ' — טרם הוגדר יחס המשכורות'}; החזרי קרן ${fmt(p.principal)} — לפירוט בלבד)</div>`);
         pmOpenBind({ ...ctx, view }); return; }
       el.innerHTML = (pv ? `<div class="note ${r2(+a.keren || 0) === pv.final ? 'ok' : 'warn'}">הקרן הסופית של החשבון הקודם (${pv.month ? pmMonth(pv.month) : dmy(pv.date)}): <b>${fmt(pv.final)}</b>. הקרן הקיימת צריכה להיות שווה לה כדי שהקרן תיספר פעם אחת. ${r2(+a.keren || 0) !== pv.final ? `<button class="btn sm" id="ed-carry">העתק ${fmt(pv.final)}</button>` : '✓'}</div>` : '')
         + (unk ? `<div class="note warn" id="ed-final">הסיכום השמור: קרן סופית <b>${money(a.finalKeren ?? 0)}</b>. לא ניתן לזהות בוודאות את החלוקה ששימשה לחישוב — בחר יחס בסרגל לפני השמירה.</div>`
@@ -1099,7 +1117,7 @@ function renderEditor(ctx) {
   const drawE = () => {
     view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">עריכה${a.kind === 'pmonth' ? ' · ' + PM : ''}</div><h1 id="pm-title">${esc(a.kind === 'pmonth' ? pmTitle(a) : a.title)}</h1></div><div class="row no-print">${SaveCtl.button('id="hsave"')}${a.kind === 'pmonth' ? pmPdfBtn() : ''}</div></div>
     <div class="card"><div class="grid">${a.kind === 'pmonth' ? `<div class="f"><span>חודש החשבון</span><b>${esc(pmMonth(a.month))}</b></div><div class="f"><span>שותף</span><b>${esc(a.partner || '')}</b></div>` : `<label class="f">תאריך<input class="in" type="date" id="ed-date" value="${esc(a.date)}"></label><label class="f">כותרת<input class="in" id="ed-title" value="${esc(a.title)}"></label>`}
-    ${isM(a.kind) ? `${a.kind === 'pmonth' && ctx.a._line ? `<div class="f"><span>קרן הפתיחה של החודש</span><b class="num">${money(ctx.a._line.open)}</b></div>` : `<label class="f">קרן קיימת<input class="in n" id="ed-keren" inputmode="decimal" value="${esc(a.keren ?? '')}"></label>`}<label class="f">משלוחים<input class="in n" id="ed-courier" inputmode="decimal" value="${esc(a.courier ?? '')}"></label>` : ''}</div>
+    ${isM(a.kind) ? `${a.kind === 'pmonth' && ctx.a._line ? `<div class="f"><span>קרן הפתיחה של החודש</span><b class="num">${money(ctx.a._line.open)}</b></div>` : `<label class="f">קרן קיימת<input class="in n" id="ed-keren" inputmode="decimal" value="${esc(a.keren ?? '')}"></label>`}<label class="f">משלוחים<input class="in n" id="ed-courier" inputmode="decimal" value="${esc(a.courier ?? '')}"></label>${a.kind === 'pmonth' && ctx.a._line ? `<label class="f">שכר העובד (מנוכה מחלק הקו)<input class="in n" id="ed-worker" inputmode="decimal" value="${esc(a.worker ?? '')}"></label><label class="f chk"><input type="checkbox" id="ed-workerin" ${a.workerIn ? 'checked' : ''}> שכר העובד כבר כלול בסכום המשלוחים</label><label class="f">משכורת רובי (% מיתרת הריבית)<input class="in n" id="ed-ss" inputmode="decimal" value="${esc(a.ss ?? ctx.a._line.ssDef ?? '')}"></label>` : ''}` : ''}</div>
     <div id="ed-sum"></div>${a.kind === 'pmonth' ? pmBarHTML(a.rp ?? null, { unknown: a.rp == null }) : ''}</div>
     ${Object.entries(spec).map(([li, cols]) => `<div class="card"><div class="row sp"><h2 id="ed-h-${li}">${LIST_NAMES[li]} (${a.kind === 'split' && li === 'records' ? customerCount(a[li]) : (a[li] || []).length})</h2><div class="row" style="flex-wrap:wrap;gap:6px"><button class="btn ghost sm" data-paste="${li}">הדבקה מאקסל</button><button class="btn sm" data-add="${li}">+ שורה</button>${a.kind === 'collectors' && li === 'entries' ? `<button class="btn sm exp-add" data-addx="${li}">+ הוצאה</button>` : ''}</div></div>
       ${searchable(li) ? `<div class="edsearch" role="search"><input class="in" type="search" data-edq="${li}" value="${esc(edQ[li] || '')}" placeholder="חיפוש לפי שם הלקוח" aria-label="חיפוש לפי שם הלקוח" dir="rtl" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><button type="button" class="edq-x" data-edqx="${li}" aria-label="נקה חיפוש" ${edQ[li] ? '' : 'hidden'}>נקה חיפוש</button></div>` : ''}
@@ -1132,6 +1150,10 @@ function renderEditor(ctx) {
       if (col[2] === 'b' && !v) delete r[k]; else r[k] = v;
       summary();
     });
+    { const w = $('#ed-worker', view), wi = $('#ed-workerin', view), ss = $('#ed-ss', view);
+      if (w) { w.addEventListener('input', touch); w.onchange = () => { touch(true); a.worker = num(w.value); summary(); }; }
+      if (wi) wi.onchange = () => { touch(); a.workerIn = wi.checked; summary(); };
+      if (ss) { ss.addEventListener('input', () => { const n = ssOk(ss.value); if (n != null || ss.value === '') { touch(); a.ss = n; summary(); } }); } }
     ['date', 'title', 'keren', 'courier'].forEach(k => { const el = $('#ed-' + k, view); if (el) el.onchange = () => { touch(true); a[k] = ['keren', 'courier'].includes(k) ? num(el.value) : el.value; summary(); }; });
     $$('[data-add]', view).forEach(b => b.onclick = () => { touch(); const li = b.dataset.add; const r = {}; spec[li].forEach(([k, , t]) => { if (t === 'n') r[k] = 0; else if (t === 'k') r[k] = 'd'; else if (t !== 'b') r[k] = ''; }); if (a.kind === 'split') Object.assign(r, { fn: '', ln: '', cnt: 1, side: false, man: 1 }); if (a.kind === 'work' && li === 'entries') r.s = ''; (a[li] ||= []).push(r); drawE(); const ins = $$(`[data-l="${li}"][data-k="n"]`, view); ins[ins.length - 1]?.focus(); });
     $$('[data-del]', view).forEach(b => b.onclick = () => { const [li, ri] = b.dataset.del.split('|'); const r = a[li][+ri]; if (confirm(`למחוק את השורה ״${r.n || ''}״?`)) { a[li].splice(+ri, 1); touch(); drawE(); } });

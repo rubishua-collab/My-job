@@ -270,13 +270,18 @@ export function lnSum(L){
    הפרשה לקו = הריבית שנגבתה × אחוז ההפרשה (אותו עיגול כמו בחשבון הבוקר: יתרת הריבית מעוגלת, ההפרשה = ריבית − יתרה).
    גידול נטו = ההפרשה פחות המשלוחים (פעם אחת). קרן סגירה = פתיחה + גידול נטו.
    החזרי קרן שנגבו מוצגים בפירוט בלבד — הם חלק מהכסף שכבר הושקע, ולא נוספים שוב לקרן. */
-export function calcPLine(a, open, invest){
+/* שכר העובד (באישור בעל התוכנה, 3.12.2026): מנוכה מחלק הקו בלבד, פעם אחת — או מוצג כ״כלול במשלוחים״ בלי ניכוי נוסף.
+   יתרת הריבית לחלוקה מתחלקת במלואה בין רובי לשותף לפי היחס שנשמר (ss = האחוז של רובי); השותף מקבל את ההשלמה, כך שהסכום יוצא מדויק עד האגורה. */
+export const ssOk=(v)=>{ if(v==null||v==='') return null; const n=+String(v).replace(',','.'); return isFinite(n)&&n>=0&&n<=100?Math.round(n*100)/100:null; };
+export function paySplit(robi, ss){ const s=ssOk(ss); if(s==null) return null; const c=Math.round(r2(robi)*100), rc=Math.round(c*s/100); return {ss:s, ps:r2(100-s), robiPay:rc/100, partnerPay:(c-rc)/100}; }
+export function calcPLine(a, open, invest, ssDef){
   const rows=a.rows||[];
   const interest=sum(rows.filter(r=>r.i).map(r=>r.i)), principal=sum(rows.filter(r=>r.p).map(r=>r.p));
   const rp=mRp(a), robi=rp===25?r2(interest*0.25):r2(interest*rp/100), line=r2(interest-robi), lp=r2(100-rp);
-  const courier=r2(+a.courier||0), growth=r2(line-courier);
+  const courier=r2(+a.courier||0), worker=r2(+a.worker||0), workerIn=!!a.workerIn, expenses=r2(courier+(workerIn?0:worker)), growth=r2(line-expenses);
   const inv=r2(+invest||0), o=r2(+open||0), close=r2(o+growth);
-  return {interest,principal,rp,lp,robi,line,courier,growth,invest:inv,open:o,close,accBefore:r2(o-inv),accAfter:r2(close-inv),final:close,loans:a.loans||[],loansTotal:sum((a.loans||[]).map(l=>l.a))};
+  const pay=paySplit(robi, a.ss!=null&&a.ss!==''?a.ss:ssDef);
+  return {interest,principal,rp,lp,robi,line,courier,worker,workerIn,expenses,pay,growth,invest:inv,open:o,close,accBefore:r2(o-inv),accAfter:r2(close-inv),final:close,loans:a.loans||[],loansTotal:sum((a.loans||[]).map(l=>l.a))};
 }
 // השרשרת של שותף: החודשים לפי הסדר; כל חודש עם האחוז השמור שלו. firstOpen = קרן פתיחה שאושרה לחודש הראשון (אם יש)
 export function pLineChain(list, inv){

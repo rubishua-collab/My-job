@@ -96,17 +96,20 @@ r.put('/api/accounts/:id', (req, res, { user, params, body }) => {
   need(can.finance(user));
   return once(body.opId, user, () => {
     const d = body.data; if (!d || !KIND_NAMES[d.kind]) throw err(400, 'נתונים חסרים');
-    const keyed = ensureKeys(d);
+    const keyed = ensureKeys(d); delete keyed._line; // ״קרן הקו״ מחושבת — לא נשמרת בחשבון
     // שיוך לקו נקבע ביצירה ולא משתנה: חשבון של הקו המשותף נשאר שלו (שותף + חודש), וחשבון פרטי לא יכול להפוך לחשבון שותף
     const cur0 = getDoc('accounts', params.id);
     if (cur0 && !cur0.deleted && ((cur0.data.kind === 'pmonth') !== (keyed.kind === 'pmonth'))) throw err(400, 'אי אפשר להעביר חשבון בין הקו הפרטי לקו המשותף');
     if (cur0 && cur0.data.kind === 'pmonth') for (const f of ['pid', 'partner', 'month', 'date', 'title', 'uploads', 'uploadedAt', 'createdAt']) { if (cur0.data[f] !== undefined) keyed[f] = cur0.data[f]; }
+    if (keyed.kind === 'pmonth') { if (keyed.ss === '' ) keyed.ss = null; if (keyed.ss != null) { const s = +keyed.ss; if (!isFinite(s) || s < 0 || s > 100) throw err(400, 'יחס המשכורות בין רובי לשותף צריך להיות בין 0 ל־100'); keyed.ss = Math.round(s * 100) / 100; }
+      keyed.worker = Math.round((+keyed.worker || 0) * 100) / 100; keyed.workerIn = !!keyed.workerIn; }
     if (keyed.kind === 'pmonth') { const v = +keyed.rp; if (keyed.rp == null || keyed.rp === '' || !isFinite(v) || v < 0 || v > 100) throw err(400, 'בחר יחס בסרגל ״חלוקת הריבית״ לפני שמירת חישוב חדש'); }
     if (keyed.kind === 'morning' || keyed.kind === 'pmonth') keyed.finalKeren = calcMorning(keyed).final;
     if (keyed.kind === 'pmonth' && featureCtx.pmLine) { const ln = featureCtx.pmLine(params.id, keyed); if (ln) keyed.finalKeren = ln.close; }
     keyed.updatedAt = now(); keyed.edits = (keyed.edits || 0) + 1;
     const out = putDoc('accounts', params.id, keyed, { user, baseVersion: body.baseVersion, note: body.note });
-    if (keyed.kind === 'pmonth' && featureCtx.pmRecalc) featureCtx.pmRecalc(keyed.pid, user); // החודשים שאחריו
+    if (keyed.kind === 'pmonth' && featureCtx.pmRecalc) featureCtx.pmRecalc(keyed.pid, user);
+    if (keyed.kind === 'pmonth' && featureCtx.pmSs && keyed.ss != null) featureCtx.pmSs(keyed.pid, keyed.ss, user); // יחס המשכורות נשמר גם כברירת מחדל לחודשים הבאים // החודשים שאחריו
     return { id: params.id, version: out.version, times: accTimes(out, out.data) };
   });
 });
