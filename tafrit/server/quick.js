@@ -131,9 +131,9 @@ const FOLLOW_Q = /^\s*(ו?אם|ומה (עם|אם)|וב|ול|ואם זה|ו(שת�
 /** מחזיר תשובה מיידית או null (ואז ממשיכים ל-Claude / למצב הבסיסי) */
 export function instantReply(uid, text) {
   const t = String(text || '').trim(); if (!t || t.length > 160) return null;
-  if (/מתכון|שף|בא לי|מתחשק/.test(t)) return null;
+  if (/מתכון|שף|בא לי|מתחשק|משהו אחר|תציע|הצע לי/.test(t)) return null;
   // 1) כמה נשאר לי היום
-  if (REMAIN_Q.test(t) && /(חלבון|קלורי|קק|היום|לי)/.test(t) && !/אחרי|אם אוכל|אם אכל/.test(t)) return remainAnswer(uid, t);
+  if (REMAIN_Q.test(t) && /(כמה|מה)\s.{0,25}(נשאר|נשארו|נותר|נותרו|היתרה)|^\s*(יתרה|היתרה)/.test(t) && !/אחרי|אם אוכל|אם אכל|תציע|הצע|ארוחה|מתאים|במקום/.test(t) && t.length < 70) return remainAnswer(uid, t);
   const amt = parseAmount(t); const size = parseSize(t); const nutrient = nutrientOf(t);
   // 2) שאלה על ערכים של מזון מסוים
   if (VALUE_Q.test(t)) {
