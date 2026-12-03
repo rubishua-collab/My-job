@@ -40,7 +40,7 @@ export function dayReportHTML(acc, { at = Date.now(), stale = '' } = {}) {
     const rows = g.rows.map(({ e }, i) => {
       const got = gotOf(e), [st, cls] = stOf(e), done = got > 0;
       return '<tr' + (done ? ' class="done"' : '') + '><td class="ix">' + (i + 1) + '</td><td class="t"><span class="num">' + esc(normTime(e.t) || '—') + '</span></td>' +
-        '<td>' + (done ? '<b class="okv">✓</b> ' : '') + esc(e.n || '') + '</td><td><span class="stl ' + cls + '">' + esc(st) + '</span></td>' +
+        '<td>' + (done ? '<b class="okv">✓</b> ' : '') + esc(e.n || '') + (e.cn ? '<div class="rnotes">הערה לגובה: ' + esc(e.cn) + '</div>' : '') + '</td><td><span class="stl ' + cls + '">' + esc(st) + '</span></td>' +
         '<td class="a">' + money(r2(num(e.a))) + '</td><td class="a">' + (done ? money(got) : '<span class="num">—</span>') + (got > r2(num(e.a)) ? '<div class="dr-ov">מעבר למתוכנן ' + money(r2(got - num(e.a))) + '</div>' : '') + '</td></tr>';
     }).join('');
     let foot = '<tr class="tot"><td></td><td colspan="3">סה״כ ' + esc(g.name) + ' (' + g.rows.length + ' לקוחות · ' + g.nGot + ' נגבו)</td><td class="a">' + money(g.exp) + '</td><td class="a">' + money(g.got) + '</td></tr>' +

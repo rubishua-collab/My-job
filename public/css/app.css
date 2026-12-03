@@ -334,3 +334,5 @@ tr.exp-row td{background:color-mix(in srgb,var(--warn-bg,#fff1d6) 55%,transparen
 .pr-add{display:inline-flex;gap:inherit;gap:6px;flex-wrap:nowrap}
 
 .chip.chip-add{border-style:dashed;font-weight:700;color:var(--accent-ink,#1d4f91)}
+
+.li .cnote{grid-column:2/-1;margin:4px 0 0}.ied-cn{min-height:64px;resize:vertical}

@@ -10,7 +10,7 @@ const hhIL = (t) => new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Asia/Je
 const gotOf = (e) => normStatus(e.s) === 'נאסף' ? (e.ga != null && e.ga !== '' ? r2(num(e.ga)) : r2(num(e.a))) : 0;
 const stLabel = (e) => { const s = normStatus(e.s) || ''; if (s !== 'נאסף') return s || 'ממתין'; const g = gotOf(e), a = r2(num(e.a)); return g < a ? `נגבה חלקית (${F(g)})` : g > a ? `נגבה יותר (${F(g)})` : 'נאסף'; };
 // השדות שמשפיעים על הדף של הגובה: [מפתח, שם, הצגה]
-const FIELDS = [['n', 'שם הלקוח', v => v || '—'], ['t', 'השעה', v => normTime(v) || '—'], ['a', 'הסכום', v => F(v)], ['p', 'הטלפון', v => v || '—'], ['addr', 'הכתובת', v => v || '—'], ['nt', 'ההערה', v => v || '—'], ['h', 'הקושי', v => v || '—'], ['pmt', 'אמצעי התשלום', v => v || '—']];
+const FIELDS = [['n', 'שם הלקוח', v => v || '—'], ['t', 'השעה', v => normTime(v) || '—'], ['a', 'הסכום', v => F(v)], ['p', 'הטלפון', v => v || '—'], ['addr', 'הכתובת', v => v || '—'], ['nt', 'ההערה', v => v || '—'], ['h', 'הקושי', v => v || '—'], ['pmt', 'אמצעי התשלום', v => v || '—'], ['cn', 'ההערה לגובה', v => v || '—']];
 const same = (k, x, y) => k === 'a' ? r2(num(x)) === r2(num(y)) : k === 't' ? (normTime(x) || '') === (normTime(y) || '') : String(x ?? '').trim() === String(y ?? '').trim();
 const joinHe = (parts) => parts.length < 2 ? (parts[0] || '') : parts.slice(0, -1).join(', ') + ' ו' + parts[parts.length - 1];
 const real = (e) => e && (e.n || num(e.a));
@@ -35,7 +35,7 @@ export async function register(ctx) {
       if (b && cb && (!a || moved)) add(cb, k, b.n, `האיסוף של ${b.n} הוסר מהדף שלך${moved ? ' (הועבר לגובה אחר)' : ''} — ${F(b.a)}${normTime(b.t) ? ', ' + normTime(b.t) : ''}.`, 'removed');
       if (a && ca && (!b || moved)) add(ca, k, a.n, `נוסף לך איסוף: ${a.n} — ${F(a.a)}${normTime(a.t) ? ', ' + normTime(a.t) : ''}.`, 'added');
       if (a && b && !moved && ca) {
-        const parts = FIELDS.filter(([f]) => !same(f, b[f], a[f])).map(([f, nm, fmt]) => `${nm} ${['t', 'addr', 'nt'].includes(f) ? 'השתנתה' : 'השתנה'} מ־${fmt(b[f])} ל־${fmt(a[f])}`);
+        const parts = FIELDS.filter(([f]) => !same(f, b[f], a[f])).map(([f, nm, fmt]) => `${nm} ${['t', 'addr', 'nt', 'cn'].includes(f) ? 'השתנתה' : 'השתנה'} מ־${fmt(b[f])} ל־${fmt(a[f])}`);
         if (stLabel(b) !== stLabel(a)) parts.push(`סטטוס הגבייה השתנה מ־${stLabel(b)} ל־${stLabel(a)}`);
         if (parts.length) add(ca, k, a.n, `המנהל עדכן את האיסוף של ${a.n}. ${joinHe(parts)}.`, 'changed');
       }

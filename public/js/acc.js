@@ -380,6 +380,7 @@ function workRow(ctx, e, gname) {
   const courier = e.by && e.by !== '@' ? `<span>גובה אחראי: <b>${esc(cleanColl(e.c) || gname)}</b> · אסף בפועל: <b>${esc(e.by)}</b></span>` : (e.by === '@' ? `<span>נאסף ע״י הגובה</span>` : '');
   return `<div class="li ${s === 'נאסף' ? 'got' : ''} ${ctx.sel.has(e._k) ? 'sel' : ''} link" data-row="${esc(e._k)}" data-key="${esc(e._k)}">${ck(ctx, e._k)}
     <div class="t">${e.t ? (App.can.finance ? `<button type="button" class="ef num" data-ef="t" data-efk="${esc(e._k)}" aria-label="עריכת השעה ${esc(e.t)} של ${esc(e.n)}">${esc(e.t)}</button> · ` : `<span class="num">${esc(e.t)}</span> · `) : ''}${esc(e.n)} ${s ? `<span class="pill ${s === 'נאסף' ? 'ok' : s === 'לא נאסף' ? 'err' : s === 'לא ענו' ? 'acc' : 'warn'}">${esc(s)}</span>` : ''}${e.h === 'קשה' ? ' <span class="pill err">קשה</span>' : ''}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</div>
+    ${e.cn ? `<div class="wnote cnote" data-cn="${esc(e._k)}">הערה לגובה: ${esc(e.cn)}</div>` : ''}
     ${(e._notes || []).length ? `<div class="wnotes">${e._notes.map(t => `<div class="wnote">✎ ${esc(t)}</div>`).join('')}</div>` : ''}
     <div class="a">${App.can.finance ? `<button type="button" class="ef" data-ef="a" data-efk="${esc(e._k)}" aria-label="עריכת הסכום של ${esc(e.n)}">${money(num(e.a))}</button>` : money(num(e.a))}${s === 'נאסף' && e.ga != null && e.ga !== '' && !e.pay ? `<div class="small muted">נגבה ${money(e.ga)}</div>` : ''}</div>
     ${s === 'נאסף' && e.ga != null && e.ga !== '' && !e.pay && num(e.ga) < num(e.a) ? `<div class="dgline galine"><span>מתוכנן ${money(num(e.a))}</span><span>| נגבה בפועל ${money(num(e.ga))}</span><span>| נותר לגבייה ${money(r2(num(e.a) - num(e.ga)))}</span><span class="pill warn">נגבה חלקית</span></div>` : ''}
@@ -594,7 +595,7 @@ async function runMark(ctx, key, s, reason, opId) {
   redraw(ctx);
   if (ctx.liveLater && !markBusy(ctx)) { ctx.liveLater = false; freshLoad(ctx).catch(() => {}); }
 }
-const EF_NAMES = { n: 'שם', p: 'טלפון', a: 'סכום', g: 'נגבה בפועל', t: 'שעה', h: 'קושי', c: 'גובה' };
+const EF_NAMES = { n: 'שם', p: 'טלפון', a: 'סכום', g: 'נגבה בפועל', t: 'שעה', h: 'קושי', c: 'גובה', cn: 'הערה לגובה' };
 // טקסט שינוי להיסטוריה: כל שדה ששונה — שם השדה, הערך הקודם והערך החדש (סימון, סכום, נגבה בפועל, שעה, גובה...)
 const H_NAMES = { ...EF_NAMES, c: 'גובה אחראי', s: 'סטטוס', ga: 'נגבה בפועל', by: 'אסף בפועל', pmt: 'אמצעי תשלום', nt: 'הערה', got: 'נגבה בפועל' };
 const hVal = (k, v) => { if (k === 's') return v || 'ממתין'; if (k === 'by') return v === '@' ? 'הגובה' : (v || '—'); if (k === 'c') return v || 'ללא גובה'; return (v === '' || v == null) ? '—' : String(v); };
@@ -684,9 +685,9 @@ async function savePart(ctx, op) {
 // ---------- עריכה בתוך השורה ----------
 // לחיצה על השעה / הסכום פותחת את השדה הזה בלבד; ״ערוך גבייה״ פותח את כל השדות של אותה גבייה (כמו בעריכה הרגילה).
 // השמירה מעדכנת רק את הגבייה שנבחרה לפי המזהה שלה. בכישלון — השדות נשארים פתוחים עם מה שהוקלד, ו״שמור״ שוב.
-const ALL_EF = ['n', 'p', 'a', 'g', 't', 'h', 'c'];
+const ALL_EF = ['n', 'p', 'a', 'g', 't', 'h', 'c', 'cn']; // ״הערה לגובה״ — אחרונה: מתחת לכל השדות ומעל ״שמור״ / ״ביטול״
 const efGot = (e) => normStatus(e.s) === 'נאסף' ? (e.ga != null && e.ga !== '' ? num(e.ga) : num(e.a)) : 0;
-const efVal = (e, k) => k === 'a' ? String(num(e.a)) : k === 'g' ? String(r2(efGot(e))) : k === 't' ? (normTime(e.t) || '') : k === 'c' ? cleanColl(e.c) : String(e[k] ?? '');
+const efVal = (e, k) => k === 'cn' ? String(e.cn ?? '') : k === 'a' ? String(num(e.a)) : k === 'g' ? String(r2(efGot(e))) : k === 't' ? (normTime(e.t) || '') : k === 'c' ? cleanColl(e.c) : String(e[k] ?? '');
 function inlineEditor(ctx, e) {
   const E = ctx.edit, v = (k) => E.vals[k] ?? efVal(e, k), dis = E.busy ? ' disabled' : '';
   const L = (k, inner, wide) => `<label class="f${wide ? ' ied-w' : ''}">${EF_NAMES[k]}${inner}</label>`;
@@ -697,6 +698,7 @@ function inlineEditor(ctx, e) {
     g: () => L('g', `<input class="in num" data-ei="g" inputmode="decimal" value="${esc(v('g'))}" autocomplete="off" aria-describedby="ied-gh-${esc(e._k)}"${dis}><span class="small muted" id="ied-gh-${esc(e._k)}">0 = לא נאסף</span>`),
     t: () => L('t', `<input class="in num" data-ei="t" type="time" value="${esc(normTime(v('t')) || '')}"${dis}>`),
     h: () => L('h', `<select class="in" data-ei="h"${dis}>${['', 'קשה', 'לא קשה'].map(x => `<option value="${x}" ${v('h') === x ? 'selected' : ''}>${x || '—'}</option>`).join('')}</select>`),
+    cn: () => L('cn', `<textarea class="in ied-cn" data-ei="cn" rows="2" maxlength="500" placeholder="הערה שהגובה יראה בשורה הזו (אפשר להשאיר ריק)"${dis}>${esc(v('cn'))}</textarea>`, true),
     c: () => L('c', `<select class="in" data-ei="c"${dis}><option value="">ללא גובה</option>${[...new Set((ctx.collList || []).concat(v('c') ? [v('c')] : []))].map(x => `<option ${collKey(x) === collKey(v('c')) ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`),
   };
   return `<div class="ied no-print" data-ied="${esc(e._k)}">${E.fields.length > 1 ? '<b class="ied-h">עריכת גבייה</b>' : ''}<div class="ied-f">${E.fields.map(k => fld[k]()).join('')}</div>

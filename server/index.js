@@ -198,15 +198,16 @@ r.post('/api/accounts/:id/entry', (req, res, { user, params, body }) => {
     if ('t' in set) { const raw = String(set.t ?? '').trim(); const v = raw ? normTime(raw) : ''; if (raw && !v) throw err(400, 'השעה לא מובנת. בחר שעה, למשל 18:30'); nv.t = v; }
     if ('h' in set) nv.h = normHard(set.h);
     if ('c' in set) nv.c = cleanColl(set.c);
+    if ('cn' in set) nv.cn = String(set.cn ?? '').replace(/\r/g, '').trim().slice(0, 500); // ״הערה לגובה״ — לשורה הזו בלבד (לפי המזהה שלה); ריק = נמחקת
     // ״נגבה בפועל״ (g): 0 / ריק — לא נאסף; פחות מהסכום — גבייה חלקית; שווה לסכום — נאסף במלואו
     const gOf = (x) => (x.s === 'נאסף' ? (x.ga != null && x.ga !== '' ? r2(num(x.ga)) : r2(num(x.a))) : 0);
     if ('g' in set) { const raw = String(set.g ?? '').trim(); const v = raw === '' ? 0 : r2(num(raw)); if (!isFinite(v) || v < 0 || (raw !== '' && !/\d/.test(raw))) throw err(400, 'הסכום שנגבה לא מובן. כתוב מספר, למשל 450'); nv.g = v; }
     // מניעת דריסה שקטה: לכל שדה שנשלח — הערך שהיה במסך כשהתחילה העריכה (base). אם בינתיים מישהו אחר (למשל הגובה) שינה
     // את אותו שדה — לא שומרים אותו ומודיעים. שינויים בשדות אחרים נשמרים כרגיל (כל שדה מתעדכן על הגרסה העדכנית של השורה).
     if (body.base && typeof body.base === 'object') {
-      const cur = { n: e.n ?? '', p: e.p ?? '', a: String(r2(num(e.a))), t: normTime(e.t) || '', h: e.h ?? '', c: cleanColl(e.c), g: String(gOf(e)) };
+      const cur = { n: e.n ?? '', p: e.p ?? '', a: String(r2(num(e.a))), t: normTime(e.t) || '', h: e.h ?? '', c: cleanColl(e.c), g: String(gOf(e)), cn: e.cn ?? '' };
       const norm = (k, v) => k === 'a' || k === 'g' ? String(r2(num(v))) : k === 't' ? (normTime(v) || '') : k === 'c' ? cleanColl(v) : String(v ?? '');
-      const FN = { n: 'השם', p: 'הטלפון', a: 'הסכום הצפוי', t: 'השעה', h: 'הקושי', c: 'הגובה', g: 'הסכום שנגבה' };
+      const FN = { n: 'השם', p: 'הטלפון', a: 'הסכום הצפוי', t: 'השעה', h: 'הקושי', c: 'הגובה', g: 'הסכום שנגבה', cn: 'ההערה לגובה' };
       const clash = Object.keys(nv).filter(k => k in body.base && norm(k, body.base[k]) !== norm(k, cur[k]) && norm(k, nv[k]) !== norm(k, cur[k]));
       if (clash.length) { const x = err(409, clash.map(k => `${FN[k]} שונה בינתיים ל-${cur[k] || '—'} (במסך שלך היה ${norm(k, body.base[k]) || '—'})`).join(' · ') + '. השינוי שלך באותו שדה לא נשמר כדי לא לדרוס — בדוק ושמור שוב.'); x.fields = clash; x.current = cur; throw x; }
     }

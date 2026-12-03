@@ -59,7 +59,7 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     await p.fill('#fq', 'יוסי'); await p.waitForTimeout(500);
     await row('y2').locator('[data-edrow]').click();
     const box = row('y2').locator('.ied'); await box.waitFor();
-    assert.deepStrictEqual(await box.locator('[data-ei]').evaluateAll(els => els.map(e => e.dataset.ei)), ['n', 'p', 'a', 'g', 't', 'h', 'c']);
+    assert.deepStrictEqual(await box.locator('[data-ei]').evaluateAll(els => els.map(e => e.dataset.ei)), ['n', 'p', 'a', 'g', 't', 'h', 'c', 'cn']);
     assert.strictEqual(await p.locator('.ied').count(), 1);
     await box.locator('[data-ei="p"]').fill('0539999999'); await box.locator('[data-ecancel]').click();
     assert.strictEqual(await p.locator('.ied').count(), 0); assert.strictEqual((await ent('y2')).p, '0521234567');
