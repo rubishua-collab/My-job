@@ -336,3 +336,8 @@ tr.exp-row td{background:color-mix(in srgb,var(--warn-bg,#fff1d6) 55%,transparen
 .chip.chip-add{border-style:dashed;font-weight:700;color:var(--accent-ink,#1d4f91)}
 
 .li .cnote{grid-column:2/-1;margin:4px 0 0}.ied-cn{min-height:64px;resize:vertical}
+
+/* חשבון חודשי עם שותף */
+.pm-card .f{max-width:420px}.pm-pct{margin-top:6px}.pm-tot{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:6px}
+.pm-row .t{font-weight:800}.pm-dt{width:auto;margin:6px 0}.pm-dt td{padding:2px 8px}.pm-diff ul{margin:4px 0 8px;padding-inline-start:18px}
+.pm-band h1{font-size:clamp(20px,5vw,28px)}.pm-file{margin:10px 0}

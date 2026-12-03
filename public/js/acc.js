@@ -18,6 +18,9 @@ import { timesHTML } from './acc-times.js';
 import { openExpenseForm } from './expense-form.js';
 
 const KINDS = { morning: 'חשבון בוקר', split: 'פיצול', collectors: 'חשבון גובים', work: 'איסוף יום' };
+// ״חשבון חודשי עם שותף״ (pmonth) — הקו המשותף: אותו מסך ״חשבון בוקר״, בלשונית נפרדת ובהיסטוריה חודשית משלו (features/partner.js)
+const PM = 'חשבון חודשי עם שותף';
+const isM = (k) => k === 'morning' || k === 'pmonth';
 
 export async function renderAccounts(view) {
   const vs = viewState.get('accounts');
@@ -28,10 +31,12 @@ export async function renderAccounts(view) {
   view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow" id="acount">${L.length} חשבונות שמורים</div><h1>חשבונות</h1></div>
     ${App.can.finance ? `<button class="btn sm" id="newday">פתיחת יום חדש</button> <button class="btn sm" id="newacc">+ חשבון חדש</button>` : ''}</div>
     <div class="search"><input class="in" id="aq" type="search" placeholder="חיפוש לפי תאריך או כותרת…" value="${esc(vs.q || '')}"></div>
-    <div class="chips" style="margin-bottom:10px">${[['', 'הכול'], ...Object.entries(KINDS)].map(([k, t]) => `<button class="chip" data-k="${k}" aria-pressed="${kind === k}">${t}</button>`).join('')}</div>
+    <div class="chips" style="margin-bottom:10px">${[['', 'הכול'], ...Object.entries(KINDS), ['pmonth', PM]].map(([k, t]) => `<button class="chip" data-k="${k}" aria-pressed="${kind === k}">${t}</button>`).join('')}</div>
     <div id="alist"></div>`;
   const draw = () => {
     const q = $('#aq').value.trim(); const k = viewState.get('accounts').kind || '';
+    $('#aq').parentElement.hidden = k === 'pmonth';
+    if (k === 'pmonth') { $('#acount').textContent = L.length + ' חשבונות שמורים'; if (R.partnerTab) R.partnerTab($('#alist')); return; } // הקו המשותף — מסך ההיסטוריה של השותף
     const rows = L.filter(a => (!k || a.kind === k) && (!q || (a.title + ' ' + dmy(a.date) + ' ' + a.date).includes(q)));
     const canDel = App.me && App.me.role === 'owner';
     $('#acount').textContent = L.length + ' חשבונות שמורים';
@@ -49,15 +54,17 @@ export async function renderAccounts(view) {
   $$('.chip', view).forEach(b => b.onclick = () => { viewState.set('accounts', { kind: b.dataset.k }); $$('.chip', view).forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); });
   const ndb = $('#newday'); if (ndb) ndb.onclick = () => {
     const k = viewState.get('accounts').kind;
-    if (k) return openDaySheet(k);
+    if (k && k !== 'pmonth') return openDaySheet(k);
     const s = openSheet(`<div class="hd"><h2>פתיחת יום חדש</h2><button class="x" data-close>×</button></div><p>באיזה טאב?</p><div class="grid" style="grid-template-columns:1fr">${Object.entries(KINDS).map(([k, t]) => `<button class="btn ghost xl" data-dk="${k}">${t}</button>`).join('')}</div>`);
     $$('[data-dk]', s.el).forEach(b => b.onclick = () => { s.close(); openDaySheet(b.dataset.dk); });
   };
   const nb = $('#newacc'); if (nb) nb.onclick = () => {
     const s = openSheet(`<div class="hd"><h2>חשבון חדש</h2><button class="x" data-close>×</button></div><div class="grid" style="grid-template-columns:1fr">
       <label class="f">תאריך<input class="in" type="date" id="nd" value="${todayISO()}"></label>
-      ${Object.entries(KINDS).map(([k, t]) => `<button class="btn ghost xl" data-nk="${k}">${t}</button>`).join('')}</div>`);
+      ${Object.entries(KINDS).map(([k, t]) => `<button class="btn ghost xl" data-nk="${k}">${t}</button>`).join('')}
+      <button class="btn ghost xl" id="nk-pm" type="button">${PM}</button></div>`);
     $$('[data-nk]', s.el).forEach(b => b.onclick = () => { const d = $('#nd', s.el).value; s.close(); location.hash = `#/new/${b.dataset.nk}?date=${d}`; });
+    $('#nk-pm', s.el).onclick = () => { s.close(); if (R.partnerNew) R.partnerNew(); };
   };
   draw();
 }
@@ -106,11 +113,22 @@ export async function renderAccount(view, [id], q) {
 
 function header(ctx, extra = '') {
   const a = ctx.a;
+  if (a.kind === 'pmonth') return pmHeader(ctx);
   return `<div class="band"><div class="grow"><div class="eyebrow">${KINDS[a.kind]} · ${esc(weekday(a.date))}</div><h1>${esc(a.title || KINDS[a.kind])}</h1><div class="acctimes band-t" data-acctimes>${timesHTML(a._times)}</div></div>
   <div class="row no-print">${App.can.finance ? `<a class="btn sm" href="#/acc/${a.id}?edit=1">עריכה</a>` : ''}${SaveCtl.button('id="hsave"')}${a.kind === 'work' && App.can.finance ? '<span class="pr-add"><button class="btn sm" data-act="print">הדפסה</button><button class="btn sm" type="button" id="addcl" aria-label="הוספה של לקוח לאיסוף של היום">＋ הוספה של לקוח</button></span>' : '<button class="btn sm" data-act="print">הדפסה</button>'}${(R.accountActions[a.kind] || []).concat(R.accountActions['*'] || []).map((x, i) => (!x.can || x.can(App, a)) ? `<button class="btn sm" data-xact="${i}">${esc(x.label)}</button>` : '').join('')}${extra}</div></div>
   <div class="daybar no-print"><button class="btn ghost sm" id="dprev">‹ יום קודם</button><button class="btn ghost sm" id="dnext">יום הבא ›</button>${App.can.finance ? `<span class="grow"></span><button class="btn sm" id="dnew">פתיחת יום חדש</button><button class="btn danger sm" id="dclear">ניקוי הדף הנוכחי</button>` : ''}</div>`;
 }
 
+// הקו המשותף: בראש המסך תמיד שם השותף וחודש החשבון; בלי ״יום קודם / יום הבא / פתיחת יום חדש״ של הקו הפרטי
+const HE_M = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+export const pmMonth = (ym) => { const m = /^(\d{4})-(\d{2})$/.exec(ym || ''); return m ? HE_M[+m[2] - 1] + ' ' + m[1] : ''; };
+const pmTitle = (a) => `חשבון עם ${a.partner || 'השותף'} · ${pmMonth(a.month)}`;
+function pmHeader(ctx) {
+  const a = ctx.a;
+  return `<div class="band pm-band"><div class="grow"><div class="eyebrow">${PM} · קו משותף</div><h1 id="pm-title">${esc(pmTitle(a))}</h1><div class="acctimes band-t" data-acctimes>${timesHTML(a._times)}</div></div>
+  <div class="row no-print">${App.can.finance ? `<a class="btn sm" href="#/acc/${a.id}?edit=1">עריכה</a>` : ''}${SaveCtl.button('id="hsave"')}</div></div>
+  <div class="daybar no-print"><a class="btn ghost sm" href="#/accounts" id="pm-back">‹ כל החודשים של ${esc(a.partner || 'השותף')}</a></div>`;
+}
 // items לשליחה: {ref,name,phone,amount,time,collector,date}
 function itemsOf(ctx) {
   const a = ctx.a;
@@ -131,7 +149,7 @@ function itemsOf(ctx) {
   }
   if (a.kind === 'work') return (a.entries || []).filter(e => e.n || e.a).map(e => ({ ref: e._k, name: e.n, phone: e.p, amount: num(e.a), time: normStatus(e.s) ? '' : (e.t || ''), collector: cleanColl(e.c), date: dmy(a.date), s: normStatus(e.s), by: e.by }));
   if (a.kind === 'collectors') return (a.entries || []).filter(e => e.k !== 'e').map(e => ({ ref: e._k, name: e.n, phone: '', amount: num(e.a), time: e.t || '', collector: (e.c || '').trim(), date: dmy(a.date), by: e.by }));
-  if (a.kind === 'morning') return (a.rows || []).map(r => ({ ref: r._k, name: r.n, phone: '', amount: r2((+r.i || 0) + (+r.p || 0)), time: '', collector: '', date: dmy(a.date), i: r.i, p: r.p }));
+  if (isM(a.kind)) return (a.rows || []).map(r => ({ ref: r._k, name: r.n, phone: '', amount: r2((+r.i || 0) + (+r.p || 0)), time: '', collector: '', date: dmy(a.date), i: r.i, p: r.p }));
   return [];
 }
 const matches = (it, f) => {
@@ -149,7 +167,7 @@ function draw(ctx) {
   const colls = [...new Set((a.kind === 'split' ? (a.records || []).map(r => String(r.c || '').trim()).concat(ctx.xcolls || []) : all.map(i => i.collector)).concat(xc).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'he'));
   const spAdd = a.kind === 'split' && App.can.finance; // ״＋ הוספת גובה״ בפיצול — גם בלי עריכה
   let body = '';
-  if (a.kind === 'morning') body = morningView(ctx, vis);
+  if (isM(a.kind)) body = morningView(ctx, vis);
   else if (a.kind === 'collectors') body = collectorsView(ctx, vis);
   else if (a.kind === 'split') body = splitView(ctx, vis);
   else if (a.kind === 'work') body = workView(ctx, vis);
@@ -203,8 +221,9 @@ function bind(ctx) {
   ctx.reload = async () => { await freshLoad(ctx, true); };
   const acts = (R.accountActions[ctx.a.kind] || []).concat(R.accountActions['*'] || []);
   $$('[data-xact]', view).forEach(b => b.onclick = () => acts[+b.dataset.xact].run(ctx));
-  $('#dprev', view).onclick = () => stepDay(ctx.a.kind, ctx.a.date, -1);
-  $('#dnext', view).onclick = () => stepDay(ctx.a.kind, ctx.a.date, 1);
+  const dp = $('#dprev', view); if (dp) dp.onclick = () => stepDay(ctx.a.kind, ctx.a.date, -1);
+  const dx = $('#dnext', view); if (dx) dx.onclick = () => stepDay(ctx.a.kind, ctx.a.date, 1);
+  const pb = $('#pm-back', view); if (pb) pb.onclick = () => { viewState.set('accounts', { kind: 'pmonth', pid: ctx.a.pid }); }; // חזרה להיסטוריה של אותו שותף
   const dn = $('#dnew', view); if (dn) dn.onclick = () => openDaySheet(ctx.a.kind, ctx.a.date);
   const dc = $('#dclear', view); if (dc) dc.onclick = () => clearPageSheet(ctx);
   (R.panelBinders[ctx.a.kind] || []).concat(R.panelBinders['*'] || []).forEach(f => { try { f(ctx); } catch (e) { console.error(e); } });
@@ -274,7 +293,7 @@ function morningView(ctx, vis) {
   const tbl = (rows, f) => `<div class="tbl-wrap"><table><thead><tr><th></th><th>#</th><th>לקוח</th><th class="a">סכום</th></tr></thead><tbody>${rows.map((r, i) => `<tr data-key="${esc(r._k)}"><td>${ck(ctx, r._k)}</td><td>${i + 1}</td><td>${esc(r.n)}</td><td class="a">${money(r[f])}</td></tr>`).join('')}<tr class="tot"><td></td><td></td><td>סה״כ ${f === 'i' ? 'ריבית' : 'קרן'}</td><td class="a">${money(f === 'i' ? c.interest : c.principal)}</td></tr></tbody></table></div>`;
   const prev = a.prev; const chain = prev ? r2(c.keren - prev.final) : null;
   return `<div class="rep">
-  ${prev ? `<div class="note ${chain ? 'warn' : 'ok'}">${chain ? `הקרן הקיימת (${fmt(c.keren)}) שונה מהקרן הסופית של החשבון הקודם מ-${dmy(prev.date)} (${fmt(prev.final)}) בהפרש של ${fmt(chain)} ₪.` : `✓ הקרן הקיימת שווה לקרן הסופית של החשבון הקודם (${dmy(prev.date)}) — הקרן נספרת פעם אחת בלבד.`}</div>` : '<div class="note info">זה חשבון הבוקר הראשון — הקרן הקיימת היא הקרן הפותחת.</div>'}
+  ${prev ? `<div class="note ${chain ? 'warn' : 'ok'}">${chain ? `הקרן הקיימת (${fmt(c.keren)}) שונה מהקרן הסופית של החשבון הקודם מ-${prev.month ? pmMonth(prev.month) : dmy(prev.date)} (${fmt(prev.final)}) בהפרש של ${fmt(chain)} ₪.` : `✓ הקרן הקיימת שווה לקרן הסופית של החשבון הקודם (${prev.month ? pmMonth(prev.month) : dmy(prev.date)}) — הקרן נספרת פעם אחת בלבד.`}</div>` : '<div class="note info">זה חשבון הבוקר הראשון — הקרן הקיימת היא הקרן הפותחת.</div>'}
   ${ctx.filter || ctx.coll ? '<div class="note warn">מוצגות רק השורות שתואמות לסינון. הסיכומים מחושבים על כל החשבון.</div>' : ''}
   <h3><span class="n">1</span>ריבית שנגבתה</h3>${tbl(rowsI, 'i')}
   <h3><span class="n">2</span>קרן שנגבתה</h3>${tbl(rowsP, 'p')}
@@ -902,6 +921,7 @@ async function splitDebtSheet(r, done) {
 // ---------- עריכה ----------
 const COLS = {
   morning: { rows: [['n', 'לקוח'], ['i', 'ריבית', 'n'], ['p', 'קרן', 'n']], loans: [['n', 'הלוואה'], ['a', 'סכום', 'n']] },
+  pmonth: { rows: [['n', 'לקוח'], ['i', 'ריבית', 'n'], ['p', 'קרן', 'n']], loans: [['n', 'הלוואה'], ['a', 'סכום', 'n']] },
   collectors: { entries: [['n', 'שם'], ['a', 'סכום', 'n'], ['c', 'גובה'], ['k', 'סוג', 'k'], ['t', 'שעה']] },
   split: { records: [['n', 'שם'], ['ph', 'טלפון'], ['a', 'יתרה', 'n'], ['c', 'גובה'], ['t', 'שעה'], ['h', 'קושי', 'h'], ['note', 'הערה', 'ta'], ['side', 'לא היום', 'b']] },
   work: { entries: [['n', 'שם'], ['p', 'טלפון'], ['a', 'סכום', 'n'], ['c', 'גובה'], ['t', 'שעה'], ['h', 'קושי', 'h']], expenses: [['n', 'הוצאה'], ['a', 'סכום', 'n'], ['c', 'גובה']] },
@@ -956,9 +976,9 @@ function renderEditor(ctx) {
   // עדכון הסיכום בלבד (בלי לצייר מחדש את הטבלה, כדי לא לאבד את מה שמקלידים)
   const summary = () => {
     const el = $('#ed-sum', view); if (!el) return;
-    if (a.kind === 'morning') {
+    if (isM(a.kind)) {
       const c = calcMorning(a); const pv = ctx.a.prev;
-      el.innerHTML = (pv ? `<div class="note ${r2(+a.keren || 0) === pv.final ? 'ok' : 'warn'}">הקרן הסופית של החשבון הקודם (${dmy(pv.date)}): <b>${fmt(pv.final)}</b>. הקרן הקיימת צריכה להיות שווה לה כדי שהקרן תיספר פעם אחת. ${r2(+a.keren || 0) !== pv.final ? `<button class="btn sm" id="ed-carry">העתק ${fmt(pv.final)}</button>` : '✓'}</div>` : '')
+      el.innerHTML = (pv ? `<div class="note ${r2(+a.keren || 0) === pv.final ? 'ok' : 'warn'}">הקרן הסופית של החשבון הקודם (${pv.month ? pmMonth(pv.month) : dmy(pv.date)}): <b>${fmt(pv.final)}</b>. הקרן הקיימת צריכה להיות שווה לה כדי שהקרן תיספר פעם אחת. ${r2(+a.keren || 0) !== pv.final ? `<button class="btn sm" id="ed-carry">העתק ${fmt(pv.final)}</button>` : '✓'}</div>` : '')
         + `<div class="note info">קרן סופית לפי הנתונים: <b>${money(c.final)}</b> (ריבית ${fmt(c.interest)}, קרן ${fmt(c.principal)}, משלוחים ${fmt(c.courier)}, הלוואות ${fmt(c.loansTotal)})</div>`;
       const cy = $('#ed-carry', view); if (cy) cy.onclick = () => { a.keren = pv.final; $('#ed-keren', view).value = pv.final; summary(); };
     } else if (a.kind === 'work') { const c = calcWork((a.entries || []).filter(e => e && (e.n || e.a))); el.innerHTML = `<div class="note info">צפוי ${money(c.total)} · נגבה ${money(c.gotTotal)} · הוצאות ${money(sum(wExpList(a).map(x => x.a)))}</div>`; }
@@ -990,9 +1010,9 @@ function renderEditor(ctx) {
     return out;
   };
   const drawE = () => {
-    view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">עריכה</div><h1>${esc(a.title)}</h1></div><div class="row no-print">${SaveCtl.button('id="hsave"')}</div></div>
-    <div class="card"><div class="grid"><label class="f">תאריך<input class="in" type="date" id="ed-date" value="${esc(a.date)}"></label><label class="f">כותרת<input class="in" id="ed-title" value="${esc(a.title)}"></label>
-    ${a.kind === 'morning' ? `<label class="f">קרן קיימת<input class="in n" id="ed-keren" inputmode="decimal" value="${esc(a.keren ?? '')}"></label><label class="f">משלוחים<input class="in n" id="ed-courier" inputmode="decimal" value="${esc(a.courier ?? '')}"></label>` : ''}</div>
+    view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">עריכה${a.kind === 'pmonth' ? ' · ' + PM : ''}</div><h1 id="pm-title">${esc(a.kind === 'pmonth' ? pmTitle(a) : a.title)}</h1></div><div class="row no-print">${SaveCtl.button('id="hsave"')}</div></div>
+    <div class="card"><div class="grid">${a.kind === 'pmonth' ? `<div class="f"><span>חודש החשבון</span><b>${esc(pmMonth(a.month))}</b></div><div class="f"><span>שותף</span><b>${esc(a.partner || '')}</b></div>` : `<label class="f">תאריך<input class="in" type="date" id="ed-date" value="${esc(a.date)}"></label><label class="f">כותרת<input class="in" id="ed-title" value="${esc(a.title)}"></label>`}
+    ${isM(a.kind) ? `<label class="f">קרן קיימת<input class="in n" id="ed-keren" inputmode="decimal" value="${esc(a.keren ?? '')}"></label><label class="f">משלוחים<input class="in n" id="ed-courier" inputmode="decimal" value="${esc(a.courier ?? '')}"></label>` : ''}</div>
     <div id="ed-sum"></div></div>
     ${Object.entries(spec).map(([li, cols]) => `<div class="card"><div class="row sp"><h2 id="ed-h-${li}">${LIST_NAMES[li]} (${a.kind === 'split' && li === 'records' ? customerCount(a[li]) : (a[li] || []).length})</h2><div class="row" style="flex-wrap:wrap;gap:6px"><button class="btn ghost sm" data-paste="${li}">הדבקה מאקסל</button><button class="btn sm" data-add="${li}">+ שורה</button>${a.kind === 'collectors' && li === 'entries' ? `<button class="btn sm exp-add" data-addx="${li}">+ הוצאה</button>` : ''}</div></div>
       ${searchable(li) ? `<div class="edsearch" role="search"><input class="in" type="search" data-edq="${li}" value="${esc(edQ[li] || '')}" placeholder="חיפוש לפי שם הלקוח" aria-label="חיפוש לפי שם הלקוח" dir="rtl" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><button type="button" class="edq-x" data-edqx="${li}" aria-label="נקה חיפוש" ${edQ[li] ? '' : 'hidden'}>נקה חיפוש</button></div>` : ''}

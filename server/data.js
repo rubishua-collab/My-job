@@ -4,12 +4,12 @@ import { can } from './auth.js';
 import { calcMorning, calcCollectors, calcSplit, workGroups, calcWork, wExpList, collKey, cleanColl, normName, normStatus, normTime, timeMin, sum, r2, lnSum, ST_GOT, ST_NOT, ST_PASS, ST_NA } from '../public/js/calc.js';
 import { normPhone } from '../public/js/phone.js';
 
-export const KIND_NAMES = { morning: 'חשבון בוקר', split: 'פיצול', collectors: 'חשבון גובים', work: 'איסוף יום' };
+export const KIND_NAMES = { morning: 'חשבון בוקר', split: 'פיצול', collectors: 'חשבון גובים', work: 'איסוף יום', pmonth: 'חשבון חודשי עם שותף' };
 const mine = (u, c) => collKey(cleanColl(c)) === collKey(u.collector_name);
 
 export function headline(a) {
   try {
-    if (a.kind === 'morning') { const c = calcMorning(a); return { label: 'קרן סופית', value: c.final, extra: { interest: c.interest, principal: c.principal } }; }
+    if (a.kind === 'morning' || a.kind === 'pmonth') { const c = calcMorning(a); return { label: 'קרן סופית', value: c.final, extra: { interest: c.interest, principal: c.principal } }; }
     if (a.kind === 'collectors') { const c = calcCollectors(a.entries || []); return { label: 'נטו', value: c.totalNet, extra: { debts: c.totalDebts, exp: c.totalExp } }; }
     if (a.kind === 'split') { const c = calcSplit(a.records || []); return { label: 'סה״כ גובים', value: c.grand, extra: { all: c.all, count: (a.records || []).length } }; }
     if (a.kind === 'work') { const c = calcWork((a.entries || []).filter(e => e && (e.n || e.a))); return { label: 'נגבה', value: c.gotTotal, extra: { total: c.total, left: c.left, count: c.count } }; }

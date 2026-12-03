@@ -1,7 +1,7 @@
 // ניתוחים, לוח בקרה, השוואות, PDF ושיתוף, חיפוש חשבונות, אחוזי חלוקה — הועתק מהתוכנה המקורית (app.html).
 // כל הנתונים הכספיים מחושבים מפונקציות החישוב המקוריות (calc.js) בלי שינוי.
 import { SaveCtl } from '../savectl.js';
-import { route, more, accountAction, accountPanel, todayPanel } from '../registry.js';
+import { route, more, accountAction, accountPanel, todayPanel, R } from '../registry.js';
 import { get, save, uid, pendingOps } from '../api.js';
 import { $, $$, toast, viewState } from '../ui.js';
 import { App, onLive } from '../app.js';
@@ -185,7 +185,7 @@ accountPanel('morning', (ctx) => {
   const persist = async () => {
     if (cur === mRp(ctx.a)) return;
     const data = { ...ctx.a }; ['prev', '_version', '_updatedAt', '_updatedBy', 'id'].forEach(k => delete data[k]);
-    if (cur !== 25) data.rp = cur; else delete data.rp; // כמו במקור: rp נשמר רק כשהוא שונה מ-25
+    if (cur !== 25 || ctx.a.kind === 'pmonth') data.rp = cur; else delete data.rp; // בקו המשותף האחוז נשמר תמיד (אלה האחוזים של הקו) // כמו במקור: rp נשמר רק כשהוא שונה מ-25
     opId = opId || uid(); $('#m-rp-st', box).textContent = 'שומר…';
     SaveCtl.saving();
     try { await save('PUT', '/api/accounts/' + ctx.a.id, { data, baseVersion: ctx.a._version, opId }, { label: 'חלוקת הריבית ' + (ctx.a.title || ''), queue: false }); opId = null; rpFail = false; SaveCtl.saved(); toast('החלוקה נשמרה: רובי ' + pctS(cur) + ' · קו ' + pctS(r2(100 - cur))); loadedAt = 0; await ctx.reload(); return true; }
@@ -204,6 +204,8 @@ accountPanel('morning', (ctx) => {
   $('#m-rp-reset', box).onclick = () => { set(25); toast('החלוקה הוחזרה ל-75/25'); };
   amt();
 });
+// אותו סרגל חלוקה גם בחשבון החודשי עם השותף — עם האחוזים שהוגדרו לקו המשותף
+accountPanel('pmonth', R.accountPanels.morning[R.accountPanels.morning.length - 1], R.panelBinders.morning[R.panelBinders.morning.length - 1]);
 
 // ====================== מסך ״היום״: התראות (מלוח הבקרה) ======================
 todayPanel((d, A) => {

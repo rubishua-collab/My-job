@@ -77,8 +77,11 @@ export function getDoc(col, id) {
   const r = qGet.get(col, id);
   return r ? { ...r, data: JSON.parse(r.data) } : null;
 }
-export function listDocs(col) {
-  return qList.all(col).map(r => ({ ...r, data: JSON.parse(r.data) }));
+// חשבונות הקו המשותף (kind 'pmonth') נפרדים מהקו הפרטי: לא נכנסים לשום רשימה, סיכום, דוח או חיפוש של הקו הפרטי.
+// רק לשונית ״חשבון חודשי עם שותף״ מבקשת אותם במפורש ({ partner: true }).
+export function listDocs(col, { partner = false } = {}) {
+  const L = qList.all(col).map(r => ({ ...r, data: JSON.parse(r.data) }));
+  return col === 'accounts' ? L.filter(r => (r.data && r.data.kind === 'pmonth') === partner) : L;
 }
 // חשבונות: ״עדכון אחרון״ (changedAt/changedBy) משתנה רק כשהנתונים עצמם השתנו; ״שמירה אחרונה״ (savedAt/savedBy) בכל שמירה מוצלחת.
 // _editedAt = מתי המשתמש ערך בפועל (נשלח מהמסך), כדי ששינוי ב-10:31 ששמרו ב-10:35 יציג 10:31.

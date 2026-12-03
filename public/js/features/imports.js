@@ -87,7 +87,7 @@ function sampleErr(e) {
 }
 
 // ================= חשבון בוקר: דו״ח ההכנסות המפורט =================
-editorAction('morning', {
+const M_XL = {
   label: 'קליטה מקובץ אקסל',
   run(state, redraw) {
     style();
@@ -124,10 +124,11 @@ editorAction('morning', {
       draw();
     });
   },
-});
+};
+editorAction('morning', M_XL); editorAction('pmonth', M_XL);
 
 // הלוואות שניתנו: קריאת צילום מסך (מקור 6163-6203)
-editorAction('morning', {
+const M_LOANS = {
   label: 'הלוואות מצילום מסך',
   run(state, redraw) {
     style();
@@ -157,7 +158,8 @@ editorAction('morning', {
       else say('err', fail ? 'לא הצלחתי לקרוא את הצילום. נסה צילום ברור יותר או הוסף ידנית.' : 'לא זיהיתי הלוואות בצילום.');
     };
   },
-});
+};
+editorAction('morning', M_LOANS); editorAction('pmonth', M_LOANS);
 
 // ================= פיצול: קובץ החייבים (״מסך דו''ח ראשי.xls״) =================
 const stripTmp = (r) => { delete r.byPhone; delete r.carried; delete r.id; return r; };

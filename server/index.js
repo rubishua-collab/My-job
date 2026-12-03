@@ -45,6 +45,10 @@ r.get('/api/accounts/:id', (req, res, { user, params }) => {
   const a = filterForUser(user, { id: d.id, ...d.data }); if (!a) throw err(403, 'אין לך הרשאה לחשבון הזה');
   const extra = {};
   if (a.kind === 'morning') { const p = prevMorning(listDocs('accounts').map(x => ({ id: x.id, ...x.data })), a.date, a.id); extra.prev = p; }
+  if (a.kind === 'pmonth') { // החודש הקודם של אותו שותף (שרשרת הקרן — בתוך הקו המשותף בלבד)
+    const p = listDocs('accounts', { partner: true }).map(x => ({ id: x.id, ...x.data })).filter(x => x.pid === a.pid && x.month < a.month).sort((x, y) => y.month.localeCompare(x.month))[0];
+    extra.prev = p ? { id: p.id, date: p.date, month: p.month, final: calcMorning(p).final } : null;
+  }
   if (a.kind === 'work') attachNotes(listDocs, a); // הערות מהפיצול מתחת לשם הלקוח (תמיד מהנוסח העדכני)
   if (can.finance(user)) attachLoanReqs(listDocs, getDoc, a); // בקשות הלוואה שהועברו לתאריך הזה (לתצוגה בלבד)
   if (a.kind === 'split' && can.finance(user)) extra._day = dayInfo(listDocs, a.date); // הוצאות הגובים ו״נגבה בפועל״ מאיסוף היום של אותו תאריך
@@ -70,6 +74,7 @@ r.post('/api/accounts', (req, res, { user, body }) => {
   need(can.finance(user));
   return once(body.opId, user, () => {
     const kind = body.kind; if (!KIND_NAMES[kind]) throw err(400, 'סוג חשבון לא מוכר');
+    if (kind === 'pmonth') throw err(400, 'חשבון חודשי עם שותף נפתח מהלשונית של השותף');
     const date = /^\d{4}-\d{2}-\d{2}$/.test(body.date) ? body.date : new Date().toISOString().slice(0, 10);
     const id = newId('a');
     const base = { kind, date, title: KIND_NAMES[kind] + ' ' + date.split('-').reverse().join('.'), createdAt: now(), v: 1 };
@@ -91,7 +96,11 @@ r.put('/api/accounts/:id', (req, res, { user, params, body }) => {
   return once(body.opId, user, () => {
     const d = body.data; if (!d || !KIND_NAMES[d.kind]) throw err(400, 'נתונים חסרים');
     const keyed = ensureKeys(d);
-    if (keyed.kind === 'morning') keyed.finalKeren = calcMorning(keyed).final;
+    // שיוך לקו נקבע ביצירה ולא משתנה: חשבון של הקו המשותף נשאר שלו (שותף + חודש), וחשבון פרטי לא יכול להפוך לחשבון שותף
+    const cur0 = getDoc('accounts', params.id);
+    if (cur0 && !cur0.deleted && ((cur0.data.kind === 'pmonth') !== (keyed.kind === 'pmonth'))) throw err(400, 'אי אפשר להעביר חשבון בין הקו הפרטי לקו המשותף');
+    if (cur0 && cur0.data.kind === 'pmonth') for (const f of ['pid', 'partner', 'month', 'date', 'title', 'uploads', 'uploadedAt', 'createdAt']) { if (cur0.data[f] !== undefined) keyed[f] = cur0.data[f]; }
+    if (keyed.kind === 'morning' || keyed.kind === 'pmonth') keyed.finalKeren = calcMorning(keyed).final;
     keyed.updatedAt = now(); keyed.edits = (keyed.edits || 0) + 1;
     const out = putDoc('accounts', params.id, keyed, { user, baseVersion: body.baseVersion, note: body.note });
     return { id: params.id, version: out.version, times: accTimes(out, out.data) };
@@ -413,7 +422,7 @@ export const server = http.createServer(async (req, res) => {
     serveStatic(req, res, ROOT, '/index.html') || send(res, 404, 'not found');
   } catch (e) {
     if (!e.status) console.error(e);
-    send(res, e.status || 500, { error: e.status ? e.message : 'שגיאה בשרת. הפעולה לא נשמרה — אפשר לנסות שוב', current: e.current });
+    send(res, e.status || 500, { error: e.status ? e.message : 'שגיאה בשרת. הפעולה לא נשמרה — אפשר לנסות שוב', current: e.current, ...(e.status && e.extra ? e.extra : {}) });
   }
 });
 

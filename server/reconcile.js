@@ -76,7 +76,7 @@ export function metrics(cols, files) {
 
 export function dbCols() {
   const cols = {};
-  for (const r of db.prepare('SELECT col,id,data FROM docs WHERE deleted=0').all()) (cols[r.col] ||= []).push({ id: r.id, d: JSON.parse(r.data) });
+  for (const r of db.prepare('SELECT col,id,data FROM docs WHERE deleted=0').all()) { const d = JSON.parse(r.data); if (r.col === 'accounts' && d && d.kind === 'pmonth') continue; (cols[r.col] ||= []).push({ id: r.id, d }); } // הקו המשותף — לא חלק מההשוואה לקו הפרטי
   return cols;
 }
 export function dbFiles() { return db.prepare('SELECT source_id AS sourceId, name, sha256, size FROM files').all(); }
