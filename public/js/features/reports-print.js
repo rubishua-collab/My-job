@@ -60,10 +60,12 @@ function plineHTML(acc){
   let h='<header class="rhead">'+RSEAL+'<div class="rht"><span class="rbrand">יומן חשבון בוקר · קו משותף</span><h2 class="rtitle">חשבון חודשי עם '+esc(acc.partner||'השותף')+'</h2>'+
     '<div class="rsub">חודש ההתחשבנות: <b>'+esc(mon)+'</b> · הופק: <span class="num">'+esc(made)+'</span></div></div></header>';
   h+='<div class="pm-hl"><div><span>השותף</span><b>'+esc(acc.partner||'')+'</b></div><div><span>חודש ההתחשבנות</span><b>'+esc(mon)+'</b></div><div class="fin"><span>קרן הקו בסוף החודש</span><b class="num">'+money(c.close)+'</b></div></div>';
+  h+='<div class="pl-pays"><div><span>משכורת רובי</span><b class="num">'+money(c.pay.robiPay)+'</b></div><div><span>משכורת '+esc(pn)+'</span><b class="num">'+money(c.pay.partnerPay)+'</b></div></div>'+
+    '<div class="pl-paynote">סה״כ משכורות לשניהם — <b class="num">'+money(c.robi)+'</b>, שהם '+pctS(c.rp)+' מהריבית שנגבתה החודש.</div>';
   if(L.needOpen) h+='<div class="rnote"><b>קרן הפתיחה של '+esc(monthHeP(L.needOpen.month))+' טרם אושרה.</b> החישוב מוצג לפי ההשקעה המקורית.</div>';
   const R=[['השקעה מקורית',c.invest],['גידול מצטבר עד תחילת החודש',c.accBefore],['קרן הפתיחה של החודש',c.open,'hl'],['ריבית שנגבתה החודש',c.interest],
     ['הופרש לקו ('+pctS(c.lp)+')',c.line],['יתרת הריבית לחלוקה ('+pctS(c.rp)+')',c.robi],
-    ...(c.pay?[['↳ משכורת רובי ('+pctS(c.pay.ss)+' מהיתרה)',c.pay.robiPay],['↳ משכורת '+pn+' ('+pctS(c.pay.ps)+' מהיתרה)',c.pay.partnerPay]]:[['↳ משכורות רובי ו'+pn+': טרם הוגדר יחס',null]]),
+    ['↳ משכורת רובי ('+pctS(c.pay.ss)+' מהיתרה)',c.pay.robiPay],['↳ משכורת '+pn+' ('+pctS(c.pay.ps)+' מהיתרה)',c.pay.partnerPay],
     ['משלוחים — הוצאות העובד, נוכו מחלק הקו',-c.courier],...(c.worker?[c.workerIn?['שכר העובד — כלול בסכום המשלוחים, לא מנוכה שוב',c.worker]:['שכר העובד שנוכה מחלק הקו',-c.worker]]:[]),['גידול נטו בקרן החודש',c.growth,'hl'],
     ['קרן הקו בסוף החודש',c.close,'final'],['גידול מצטבר מאז ההשקעה המקורית',c.accAfter]];
   h+=sec(1,'קרן הקו','<table class="rt slate"><thead><tr><th>פריט</th><th class="a">סכום</th></tr></thead><tbody>'+R.map(r=>'<tr class="'+(r[2]||'')+'"><td>'+esc(r[0])+'</td><td class="a">'+(r[1]==null?'—':money(r[1]))+'</td></tr>').join('')+'</tbody></table>'+
@@ -357,6 +359,8 @@ export async function sharePdf(html,acc,text,box,btn){
 
 /* ---- עיצוב החשבון המודפס — app.html 241-291, 365, 377-383, 405-407, 418, 891-897. נשאר בהיר בשני מצבי התצוגה, זה מסמך ---- */
 export const REPORT_CSS=`
+.report .pl-pays{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 4px}.report .pl-pays>div{border:2px solid var(--r-gold);border-radius:10px;padding:10px 12px;background:var(--r-hl);display:flex;flex-direction:column;gap:4px}
+.report .pl-pays span{font-size:14px;font-weight:700}.report .pl-pays b{font-size:24px}.report .pl-paynote{font-size:12.5px;margin:2px 0 8px;color:var(--ink-muted)}
 .report .pm-hl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 4px}
 .report .pm-hl>div{border:1px solid var(--rline);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;background:var(--r-tint)}
 .report .pm-hl span{font-size:12px;color:var(--ink-muted)}.report .pm-hl b{font-size:16px}.report .pm-hl .fin{background:var(--r-hl);border-color:var(--r-gold)}.report .pm-hl .fin b{font-size:19px}

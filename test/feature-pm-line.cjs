@@ -106,10 +106,15 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
     return p.evaluate(() => { const el = document.createElement('div'); el.innerHTML = window.__stage[window.__stage.length - 1].replace(/<\/(td|th|div|span|b|h2|h3)>/g, ' </$1>'); return el.textContent.replace(/[‎‏]/g, '').replace(/−/g, '-').replace(/\s+/g, ' '); }); };
   await step('משכורות רובי וצחי מתוך יתרת הריבית: טרם הוגדר → הזנה 50/50 → 5,422.68 + 5,422.67 = 10,845.35; הסרגל מעדכן', async () => {
     await p.goto(URL + '/#/acc/' + NOV); await p.reload(); await p.waitForSelector('.pl-break');
-    assert.match(await txt('[data-m="robiPay"]'), /טרם הוגדר יחס/); assert.ok(await p.locator('[data-ssunk]').count());
-    await p.fill('[data-ss="r"]', '50'); assert.strictEqual(await p.inputValue('[data-ss="p"]'), '50');
-    assert.match(await txt('[data-m="robiPay"]'), /6,778\.35/); assert.match(await txt('[data-m="partnerPay"]'), /6,778\.34/); // 13,556.69 בחלוקה שווה
+    // בלי יחס שמור — חצי־חצי מיד: שני כרטיסים בראש החשבון, לפני ״קרן הקו״
+    assert.strictEqual(await p.inputValue('[data-ss="r"]'), '50'); assert.strictEqual(await p.locator('[data-ssunk]').count(), 0);
+    const cards = () => p.evaluate(() => { const c = document.querySelector('[data-paycards]'), h = [...document.querySelectorAll('.rep h3')].find(x => /קרן הקו/.test(x.textContent));
+      return { t: c.innerText.replace(/[\u200e\u200f]/g, '').replace(/\s+/g, ' '), before: !!(c.compareDocumentPosition(h) & 4), note: document.querySelector('.pl-paynote').innerText.replace(/\s+/g, ' ') }; });
+    let C = await cards(); assert.ok(C.before, 'הכרטיסים לפני קרן הקו'); assert.match(C.t, /משכורת רובי 6,778\.35 ₪ משכורת צחי 6,778\.34 ₪/); // 13,556.69 — האגורה העודפת לרובי
     await p.fill('[data-pmbar] [data-in="l"]', '60'); // 60% לקו, 40% למשכורות
+    C = await cards(); assert.match(C.t, /משכורת רובי 5,422\.68 ₪ משכורת צחי 5,422\.67 ₪/); assert.match(C.note, /סה״כ משכורות לשניהם — 10,845\.35 ₪, שהם 40% מהריבית שנגבתה החודש/);
+    await p.fill('[data-ss="r"]', '60'); C = await cards(); assert.match(C.t, /משכורת רובי 6,507\.21 ₪ משכורת צחי 4,338\.14 ₪/); // יחס 60/40 — מתעדכן מיד
+    await p.fill('[data-ss="r"]', '50'); assert.strictEqual(await p.inputValue('[data-ss="p"]'), '50');
     assert.match(await txt('[data-m="robi"]'), /10,845\.35/); assert.match(await txt('[data-m="robiPay"]'), /5,422\.68/); assert.match(await txt('[data-m="partnerPay"]'), /5,422\.67/);
     const T = await txt('.pl-break'); const i0 = T.indexOf('יתרת הריבית לחלוקה'), i1 = T.indexOf('משכורת רובי (50% מהיתרה) 5,422.68'), i2 = T.indexOf('משכורת צחי (50% מהיתרה) 5,422.67');
     assert.ok(i0 >= 0 && i1 > i0 && i2 > i1, T);
@@ -117,6 +122,11 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
     const a = await api('GET', '/api/accounts/' + NOV); assert.strictEqual(a.rp, 40); assert.strictEqual(a.ss, 50); assert.strictEqual(a.finalKeren, 223639.03);
     assert.strictEqual((await api('GET', '/api/partners')).find(x => x.id === PID).ss, 50);
     await p.reload(); await p.waitForSelector('.pl-break'); assert.match(await txt('[data-m="partnerPay"]'), /5,422\.67/); assert.strictEqual(await p.inputValue('[data-ss="r"]'), '50');
+    C = await cards(); assert.match(C.t, /משכורת רובי 5,422\.68 ₪ משכורת צחי 5,422\.67 ₪/);
+    const n0 = await p.evaluate(() => window.__stage.length); await p.click('[data-pmpdf-here]'); const S = await stageText(n0);
+    const top = S.indexOf('משכורת רובי 5,422.68 ₪ משכורת צחי 5,422.67 ₪'); assert.ok(top > 0 && top < S.indexOf('קרן הקו פריט'), 'ב־PDF הכרטיסים למעלה\n' + S.slice(0, 800));
+    assert.match(S, /סה״כ משכורות לשניהם — 10,845\.35 ₪ ?, שהם 40% מהריבית שנגבתה החודש/);
+    await p.reload();
   });
 
   await step('הוצאות העובד (משלוחים) +100 ₪: גידול נטו וקרן הסגירה יורדים ב־100 בדיוק; הריבית, היתרה והמשכורות זהות — במסך וב־PDF', async () => {
@@ -130,7 +140,7 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
     assert.match(await txt('.pm-close'), /223,539\.03/);
     const n0 = await p.evaluate(() => window.__stage.length); await p.click('[data-pmpdf-here]'); const S = await stageText(n0);
     for (const x of want) assert.ok(S.includes(x), 'PDF: ' + x + '\n' + S.slice(0, 1500));
-    assert.ok(S.indexOf('יתרת הריבית לחלוקה') < S.indexOf('משכורת רובי') && S.indexOf('משכורת צחי') < S.indexOf('משלוחים —'));
+    assert.ok(S.indexOf('יתרת הריבית לחלוקה') < S.indexOf('↳ משכורת רובי') && S.indexOf('↳ משכורת צחי') < S.indexOf('משלוחים —'));
     await p.reload();
     await p.goto(URL + '/#/acc/' + NOV + '?edit=1'); await p.waitForSelector('#ed-courier'); assert.strictEqual(await p.locator('#ed-worker').count(), 0);
     assert.match(await txt('label:has(#ed-courier)'), /הוצאות העובד/);

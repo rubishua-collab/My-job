@@ -280,7 +280,7 @@ export function calcPLine(a, open, invest, ssDef){
   const rp=mRp(a), robi=rp===25?r2(interest*0.25):r2(interest*rp/100), line=r2(interest-robi), lp=r2(100-rp);
   const courier=r2(+a.courier||0), worker=r2(+a.worker||0), workerIn=!!a.workerIn, expenses=r2(courier+(workerIn?0:worker)), growth=r2(line-expenses);
   const inv=r2(+invest||0), o=r2(+open||0), close=r2(o+growth);
-  const pay=paySplit(robi, a.ss!=null&&a.ss!==''?a.ss:ssDef);
+  const pay=paySplit(robi, a.ss!=null&&a.ss!==''?a.ss:(ssDef!=null&&ssDef!==''?ssDef:50)); // בלי יחס שמור — חצי־חצי; אגורה עודפת לרובי
   return {interest,principal,rp,lp,robi,line,courier,worker,workerIn,expenses,pay,growth,invest:inv,open:o,close,accBefore:r2(o-inv),accAfter:r2(close-inv),final:close,loans:a.loans||[],loansTotal:sum((a.loans||[]).map(l=>l.a))};
 }
 // השרשרת של שותף: החודשים לפי הסדר; כל חודש עם האחוז השמור שלו. firstOpen = קרן פתיחה שאושרה לחודש הראשון (אם יש)

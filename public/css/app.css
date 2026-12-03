@@ -347,3 +347,14 @@ tr.exp-row td{background:color-mix(in srgb,var(--warn-bg,#fff1d6) 55%,transparen
 .pm-sides>.ish-r{text-align:right}.pm-sides>.ish-l{text-align:left}
 .pm-sides .ish-l b{color:var(--gold)}.pm-sides .ish-r b{color:var(--accent-ink)}.pm-sides b[data-v]{font-size:18px}
 .pm-ish .ish-bar input[type=range]{width:100%}
+
+/* חשבון חודשי עם צחי: שני כרטיסי המשכורות בראש החשבון */
+.pl-pays{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:4px 0 6px}
+.pl-paycard{border:2px solid var(--gold,#c9a227);border-radius:14px;padding:12px 14px;background:var(--card,#fff);display:flex;flex-direction:column;gap:4px;min-width:0}
+.pl-paycard span{font-weight:700;font-size:15px}
+.pl-paycard b{font-size:clamp(20px,6vw,28px);line-height:1.15;overflow-wrap:anywhere}
+.pl-paynote{margin:0 0 12px}
+.band .pl-pays{margin:10px 0 4px}
+.band .pl-paycard{background:rgba(255,255,255,.08);border-color:var(--gold);color:var(--band-fg)}
+.band .pl-paycard span{color:var(--gold)}
+.band .pl-paynote{color:var(--band-muted);margin:0 0 6px}

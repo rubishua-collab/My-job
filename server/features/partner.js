@@ -59,6 +59,10 @@ export async function register(ctx) {
     if (nov && first === '2026-11' && r2(num(nov.data.keren)) === 211371) { const d = getDoc('partners', p.id); const SYS = { id: 'system', name: 'מערכת' };
       putDoc('partners', p.id, { ...d.data, inv: { ...d.data.inv, open: { month: '2026-11', amount: 211371, at: now(), by: 'אישור בעל התוכנה: 200,000 השקעה + 11,371 גידול מהריבית' } } }, { user: SYS, note: 'קרן פתיחה לנובמבר 2026: 211,371' });
       recalc(p.id, SYS); } }
+  // יחס המשכורות בין רובי לשותף: בלי יחס שמור — חצי־חצי (באישור בעל התוכנה), גם בחודשים שכבר שמורים
+  for (const p of partners()) if (p.inv) { const SYS = { id: 'system', name: 'מערכת' };
+    if (p.ss == null) { const d = getDoc('partners', p.id); putDoc('partners', p.id, { ...d.data, ss: 50 }, { user: SYS, note: 'יחס משכורות ברירת מחדל: חצי־חצי' }); }
+    for (const x of months(p.id)) if (x.data.ss == null) putDoc('accounts', x.id, { ...x.data, ss: 50 }, { user: SYS, action: 'יחס משכורות', note: 'ברירת מחדל: חצי־חצי' }); }
   r.post('/api/partners/open', (req, res, { user, body }) => {
     need(can.finance(user));
     return once(body.opId, user, () => {
