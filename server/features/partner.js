@@ -51,6 +51,12 @@ export async function register(ctx) {
 
   // השקעה מקורית בקו (ברירת מחדל לצחי — 200,000 ₪) ואישור קרן הפתיחה של החודש הראשון כשבחשבון הישן רשומה ״קרן קיימת״ אחרת
   for (const p of partners()) if (INVEST_LINES[p.name] && !p.inv) { const d = getDoc('partners', p.id); putDoc('partners', p.id, { ...d.data, inv: { amount: INVEST_LINES[p.name] } }, { user: { id: 'system', name: 'מערכת' }, note: 'השקעה מקורית בקו המשותף' }); }
+  // אושר ע״י בעל התוכנה (3.12.2026): קרן הפתיחה של נובמבר 2026 בקו עם צחי = 211,371 ₪ — השקעה 200,000 + גידול מהריבית 11,371 מהחודש הקודם
+  for (const p of partners()) if (p.name === 'צחי' && p.inv && !p.inv.open) { const nov = months(p.id).find(x => x.data.month === '2026-11');
+    const first = months(p.id).map(x => x.data.month).sort()[0];
+    if (nov && first === '2026-11' && r2(num(nov.data.keren)) === 211371) { const d = getDoc('partners', p.id); const SYS = { id: 'system', name: 'מערכת' };
+      putDoc('partners', p.id, { ...d.data, inv: { ...d.data.inv, open: { month: '2026-11', amount: 211371, at: now(), by: 'אישור בעל התוכנה: 200,000 השקעה + 11,371 גידול מהריבית' } } }, { user: SYS, note: 'קרן פתיחה לנובמבר 2026: 211,371' });
+      recalc(p.id, SYS); } }
   r.post('/api/partners/open', (req, res, { user, body }) => {
     need(can.finance(user));
     return once(body.opId, user, () => {
