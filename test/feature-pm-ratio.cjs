@@ -21,7 +21,7 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
   const { id: MOR } = await api('POST', '/api/accounts', { kind: 'morning', date: '2026-12-02', opId: 'm1' });
   { const a = await api('GET', '/api/accounts/' + MOR); await api('PUT', '/api/accounts/' + MOR, { data: { ...strip(a), rows: [{ n: 'פרטי', i: 1000, p: 500 }], rp: 30 }, baseVersion: a._version, opId: 'm1f' }); }
   const M0 = JSON.stringify(await api('GET', '/api/accounts/' + MOR).then(a => [a.rp, a.finalKeren]));
-  const { id: PID } = await api('POST', '/api/partners', { name: 'צחי', opId: 'pz' });
+  const { id: PID } = await api('POST', '/api/partners', { name: 'אבי', opId: 'pz' });
   const ROWS = [{ n: 'לקוח א', i: 20000, p: 5000 }, { n: 'לקוח ב', i: 7113.38, p: 1000 }];
   const bar = (sc = '') => sc + ' [data-pmbar]';
   const vals = async (sc = '') => p.evaluate((s) => { const q = (x) => document.querySelector(s + ' ' + x); return { l: q('[data-in="l"]').value, r: q('[data-in="r"]').value, rg: q('[data-rg]').value, al: q('[data-a="l"]').textContent, ar: q('[data-a="r"]').textContent }; }, bar(sc));
@@ -39,9 +39,9 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
     const a = await api('GET', '/api/accounts/' + NOV); assert.strictEqual(a.rp, 25);
   });
 
-  await step('״חשבון עם צחי · נובמבר 2026״: הסרגל מעל שורות הגבייה; 60% לקרן → 16,268.03 ₪ לקרן ו־10,845.35 ₪ יתרת ריבית, מיד', async () => {
+  await step('״חשבון עם אבי · נובמבר 2026״: הסרגל מעל שורות הגבייה; 60% לקרן → 16,268.03 ₪ לקרן ו־10,845.35 ₪ יתרת ריבית, מיד', async () => {
     await p.goto(URL + '/#/acc/' + NOV); await p.waitForSelector('[data-pmbar]');
-    assert.strictEqual((await p.innerText('#pm-title')).trim(), 'חשבון עם צחי · נובמבר 2026');
+    assert.strictEqual((await p.innerText('#pm-title')).trim(), 'חשבון עם אבי · נובמבר 2026');
     assert.ok(await p.evaluate(() => { const b = document.querySelector('[data-pmbar]'), h = [...document.querySelectorAll('.rep h3')].find(x => /ריבית שנגבתה/.test(x.textContent)); return b.compareDocumentPosition(h) & Node.DOMPosition_FOLLOWING || b.compareDocumentPosition(h) & 4; }), 'הסרגל מעל השורות');
     assert.match(await p.innerText('[data-pmbar] [data-amt]'), /27,113\.38/);
     // גרירה: הסרגל על 40% יתרת ריבית = 60% לקרן

@@ -1,5 +1,5 @@
 // בדיקת קבלה: ״שליחת PDF״ בחשבון חודשי עם שותף — מהכרטיס בהיסטוריה ומתוך החשבון (ליד ״שמור שינויים״).
-// צחי · נובמבר 2026: 79 שורות, ריבית 27,113.38, קרן 70,736.62, סופי 294,375.65; 50% / 50% → 13,556.69 לכל צד.
+// אבי · נובמבר 2026: 79 שורות, ריבית 27,113.38, קרן 70,736.62, סופי 294,375.65; 50% / 50% → 13,556.69 לכל צד.
 process.env.LC_ALL = process.env.LC_ALL || 'C.UTF-8';
 const { chromium, devices } = require('playwright');
 const { spawn } = require('child_process');
@@ -29,19 +29,19 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
   const strip = (a) => { const d = { ...a }; ['prev', '_version', '_updatedAt', '_updatedBy', '_times', '_day', '_foreign', '_lreq', 'id'].forEach(k => delete d[k]); return d; };
   // 79 שורות: ריבית 27,113.38 · קרן 70,736.62 (בשקלים ובאגורות מדויקים)
   const rows = []; for (let i = 0; i < 79; i++) rows.push({ n: 'לקוח ' + (i + 1) + ' ' + ['כהן', 'לוי', 'מזרחי', 'פרץ'][i % 4], i: i < 78 ? 343.21 : 343.00, p: i < 78 ? 900 : 536.62 });
-  const { id: PID } = await api('POST', '/api/partners', { name: 'צחי', rp: 50, opId: 'pz' });
+  const { id: PID } = await api('POST', '/api/partners', { name: 'אבי', rp: 50, opId: 'pz' });
   const { id: NOV } = await api('POST', '/api/pmonths', { pid: PID, month: '2026-11', rows, file: 'nov.xlsx', opId: 'nov' });
   { const a = await api('GET', '/api/accounts/' + NOV); await api('PUT', '/api/accounts/' + NOV, { data: { ...strip(a), keren: 210082.34 }, baseVersion: a._version, opId: 'k' }); }
   { const a = await api('GET', '/api/accounts/' + NOV); assert.strictEqual(a.finalKeren, 294375.65); assert.strictEqual(a.rp, 50); }
-  const NAME = 'חשבון חודשי עם צחי - נובמבר 2026.pdf';
+  const NAME = 'חשבון חודשי עם אבי - נובמבר 2026.pdf';
   const lastStage = () => p.evaluate(() => window.__stage[window.__stage.length - 1] || '');
   const sendWa = async (pg = p) => { await pg.waitForFunction(() => { const b = document.getElementById('pwa'); return b && !b.disabled; }, null, { timeout: 60000 }); await pg.click('#pwa'); };
   const checkDoc = async (h) => {
     const d = await p.evaluate((h) => { const el = document.createElement('div'); el.innerHTML = h.replace(/<\/(td|th|div|span|b|h2|h3)>/g, ' </$1>'); const t = el.textContent.replace(/\s+/g, ' ');
       return { n: el.querySelectorAll('table.pm-rows tbody tr').length, head: el.querySelector('.rhead').textContent.replace(/\s+/g, ' '), hl: el.querySelector('.pm-hl').textContent.replace(/\s+/g, ' '), t, cols: [...el.querySelectorAll('table.pm-rows thead th')].map(x => x.textContent.trim()) }; }, h);
     assert.strictEqual(d.n, 79, 'שורות'); assert.deepStrictEqual(d.cols, ['#', 'לקוח', 'ריבית', 'קרן']);
-    assert.match(d.head, /חשבון חודשי עם צחי/); assert.match(d.head, /נובמבר 2026/);
-    assert.match(d.hl, /צחי/); assert.match(d.hl, /נובמבר 2026/); assert.match(d.hl, /294,375\.65/);
+    assert.match(d.head, /חשבון חודשי עם אבי/); assert.match(d.head, /נובמבר 2026/);
+    assert.match(d.hl, /אבי/); assert.match(d.hl, /נובמבר 2026/); assert.match(d.hl, /294,375\.65/);
     assert.match(d.t, /סה״כ \(79 שורות\) 27,113\.38 ₪ 70,736\.62 ₪/);
     assert.match(d.t, /הופרש לקרן הקו \(50%\) 13,556\.69 ₪/); assert.match(d.t, /נותר לחלוקה — יתרת הריבית \(50%\) 13,556\.69 ₪/);
     assert.match(d.t, /סה״כ סופי 294,375\.65 ₪/);
@@ -54,7 +54,7 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
     const bb = await card.locator('[data-pmpdf]').boundingBox(), fb = await card.locator('[data-pmfinal]').boundingBox(); assert.ok(bb && fb && Math.abs((bb.y + bb.height / 2) - (fb.y + fb.height / 2)) < 60, 'ליד הסכום');
   });
 
-  await step('לחיצה בכרטיס: נוצר PDF של החודש ונפתח השיתוף עם הקובץ ״חשבון חודשי עם צחי - נובמבר 2026.pdf״ — בלי לעזוב את הרשימה', async () => {
+  await step('לחיצה בכרטיס: נוצר PDF של החודש ונפתח השיתוף עם הקובץ ״חשבון חודשי עם אבי - נובמבר 2026.pdf״ — בלי לעזוב את הרשימה', async () => {
     await p.click('[data-pmacc="2026-11"] [data-pmpdf]'); await sendWa();
     await p.waitForFunction(() => window.__shared.length === 1, null, { timeout: 20000 });
     const f = await p.evaluate(() => window.__shared[0]); assert.strictEqual(f.name, NAME); assert.strictEqual(f.type, 'application/pdf');

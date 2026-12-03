@@ -1,6 +1,6 @@
 // חשבון מודפס (דוח), טקסט לשיתוף, השוואה לחשבון הקודם, PDF ושיתוף — הועתק מהתוכנה המקורית (app.html).
 // הפונקציות שמייצרות את הדוח הועתקו כמו שהן; כל הסכומים מגיעים מפונקציות החישוב המקוריות ב-calc.js.
-import { calcMorning, calcCollectors, calcSplit, calcWork, workGroups, wExpList, num, r2, sum, normName, cleanPh, ST_GOT, ST_NOT, ST_NA, ST_PASS, CHANGE, NOC_SP } from '../calc.js';
+import { calcMorning, calcCollectors, calcSplit, calcWork, workGroups, wExpList, num, r2, sum, normName, cleanPh, ST_GOT, ST_NOT, ST_NA, ST_PASS, CHANGE, NOC_SP , calcPLine} from '../calc.js';
 import { loadVendor } from '../registry.js';
 import { loansBoxHTML, givenOf, lgvStyle } from './loans-box.js';
 
@@ -22,6 +22,7 @@ export const monthHeP=ym=>{const m=/^(\d{4})-(\d{2})$/.exec(ym||'');return m?HE_
 /* חשבון חודשי עם שותף: אותם חישובים ועיגול כמו במסך (calcMorning על הנתונים השמורים), כל שורות הגבייה בטבלה אחת
    (שם, ריבית, קרן), חלוקת הריבית במפורש — לקרן הקו / יתרת הריבית לחלוקה, באחוזים ובשקלים — וסעיפי הסיכום */
 export function pmonthHTML(acc){
+  if(acc._line) return plineHTML(acc);
   const c=calcMorning(acc), rows=(acc.rows||[]).filter(r=>r&&(r.n||+r.i||+r.p)), mon=monthHeP(acc.month);
   const sec=(n,t,inner)=>'<section class="rs"><h3 class="rh"><span class="rn">'+n+'</span>'+esc(t)+'</h3>'+inner+'</section>';
   const calc=(list,cls)=>'<table class="rt '+(cls||'slate')+'"><thead><tr><th>פריט</th><th class="a">סכום</th></tr></thead><tbody>'+
@@ -49,6 +50,28 @@ export function pmonthHTML(acc){
     '<tr class="hl"><td>סה״כ כל הקרנות</td><td class="a">'+money(c.kerenTotal)+'</td></tr>'+
     '<tr><td>ניכוי הלוואות</td><td class="a">'+money(-c.loansTotal)+'</td></tr>'+
     '<tr class="final'+(c.final<0?' negbg':'')+'"><td>סה״כ סופי</td><td class="a">'+money(c.final)+'</td></tr></tbody></table>');
+  return h;
+}
+/* הקו עם צחי — ״קרן הקו״ לפי השקעה מקורית: אותו חישוב כמו במסך (calcPLine עם קרן הפתיחה שהשרת חישב בשרשרת החודשים) */
+function plineHTML(acc){
+  const L=acc._line, c=calcPLine(acc,L.open,L.inv), rows=(acc.rows||[]).filter(r=>r&&(r.n||+r.i||+r.p)), mon=monthHeP(acc.month);
+  const sec=(n,t,inner)=>'<section class="rs"><h3 class="rh"><span class="rn">'+n+'</span>'+esc(t)+'</h3>'+inner+'</section>';
+  const made=new Date().toLocaleString('he-IL',{timeZone:'Asia/Jerusalem',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).replace(',','');
+  let h='<header class="rhead">'+RSEAL+'<div class="rht"><span class="rbrand">יומן חשבון בוקר · קו משותף</span><h2 class="rtitle">חשבון חודשי עם '+esc(acc.partner||'השותף')+'</h2>'+
+    '<div class="rsub">חודש ההתחשבנות: <b>'+esc(mon)+'</b> · הופק: <span class="num">'+esc(made)+'</span></div></div></header>';
+  h+='<div class="pm-hl"><div><span>השותף</span><b>'+esc(acc.partner||'')+'</b></div><div><span>חודש ההתחשבנות</span><b>'+esc(mon)+'</b></div><div class="fin"><span>קרן הקו בסוף החודש</span><b class="num">'+money(c.close)+'</b></div></div>';
+  if(L.needOpen) h+='<div class="rnote"><b>קרן הפתיחה של '+esc(monthHeP(L.needOpen.month))+' טרם אושרה.</b> החישוב מוצג לפי ההשקעה המקורית.</div>';
+  const R=[['השקעה מקורית',c.invest],['גידול מצטבר עד תחילת החודש',c.accBefore],['קרן הפתיחה של החודש',c.open,'hl'],['ריבית שנגבתה החודש',c.interest],
+    ['הופרש לקו ('+pctS(c.lp)+')',c.line],['יתרת הריבית לחלוקה ('+pctS(c.rp)+')',c.robi],['משלוחים שנוכו מחלק הקו',-c.courier],['גידול נטו בקרן החודש',c.growth,'hl'],
+    ['קרן הקו בסוף החודש',c.close,'final'],['גידול מצטבר מאז ההשקעה המקורית',c.accAfter]];
+  h+=sec(1,'קרן הקו','<table class="rt slate"><thead><tr><th>פריט</th><th class="a">סכום</th></tr></thead><tbody>'+R.map(r=>'<tr class="'+(r[2]||'')+'"><td>'+esc(r[0])+'</td><td class="a">'+money(r[1])+'</td></tr>').join('')+'</tbody></table>');
+  h+=sec(2,'שורות הגבייה ('+rows.length+')','<table class="rt pm-rows"><thead><tr><th class="ix">#</th><th>לקוח</th><th class="a">ריבית</th><th class="a">החזר קרן</th></tr></thead><tbody>'+
+    (rows.length?rows.map((r,i)=>'<tr><td class="ix">'+(i+1)+'</td><td>'+esc(r.n||'(ללא שם)')+'</td><td class="a">'+money(+r.i||0)+'</td><td class="a">'+money(+r.p||0)+'</td></tr>').join(''):'<tr class="none"><td colspan="4">אין שורות גבייה</td></tr>')+
+    '</tbody><tfoot><tr class="tot"><td></td><td>סה״כ ('+rows.length+' שורות)</td><td class="a">'+money(c.interest)+'</td><td class="a">'+money(c.principal)+'</td></tr></tfoot></table>'+
+    '<div class="rnote">החזרי קרן שנגבו: <b class="num">'+money(c.principal)+'</b> — מוצגים לפירוט בלבד ואינם נוספים לקרן הקו.</div>');
+  if(c.loans.length) h+=sec(3,'הלוואות (לפירוט בלבד)','<table class="rt brown"><thead><tr><th class="ix">#</th><th>הלוואה</th><th class="a">סכום</th></tr></thead><tbody>'+
+    c.loans.map((l,i)=>'<tr><td class="ix">'+(i+1)+'</td><td>'+esc(l.n||'(ללא שם)')+'</td><td class="a">'+money(l.a)+'</td></tr>').join('')+
+    '</tbody><tfoot><tr class="tot"><td></td><td>סה״כ הלוואות</td><td class="a">'+money(c.loansTotal)+'</td></tr></tfoot></table>');
   return h;
 }
 export const KC={morning:'',collectors:'c',split:'s',work:'w'};

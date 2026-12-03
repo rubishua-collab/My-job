@@ -5,7 +5,7 @@
 import { get, save, uid } from '../api.js';
 import { $, $$, esc, money, fmt, dmy, todayISO, toast, openSheet, viewState } from '../ui.js';
 import { R } from '../registry.js';
-import { calcMorning, num, r2, sum, normName } from '../calc.js';
+import { calcMorning, calcPLine, num, r2, sum, normName } from '../calc.js';
 import { readTables, morningFromTables, extractRows, mRowsOf, cell } from './imports-core.js';
 import { pmBarHTML, bindPmBar } from '../rp-bar.js';
 import { openPdfSheet } from '../acc-pdf.js';
@@ -69,9 +69,9 @@ R.partnerTab = async (el) => {
       <div class="small pm-pct" id="pm-pct">חלוקת הריבית בקו המשותף: ${pctText(p)} <button class="btn plain sm" type="button" id="pm-pct-ed">${p.rp == null ? 'הגדרת אחוזים' : 'שינוי'}</button></div>
       <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn" id="pm-new">＋ חשבון חודשי חדש</button><button class="btn ghost" id="pm-xl">העלאת קובץ Excel</button></div></div>
     <div class="card pm-sum" id="pm-sum"><div class="row sp"><b>סיכום הקו המשותף עם ${esc(p.name)}</b><span class="muted small">${H.items.length} ${H.items.length === 1 ? 'חודש' : 'חודשים'}</span></div>
-      <div class="pm-tot"><span>ריבית <b class="num">${money(H.total.interest)}</b></span><span>קרן <b class="num">${money(H.total.principal)}</b></span><span>סה״כ סופי <b class="num" id="pm-tot-final">${money(H.total.final)}</b></span></div></div>
+      <div class="pm-tot"><span>ריבית <b class="num">${money(H.total.interest)}</b></span><span>קרן <b class="num">${money(H.total.principal)}</b></span>${H.total.line ? `<span>השקעה מקורית <b class="num">${money(H.total.line.invest)}</b></span><span>קרן הקו כיום <b class="num" id="pm-tot-final">${money(H.total.line.close)}</b></span><span>גידול מצטבר <b class="num">${money(H.total.line.acc)}</b></span>` : `<span>סה״כ סופי <b class="num" id="pm-tot-final">${money(H.total.final)}</b></span>`}</div>${H.total.line && H.total.line.needOpen ? `<div class="note warn small" style="margin-top:8px">יש לאשר את קרן הפתיחה של ${esc(H.items[H.items.length - 1].label)} — פתח את החשבון ובחר.</div>` : ''}</div>
     <div class="list" id="pm-hist">${H.items.map(x => `<div class="accrow pm-acc" data-pmacc="${esc(x.month)}"><a class="li noc link pm-row" href="#/acc/${esc(x.id)}" data-month="${esc(x.month)}" style="text-decoration:none;color:inherit">
-      <div class="t">${esc(x.label)}</div><div class="a"><span data-pmfinal>${money(x.final)}</span><div class="small muted">סה״כ סופי</div></div>
+      <div class="t">${esc(x.label)}</div><div class="a"><span data-pmfinal>${money(x.final)}</span><div class="small muted">${x.line ? 'קרן הקו בסוף החודש' : 'סה״כ סופי'}</div></div>
       <div class="m"><span>עודכן לאחרונה: <span class="num">${esc(full(x.updatedAt))}</span></span><span>${x.rows} שורות</span>${x.uploadedAt ? `<span>הועלה מקובץ: <span class="num">${esc(full(x.uploadedAt))}</span></span>` : ''}</div></a><div class="accbtns"><button class="accpdf" type="button" data-pmpdf="${esc(x.id)}" aria-label="שליחת PDF — ${esc(x.label)}">שליחת<br>PDF</button></div></div>`).join('') || '<div class="empty">עוד אין חשבונות לשותף הזה. פתח חשבון חודשי חדש או העלה קובץ Excel.</div>'}</div>`;
   $('#pm-p', el).onchange = (e) => { if (e.target.value === '+') return partnerSheet(null, (np) => { viewState.set('accounts', { pid: np.id }); R.partnerTab(el); }, () => { e.target.value = pid; }); viewState.set('accounts', { pid: e.target.value }); R.partnerTab(el); };
   $('#pm-pct-ed', el).onclick = () => partnerSheet(p, () => R.partnerTab(el));
@@ -210,11 +210,12 @@ async function uploadSheet(pid) {
       const it = H.items.find(x => x.month === month); if (!it) return;
       const a = await get('/api/accounts/' + it.id); if (my !== seq) return;
       cur = { id: a.id, version: a._version };
-      const d = diffRows(a.rows, F.rows), c0 = calcMorning(a), c1 = calcMorning({ ...a, rows: F.rows });
+      const d = diffRows(a.rows, F.rows), PL = a._line, c0 = PL ? calcPLine(a, PL.open, PL.inv) : calcMorning(a), c1 = PL ? calcPLine({ ...a, rows: F.rows }, PL.open, PL.inv) : calcMorning({ ...a, rows: F.rows });
+      if (PL) { c0.final = c0.close; c1.final = c1.close; } const fL = PL ? 'קרן הקו בסוף החודש' : 'סה״כ סופי';
       const line = (x) => `<li>${esc(x.n)}${x.i ? ` · ריבית ${fmt(x.i)}` : ''}${x.p ? ` · קרן ${fmt(x.p)}` : ''}</li>`;
       exEl.innerHTML = `<div class="note warn pm-exists" id="pmx-exists" role="status"><b>החשבון של ${esc(monthHe(month))} כבר קיים</b> (עודכן לאחרונה ${esc(full(it.updatedAt))}). אישור העדכון יחליף את שורות החשבון בשורות מהקובץ — חשבון אחד לחודש, בלי ספירה כפולה.</div>
         <div class="pm-diff" id="pmx-diff"><div class="small">נוספו <b>${d.add.length}</b> · הוסרו <b>${d.del.length}</b> · השתנו <b>${d.chg.length}</b>${!d.add.length && !d.del.length && !d.chg.length ? ' — השורות זהות לחשבון הקיים' : ''}</div>
-        <table class="pm-dt"><tbody><tr><td>ריבית</td><td class="num">${money(c0.interest)}</td><td>←</td><td class="num">${money(c1.interest)}</td></tr><tr><td>קרן</td><td class="num">${money(c0.principal)}</td><td>←</td><td class="num">${money(c1.principal)}</td></tr><tr><td>סה״כ סופי</td><td class="num">${money(c0.final)}</td><td>←</td><td class="num">${money(c1.final)}</td></tr></tbody></table>
+        <table class="pm-dt"><tbody><tr><td>ריבית</td><td class="num">${money(c0.interest)}</td><td>←</td><td class="num">${money(c1.interest)}</td></tr><tr><td>קרן</td><td class="num">${money(c0.principal)}</td><td>←</td><td class="num">${money(c1.principal)}</td></tr><tr><td>${fL}</td><td class="num">${money(c0.final)}</td><td>←</td><td class="num">${money(c1.final)}</td></tr></tbody></table>
         ${d.add.length || d.del.length || d.chg.length ? `<details><summary>פירוט השינויים</summary>${d.add.length ? `<b>נוספו</b><ul>${d.add.map(line).join('')}</ul>` : ''}${d.del.length ? `<b>הוסרו</b><ul>${d.del.map(line).join('')}</ul>` : ''}${d.chg.length ? `<b>השתנו</b><ul>${d.chg.map(x => `<li>${esc(x.n)}: ריבית ${fmt(x.a.i)} → ${fmt(x.b.i)} · קרן ${fmt(x.a.p)} → ${fmt(x.b.p)}</li>`).join('')}</ul>` : ''}</details>` : ''}</div>`;
       btn.textContent = `אשר עדכון החשבון של ${monthHe(month)}`;
     } catch { /* בלי קליטה — השרת יחזיר ״כבר קיים״ בשמירה */ }

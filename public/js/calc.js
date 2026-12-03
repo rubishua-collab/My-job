@@ -264,3 +264,33 @@ export function lnSum(L){
   return {st,s,remain:r2((+L.amount||0)-paidPrin),paidSum:r2(pr.reduce((a,x)=>a+x.payment,0)+PT.a),paidPrin,paidInt,
     next:s.rows.find(x=>!paid[x.i])||null,lateRows,lateAmt:r2(lateRows.reduce((a,x)=>a+x.payment-lnPart(L,x.i).a,0)),closed:st.cls==='ok'};
 }
+
+/* ---- ״קרן הקו״ בחשבון חודשי עם שותף שהוגדרה לו השקעה מקורית (כרגע: הקו עם צחי) — נוסחה חדשה באישור בעל התוכנה (3.12.2026) ----
+   קרן פתיחה: בחודש הראשון — ההשקעה המקורית (או קרן פתיחה שאושרה ידנית); אחר כך — קרן הסגירה של החודש הקודם.
+   הפרשה לקו = הריבית שנגבתה × אחוז ההפרשה (אותו עיגול כמו בחשבון הבוקר: יתרת הריבית מעוגלת, ההפרשה = ריבית − יתרה).
+   גידול נטו = ההפרשה פחות המשלוחים (פעם אחת). קרן סגירה = פתיחה + גידול נטו.
+   החזרי קרן שנגבו מוצגים בפירוט בלבד — הם חלק מהכסף שכבר הושקע, ולא נוספים שוב לקרן. */
+export function calcPLine(a, open, invest){
+  const rows=a.rows||[];
+  const interest=sum(rows.filter(r=>r.i).map(r=>r.i)), principal=sum(rows.filter(r=>r.p).map(r=>r.p));
+  const rp=mRp(a), robi=rp===25?r2(interest*0.25):r2(interest*rp/100), line=r2(interest-robi), lp=r2(100-rp);
+  const courier=r2(+a.courier||0), growth=r2(line-courier);
+  const inv=r2(+invest||0), o=r2(+open||0), close=r2(o+growth);
+  return {interest,principal,rp,lp,robi,line,courier,growth,invest:inv,open:o,close,accBefore:r2(o-inv),accAfter:r2(close-inv),final:close,loans:a.loans||[],loansTotal:sum((a.loans||[]).map(l=>l.a))};
+}
+// השרשרת של שותף: החודשים לפי הסדר; כל חודש עם האחוז השמור שלו. firstOpen = קרן פתיחה שאושרה לחודש הראשון (אם יש)
+export function pLineChain(list, inv){
+  const out=new Map(); let prev=null;
+  const L=(list||[]).filter(a=>a&&a.month).slice().sort((x,y)=>x.month.localeCompare(y.month));
+  L.forEach((a,i)=>{
+    let open, needOpen=null;
+    if(i===0){
+      const conf=inv.open&&inv.open.month===a.month?inv.open.amount:null;
+      open=conf!=null?conf:inv.amount;
+      const legacy=r2(+a.keren||0);
+      if(conf==null&&legacy&&legacy!==r2(inv.amount)) needOpen={month:a.month,invest:r2(inv.amount),legacy};
+    } else open=prev.close;
+    const c=calcPLine(a,open,inv.amount); c.needOpen=needOpen; c.first=i===0; out.set(a.id,c); prev=c;
+  });
+  return out;
+}

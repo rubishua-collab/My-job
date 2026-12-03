@@ -21,7 +21,7 @@ export function pmBarHTML(rp, { note = '', unknown = false } = {}) {
     <div class="small muted" data-amt></div></div>`;
 }
 // box = האלמנט [data-pmbar]; data() = החשבון (שורות, משלוחים, קרן קיימת, הלוואות) לחישוב הסכומים; onChange(rp) בכל שינוי
-export function bindPmBar(box, { rp, data, onChange }) {
+export function bindPmBar(box, { rp, data, onChange, finalOf }) {
   if (!box) return { get: () => rp };
   let cur = rp == null ? null : mRp({ rp });
   const shown = () => cur == null ? 25 : cur;
@@ -33,8 +33,8 @@ export function bindPmBar(box, { rp, data, onChange }) {
     if (skip !== 'r') $('[data-in="r"]', box).value = String(v);
     if (skip !== 'l') $('[data-in="l"]', box).value = String(lp);
     const c = calcMorning({ ...(data() || {}), rp: v });
-    $('[data-a="r"]', box).textContent = money(c.robi); $('[data-a="l"]', box).textContent = money(c.line);
-    $('[data-amt]', box).innerHTML = `סך הריבית של החודש: <b class="num">${money(c.interest)}</b> · לקרן הקו <b class="num" data-amt-l>${money(c.line)}</b> · יתרת הריבית <b class="num" data-amt-r>${money(c.robi)}</b> · קרן סופית לפי הנתונים <b class="num" data-amt-f>${money(c.final)}</b>`;
+    $('[data-a="r"]', box).innerHTML = money(c.robi); $('[data-a="l"]', box).innerHTML = money(c.line);
+    $('[data-amt]', box).innerHTML = `סך הריבית של החודש: <b class="num">${money(c.interest)}</b> · לקרן הקו <b class="num" data-amt-l>${money(c.line)}</b> · יתרת הריבית <b class="num" data-amt-r>${money(c.robi)}</b> · ${finalOf ? 'קרן הקו בסוף החודש' : 'קרן סופית לפי הנתונים'} <b class="num" data-amt-f>${money(finalOf ? finalOf(v) : c.final)}</b>`;
   };
   const set = (v, skip) => { cur = mRp({ rp: v }); const u = $('[data-rpunk]', box); if (u) u.remove(); paint(skip); if (onChange) onChange(cur); };
   $('[data-rg]', box).oninput = (e) => set(+e.target.value, 'rg');

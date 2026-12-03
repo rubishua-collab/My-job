@@ -48,6 +48,7 @@ r.get('/api/accounts/:id', (req, res, { user, params }) => {
   if (a.kind === 'pmonth') { // החודש הקודם של אותו שותף (שרשרת הקרן — בתוך הקו המשותף בלבד)
     const p = listDocs('accounts', { partner: true }).map(x => ({ id: x.id, ...x.data })).filter(x => x.pid === a.pid && x.month < a.month).sort((x, y) => y.month.localeCompare(x.month))[0];
     extra.prev = p ? { id: p.id, date: p.date, month: p.month, final: calcMorning(p).final } : null;
+    const ln = featureCtx.pmLine ? featureCtx.pmLine(a.id, d.data) : null; if (ln) extra._line = ln; // ״קרן הקו״ לפי השקעה מקורית (הקו עם צחי)
   }
   if (a.kind === 'work') attachNotes(listDocs, a); // הערות מהפיצול מתחת לשם הלקוח (תמיד מהנוסח העדכני)
   if (can.finance(user)) attachLoanReqs(listDocs, getDoc, a); // בקשות הלוואה שהועברו לתאריך הזה (לתצוגה בלבד)
@@ -102,8 +103,10 @@ r.put('/api/accounts/:id', (req, res, { user, params, body }) => {
     if (cur0 && cur0.data.kind === 'pmonth') for (const f of ['pid', 'partner', 'month', 'date', 'title', 'uploads', 'uploadedAt', 'createdAt']) { if (cur0.data[f] !== undefined) keyed[f] = cur0.data[f]; }
     if (keyed.kind === 'pmonth') { const v = +keyed.rp; if (keyed.rp == null || keyed.rp === '' || !isFinite(v) || v < 0 || v > 100) throw err(400, 'בחר יחס בסרגל ״חלוקת הריבית״ לפני שמירת חישוב חדש'); }
     if (keyed.kind === 'morning' || keyed.kind === 'pmonth') keyed.finalKeren = calcMorning(keyed).final;
+    if (keyed.kind === 'pmonth' && featureCtx.pmLine) { const ln = featureCtx.pmLine(params.id, keyed); if (ln) keyed.finalKeren = ln.close; }
     keyed.updatedAt = now(); keyed.edits = (keyed.edits || 0) + 1;
     const out = putDoc('accounts', params.id, keyed, { user, baseVersion: body.baseVersion, note: body.note });
+    if (keyed.kind === 'pmonth' && featureCtx.pmRecalc) featureCtx.pmRecalc(keyed.pid, user); // החודשים שאחריו
     return { id: params.id, version: out.version, times: accTimes(out, out.data) };
   });
 });
