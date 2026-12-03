@@ -358,3 +358,24 @@ tr.exp-row td{background:color-mix(in srgb,var(--warn-bg,#fff1d6) 55%,transparen
 .band .pl-paycard{background:rgba(255,255,255,.08);border-color:var(--gold);color:var(--band-fg)}
 .band .pl-paycard span{color:var(--gold)}
 .band .pl-paynote{color:var(--band-muted);margin:0 0 6px}
+
+/* ״איסוף כללי״: חיפוש לקוח בקול ובהקלדה */
+.cp-search{margin:10px 0 12px}
+.cp-sbox{display:flex;gap:8px;align-items:center;position:relative}
+.cp-sbox .in{flex:1;min-width:0;font-size:17px;min-height:52px;padding-inline-end:46px}
+.cp-sbox .in::-webkit-search-cancel-button{display:none}
+.cp-sx{position:absolute;inset-inline-end:70px;top:50%;transform:translateY(-50%);width:36px;height:36px;border:0;border-radius:50%;background:#e6ebf2;color:#33415c;font-size:22px;line-height:1;cursor:pointer}
+.cp-sx[hidden]{display:none}
+.cp-mic{flex:none;width:56px;height:56px;border-radius:50%;border:0;background:var(--band,#0f2444);color:#fff;font-size:26px;cursor:pointer;box-shadow:0 2px 8px rgba(15,36,68,.25)}
+.cp-mic.on{background:#c0392b;animation:cpPulse 1.2s ease-in-out infinite}
+@keyframes cpPulse{0%,100%{box-shadow:0 0 0 0 rgba(192,57,43,.45)}50%{box-shadow:0 0 0 10px rgba(192,57,43,0)}}
+.cp-smsg{min-height:1.2em;margin:4px 2px 0;color:#7a4b00;font-weight:600}
+.cp-scount{margin:6px 2px}
+.cp-snone{margin:8px 2px;padding:10px 12px;border-radius:10px;background:#fff6e0;color:#6b4a00}
+.cp-slist{display:flex;flex-direction:column;gap:8px}
+.cp-sres{display:grid;grid-template-columns:1fr auto;gap:2px 10px;text-align:start;width:100%;padding:12px 14px;border:1px solid #d5dce8;border-radius:12px;background:#fff;font:inherit;color:inherit;cursor:pointer}
+.cp-sres.got{background:#eef8f1;border-color:#b9dfc6}
+.cp-sres .cp-rn{font-size:17px}.cp-sres .cp-ra{font-weight:700;font-size:17px;text-align:end}
+.cp-sres .cp-rc,.cp-sres .cp-rt,.cp-sres .cp-rs{font-size:14px;color:#4a5874}.cp-sres .cp-rt{text-align:end}
+.cp-sres .cp-rs{grid-column:1/-1;font-weight:700}.cp-sres.got .cp-rs{color:#1e7a3c}
+.cp-ssel{border:2px solid var(--gold,#c39c4f);border-radius:12px;padding:2px}

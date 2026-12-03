@@ -16,7 +16,7 @@ if (ALL) { const m = document.querySelector('meta[name="apple-mobile-web-app-tit
 const tok = ALL ? '' : (QS.get('k') || decodeURIComponent((location.hash || '').slice(1)));
 const QK = 'clq:' + (ALL ? 'all:' + ALL : tok);
 const NOC = 'ללא גובה';
-const S = { perm: false, home: QS.get('add') === '1', c: '', date: '', es: [], x: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '', xf: false, xd: { a: '', n: '' }, xerr: '', xmsg: '', pend: new Map(), xpend: new Map(), xe: null, xr: null, mev: [], bell: false, np: { msg: '' } };
+const S = { sq: '', ssel: null, listening: false, rec: null, smsg: '', perm: false, home: QS.get('add') === '1', c: '', date: '', es: [], x: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '', xf: false, xd: { a: '', n: '' }, xerr: '', xmsg: '', pend: new Map(), xpend: new Map(), xe: null, xr: null, mev: [], bell: false, np: { msg: '' } };
 const hhNow = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -168,23 +168,76 @@ function groups() {
     return { ...B, exp, got, xp, net: r2(got - xp), left: r2(B.es.reduce((s, e) => s + Math.max(0, num(e.a) - gotOf(e)), 0)), nGot: B.es.filter(e => e.s === GOT).length };
   }).sort((p, q) => (p.c === NOC) - (q.c === NOC) || p.c.localeCompare(q.c, 'he'));
 }
+// ---- חיפוש לקוח בדף הכללי (בקול או בהקלדה): כל שורות הגבייה של התאריך הפתוח, אצל כל הגובים ----
+// שם פרטי, שם משפחה או חלק מהשם, בכל סדר; אותיות סופיות וסימנים לא משנים. כל גבייה מוצגת בנפרד (גם לאותו שם)
+const FIN = { 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ' };
+const nq = (s) => String(s || '').toLowerCase().replace(/[ךםןףץ]/g, c => FIN[c]).replace(/[\u0591-\u05C7]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function sMatches() { const q = nq(S.sq); if (!q) return []; const T = q.split(' '); return sorted().filter(e => { const n = nq(e.n); return T.every(t => n.includes(t)); }); }
+const stOf = (e) => { if (e.s !== GOT) return 'טרם נאסף'; const g = gotOf(e), a = num(e.a); return e.ga != null && g < a ? 'נגבה חלקית' : e.ga != null && g > a ? 'נגבה יותר' : 'נאסף'; };
+function sResHTML() {
+  if (!nq(S.sq)) return '';
+  const L = sMatches();
+  if (!L.length) return `<div class="cp-snone" role="status">לא נמצא לקוח בשם ״${esc(S.sq.trim())}״ ב־${esc(dmy(S.date))}</div>`;
+  return `<div class="small cp-scount" role="status">${L.length === 1 ? 'נמצאה גבייה אחת' : `נמצאו ${L.length} גביות`} · לחץ על התוצאה כדי לערוך</div><div class="cp-slist">${L.map(e => S.ssel === e._k ? `<div class="cp-ssel">${rowHTML(e)}</div>`
+    : `<button type="button" class="cp-sres${e.s === GOT ? ' got' : ''}" data-sres="${esc(e._k)}"><b class="cp-rn">${esc(e.n)}</b><span class="cp-rc">${esc(cleanColl(e.c) || NOC)}</span><span class="cp-ra num">${fmt(e.a)} ₪</span><span class="cp-rt num">${e.t ? esc(e.t) : 'ללא שעה'}</span><span class="cp-rs">${esc(stOf(e))}</span></button>`).join('')}</div>`;
+}
+function searchHTML() {
+  return `<div class="cp-search" role="search"><div class="cp-sbox"><input class="in" id="cp-sq" type="search" dir="rtl" placeholder="חפש לקוח לפי שם" aria-label="חפש לקוח לפי שם" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" value="${esc(S.sq || '')}">
+    <button type="button" class="cp-sx" data-sclr aria-label="ניקוי החיפוש" ${S.sq ? '' : 'hidden'}>×</button>
+    <button type="button" class="cp-mic${S.listening ? ' on' : ''}" data-smic aria-pressed="${!!S.listening}" aria-label="${S.listening ? 'עצור הקשבה' : 'חיפוש בקול'}">🎤</button></div>
+    <div class="small cp-smsg" id="cp-smsg" role="status">${S.listening ? 'מקשיב…' : esc(S.smsg || '')}</div>
+    <div id="cp-sresults">${sResHTML()}</div></div>`;
+}
+// עדכון החיפוש בלבד (בלי לצייר את כל הדף — המקלדת והמיקום נשארים)
+function paintSearch() {
+  const box = document.getElementById('cp-sresults'); if (!box) return render();
+  box.innerHTML = sResHTML();
+  const x = document.querySelector('[data-sclr]'); if (x) x.hidden = !S.sq;
+  const m = document.querySelector('[data-smic]'); if (m) { m.classList.toggle('on', !!S.listening); m.setAttribute('aria-pressed', String(!!S.listening)); m.setAttribute('aria-label', S.listening ? 'עצור הקשבה' : 'חיפוש בקול'); }
+  const st = document.getElementById('cp-smsg'); if (st) st.textContent = S.listening ? 'מקשיב…' : (S.smsg || '');
+  const g = document.getElementById('cp-groups'); if (g) g.hidden = !!nq(S.sq);
+}
+function micStart() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition, inp = document.getElementById('cp-sq');
+  if (S.rec) { try { S.rec.stop(); } catch { /* */ } return; }
+  if (!SR) { S.smsg = 'החיפוש בקול לא זמין במכשיר הזה — הקלד את השם בשדה'; paintSearch(); if (inp) inp.focus(); return; }
+  let r; try { r = new SR(); } catch { S.smsg = 'החיפוש בקול לא זמין — הקלד את השם בשדה'; paintSearch(); if (inp) inp.focus(); return; }
+  r.lang = 'he-IL'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+  S.rec = r; S.listening = true; S.smsg = ''; paintSearch();
+  r.onresult = (e) => { let t = ''; for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; t = t.replace(/[.,!?]+$/g, '').trim(); if (!t) return;
+    S.sq = t; S.ssel = null; const i = document.getElementById('cp-sq'); if (i) i.value = t; paintSearch(); };
+  r.onerror = (e) => { S.smsg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'אין הרשאה למיקרופון — אפשר להקליד את השם בשדה' : e.error === 'no-speech' ? 'לא נשמע שם — לחץ שוב על המיקרופון או הקלד' : e.error === 'aborted' ? '' : 'הזיהוי הקולי לא הצליח — אפשר להקליד את השם'; };
+  r.onend = () => { S.rec = null; S.listening = false; paintSearch(); };
+  try { r.start(); } catch { S.rec = null; S.listening = false; S.smsg = 'לא ניתן להפעיל את המיקרופון — הקלד את השם בשדה'; paintSearch(); }
+}
+document.addEventListener('input', (ev) => { if (ev.target.id !== 'cp-sq') return; S.sq = ev.target.value; S.ssel = null; if (S.edit && !S.es.some(e => e._k === S.edit.key)) S.edit = null; paintSearch(); });
+document.addEventListener('keydown', (ev) => { if (ev.target.id === 'cp-sq' && ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); } });
+document.addEventListener('click', (ev) => {
+  if (ev.target.closest('[data-smic]')) { micStart(); return; }
+  if (ev.target.closest('[data-sclr]')) { if (S.rec) { try { S.rec.abort(); } catch { /* */ } } S.sq = ''; S.ssel = null; S.smsg = ''; S.edit = null; render(); return; }
+  const sr = ev.target.closest('[data-sres]'); if (sr) { const e = ent(sr.dataset.sres); if (!e) return; S.hist = null; S.ssel = e._k; S.edit = { key: e._k, f: 'full', err: '' }; render();
+    const row = document.querySelector('.cp-ssel'); if (row) row.scrollIntoView({ block: 'nearest' }); }
+});
 function renderAll() {
   const root = $('#cp'), T = totals(), y = window.scrollY;
   if (S.unpub) { root.innerHTML = `<div class="cp-hd"><div class="cp-my">כל הגובים</div><h1>איסוף כללי</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))}</div></div>${homeHTML()}<div class="empty cp-empty cp-unpub">טרם פורסם דף גבייה להיום<br><span class="small">${esc(wday(S.date))} ${esc(dmy(S.date))}</span></div>`; return; }
-  const ae = document.activeElement, fid = ae && (ae.id === 'cp-xa' || ae.id === 'cp-xn') ? ae.id : '', sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
+  const ae = document.activeElement, fid = ae && (ae.id === 'cp-xa' || ae.id === 'cp-xn' || ae.id === 'cp-sq') ? ae.id : '', sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
+  if (S.ssel && !ent(S.ssel)) S.ssel = null;
+  const srch = !!nq(S.sq);
   const wa = 'https://wa.me/?text=' + encodeURIComponent(`איסוף כללי · ${dmy(S.date)}\nדף חי לעדכון (כניסת מנהל): ${location.origin}/coll.html?all=${encodeURIComponent(WID)}`);
   root.innerHTML = `<div class="cp-hd"><div class="cp-my">כל הגובים</div><h1>איסוף כללי</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
+    ${searchHTML()}
     ${homeHTML()}
     ${S.stale ? `<div class="note err cp-stale" role="alert">אין חיבור לעדכון דף הגבייה. הדף המוצג הוא של ${esc(dmy(S.date))} — אי אפשר לרשום עליו. נסה שוב כשיש קליטה.</div>` : ''}
     <div class="cp-share"><a class="btn wa" href="${esc(wa)}" target="_blank" rel="noopener" data-allwa>שתף קישור בוואטסאפ</a><button type="button" class="btn ghost" data-allpdf>PDF מעודכן</button></div><div id="cp-pdfbox"></div>
     <div class="cp-sum"><div><span>סה״כ לגבייה</span><b id="cp-s-exp">${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b id="cp-s-got">${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b id="cp-s-left">${fmt(T.left)} ₪</b></div></div>
     <div class="cp-sum cp-sum2"><div><span>סה״כ הוצאות</span><b id="cp-s-xp">${fmt(T.xp)} ₪</b></div><div class="g"><span>נטו למסירה</span><b id="cp-s-net">${fmt(T.net)} ₪</b></div></div>
-    ${groups().map(B => `<section class="cp-blk" data-c="${esc(B.c)}"><div class="cp-bh"><h2>${esc(B.c)}</h2><span>${B.es.length} לקוחות · נאסף ${fmt(B.got)} ₪ מתוך ${fmt(B.exp)} ₪ · נשאר ${fmt(B.left)} ₪</span></div>
-      <div class="cp-list">${B.es.map(rowHTML).join('') || '<div class="small muted">אין גביות</div>'}</div>${xpHTML(null, B)}</section>`).join('') || '<div class="empty cp-empty">אין עדיין גביות ברשימה של היום</div>'}
+    <div id="cp-groups" ${srch ? 'hidden' : ''}>${groups().map(B => `<section class="cp-blk" data-c="${esc(B.c)}"><div class="cp-bh"><h2>${esc(B.c)}</h2><span>${B.es.length} לקוחות · נאסף ${fmt(B.got)} ₪ מתוך ${fmt(B.exp)} ₪ · נשאר ${fmt(B.left)} ₪</span></div>
+      <div class="cp-list">${B.es.map(rowHTML).join('') || '<div class="small muted">אין גביות</div>'}</div>${xpHTML(null, B)}</section>`).join('') || '<div class="empty cp-empty">אין עדיין גביות ברשימה של היום</div>'}</div>
     <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ (לחיצה נוספת מבטלת). לחיצה על השעה — תיקון השעה. לחיצה על הסכום — תיקון הסכום הצפוי או הסכום שנגבה בפועל. כל עריכה נשמרת מיד ומופיעה אצל הגובה.</p>`;
   window.scrollTo(0, y);
   if (fid) { const i = document.getElementById(fid); if (i) { i.focus(); try { i.setSelectionRange(sel[0], sel[1]); } catch { /* */ } } }
-  if (S.edit) { const i = $('#cp-in') || $('#cp-in-a') || $('#cp-in-n'); if (i) { i.focus(); try { i.setSelectionRange(0, i.value.length); } catch { /* */ } } }
+  if (S.edit && !fid) { const i = $('#cp-in') || $('#cp-in-a') || $('#cp-in-n'); if (i) { i.focus({ preventScroll: true }); try { i.setSelectionRange(0, i.value.length); } catch { /* */ } } }
 }
 // שינויים של הגובה שממתינים לבדיקה (גבייה / סכום), עם מה השתנה, מי ומתי; בקשות — אישור / דחייה
 const Fm = (n) => fmt(n) + ' ₪';
