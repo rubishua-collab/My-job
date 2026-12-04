@@ -36,23 +36,54 @@ async function buildProvider(deliver) {
 }
 
 // מופע פעיל אחד בלבד: נעילת מנהיג במסד הנתונים. מופע נוסף ממתין כגיבוי ונכנס לפעולה אם הראשון נופל.
-async function acquireLeadership() {
+const LOCK_SQL = `SELECT pg_try_advisory_lock(hashtext('orbet_ingest_leader')) ok`;
+async function lockClient() {
   const pg = (await import('pg')).default;
   const c = new pg.Client(pgOptions());
+  c.on('error', () => {}); // שגיאות מטופלות בשמירה על הנעילה (watchLock)
   await c.connect();
+  return c;
+}
+
+async function acquireLeadership() {
+  const c = await lockClient();
   for (let announced = false; ; announced = true) {
-    const r = await c.query(`SELECT pg_try_advisory_lock(hashtext('orbet_ingest_leader')) ok`);
-    if (r.rows[0].ok) {
-      // אם החיבור שמחזיק את הנעילה נקטע — יוצאים, כדי שלא יפעלו שני מופעים; מנהל השירותים מפעיל מחדש
-      const lost = (why) => { log(`[leader] החיבור למסד שמחזיק את נעילת המנהיג נקטע (${why}) — יציאה והפעלה מחדש`); process.exit(1); };
-      c.on('error', (e) => lost(e.message)); c.on('end', () => lost('end'));
-      // דופק לחיבור כדי שלא ייסגר כשהוא שקט
-      setInterval(() => c.query('SELECT 1').catch((e) => lost(e.message)), 30000);
-      return c;
-    }
+    const r = await c.query(LOCK_SQL);
+    if (r.rows[0].ok) { watchLock(c); return c; }
     if (!announced) log('מופע קליטה אחר פעיל — ממתין כגיבוי');
     await new Promise((res) => setTimeout(res, 2000));
   }
+}
+
+// חיבור הנעילה נקטע (למשל תחזוקה קצרה של מסד הנתונים): מנסים לחדש את הנעילה בלי לעצור את השירות.
+// אם מופע אחר כבר תפס את ההובלה — יוצאים בצורה מסודרת, כדי שלא יפעלו שניים. אם המסד לא חוזר תוך 90 שניות — יציאה והפעלה מחדש.
+function watchLock(c) {
+  let handled = false;
+  const hb = setInterval(() => c.query('SELECT 1').catch((e) => lost(e.message)), 30000); // דופק — שהחיבור לא ייסגר כשהוא שקט
+  async function lost(why) {
+    if (handled) return; handled = true; clearInterval(hb);
+    c.end().catch(() => {});
+    log(`[leader] החיבור שמחזיק את נעילת המנהיג נקטע (${why}) — מחדש את הנעילה`);
+    const until = Date.now() + 90000;
+    while (Date.now() < until) {
+      let n;
+      try {
+        n = await lockClient();
+        const r = await n.query(LOCK_SQL);
+        if (r.rows[0].ok) { log('[leader] הנעילה חודשה — השירות ממשיך לפעול'); watchLock(n); return; }
+        log('[leader] מופע אחר כבר מוביל — יציאה מסודרת כדי שלא יפעלו שני מופעים');
+        await n.end().catch(() => {});
+        process.exit(0);
+      } catch (e) {
+        n?.end().catch(() => {});
+        await new Promise((res) => setTimeout(res, 3000));
+      }
+    }
+    log('[leader] אין חיבור למסד הנתונים 90 שניות — יציאה והפעלה מחדש');
+    process.exit(1);
+  }
+  c.on('error', (e) => lost(e.message));
+  c.on('end', () => lost('end'));
 }
 
 export async function startIngest() {
