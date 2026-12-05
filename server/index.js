@@ -125,6 +125,9 @@ r.post('/api/accounts/:id/mark', (req, res, { user, params, body }) => once(body
   const e = (d.data.entries || []).find(x => x._k === body.key); if (!e) throw err(404, 'השורה לא נמצאה');
   if (!can.finance(user)) need(collKey(cleanColl(e.c)) === collKey(user.collector_name), 'אפשר לסמן רק איסופים שלך');
   const before = { s: e.s || '', by: e.by || '', ga: e.ga ?? '', pmt: e.pmt || '', nt: e.nt || '' };
+  // מניעת דריסה שקטה (״איסוף כללי״): אם נשלח הסכום שנגבה כפי שהיה במסך, והוא השתנה בינתיים (למשל הגובה רשם גבייה חלקית) — לא שומרים
+  if (body.base && body.base.g !== undefined) { const g0 = e.s === 'נאסף' ? (e.ga != null && e.ga !== '' ? r2(num(e.ga)) : r2(num(e.a))) : 0;
+    if (r2(num(body.base.g)) !== g0) { const x = err(409, `הסכום שנגבה אצל ${e.n} שונה בינתיים ל-${g0.toLocaleString('he-IL')} ₪ (במסך שלך היה ${r2(num(body.base.g)).toLocaleString('he-IL')} ₪). הסימון לא נשמר כדי לא לדרוס — בדוק ושמור שוב.`); x.fields = ['g']; throw x; } }
   const s = ['', 'נאסף', 'לא נאסף', 'לעבור', 'לא ענו'].includes(body.s) ? body.s : before.s;
   e.s = s;
   if (body.by !== undefined) { if (body.by) e.by = String(body.by).trim(); else delete e.by; }

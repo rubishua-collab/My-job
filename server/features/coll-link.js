@@ -199,8 +199,10 @@ export async function register(ctx) {
   };
 
   r.get('/api/public/coll/:token/hist', (req, res, { params, q }) => {
-    const { L, W } = byTok(params.token);
-    return db.prepare('SELECT * FROM cev WHERE work=? AND key=? ORDER BY id ASC').all(W ? W.id : L.data.work, q.get('key') || '').map(x => { const v = evRow(x); return { id: v.id, hh: v.hh, at: v.at, text: v.text, kind: v.kind, status: v.status, by: v.by }; });
+    const { L, W, k } = byTok(params.token), key = q.get('key') || '';
+    // רק היסטוריה של שורה שהיא של הגובה הזה (עכשיו), או אירועים שהוא עצמו רשם — לא היסטוריה של גובים אחרים
+    const own = W && mine(W, k).some(e => e._k === key);
+    return db.prepare('SELECT * FROM cev WHERE work=? AND key=? ORDER BY id ASC').all(W ? W.id : L.data.work, key).filter(x => own || collKey(x.c) === k).map(x => { const v = evRow(x); return { id: v.id, hh: v.hh, at: v.at, text: v.text, kind: v.kind, status: v.status, by: v.by }; });
   });
 
   r.post('/api/public/coll/:token/op', (req, res, { params, body }) => {

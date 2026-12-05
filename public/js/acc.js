@@ -698,7 +698,7 @@ async function runMark(ctx, key, s, reason, opId) {
   const name = ((ctx.a.entries || []).find(x => x._k === key) || {}).n || '';
   ctx.mk.set(key, { st: 'saving', s, reason, opId }); redraw(ctx); SaveCtl.saving();
   try {
-    const r = await save('POST', `/api/accounts/${ctx.a.id}/mark`, { key, s, reason, opId }, { queue: false, label: 'סימון איסוף של ' + name });
+    const r = await save('POST', `/api/accounts/${ctx.a.id}/mark`, { key, s, reason, opId, ga: '' }, { queue: false, label: 'סימון איסוף של ' + name }); // סימון / ביטול מלא — מנקה סכום חלקי ישן (אחרת ״נאסף״ אחרי ביטול נשאר חלקי)
     ctx.mkOwn.add(r.version);
     const cur = (ctx.a.entries || []).find(x => x._k === key); // השורה ברשימה המוצגת עכשיו (לא עותק ישן)
     if (cur && r.entry) { Object.assign(cur, r.entry); if (r.entry.ga === undefined) delete cur.ga; }
