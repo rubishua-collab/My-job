@@ -105,7 +105,7 @@ function hardLookup(name){
 }
 const expLines=(xl,lines,withC)=>xl.forEach(x=>lines.push('• '+x.n+' – '+fmt(x.a)+' ₪'+(withC&&x.c?' – '+x.c:'')));
 function workLines(c,lines){
-  c.rows.forEach((r,i)=>{ if(c.noAns&&c.noAns.length){ if(i===0) lines.push('— לא ענו —'); else if(i===c.noAns.length) lines.push('— לפי שעה —'); } lines.push((i+1)+'. '+r.n+(r.pp?' (חלק '+r.pp+')':'')+' – '+fmt(r.a)+' ₪'+(r.s?' – '+r.s+(r.ga!==null&&r.ga!==undefined&&Math.abs(r.ga-r.a)>0.004?' '+fmt(r.ga)+' ₪ (חלקי)':''):(r.t?' – '+r.t:''))+(r.p?' – '+r.p:'')+(r.h?' – '+(r.h==='קשה'?'🔴 קשה':'🟢 לא קשה'):'')); (r.notes||[]).forEach(t=>String(t).split(/\r?\n/).forEach(l=>{ if(l.trim()) lines.push('   ✎ '+l.trim()); }));});
+  c.rows.forEach((r,i)=>{ if(c.noAns&&c.noAns.length){ if(i===0) lines.push('— לא ענו —'); else if(i===c.noAns.length) lines.push('— לפי שעה —'); } lines.push((i+1)+'. '+r.n+(r.pp?' (חלק '+r.pp+')':'')+' – '+fmt(r.a)+' ₪'+(r.s?' – '+r.s+(r.ga!==null&&r.ga!==undefined&&Math.abs(r.ga-r.a)>0.004?' '+fmt(r.ga)+' ₪ ('+(r.ga>r.a?'נגבה יותר':'חלקי')+')':''):(r.t?' – '+r.t:''))+(r.p?' – '+r.p:'')+(r.h?' – '+(r.h==='קשה'?'🔴 קשה':'🟢 לא קשה'):'')); (r.notes||[]).forEach(t=>String(t).split(/\r?\n/).forEach(l=>{ if(l.trim()) lines.push('   ✎ '+l.trim()); }));});
 }
 function workText(acc){
   const es=acc.entries||[], xs=wExpList(acc), xt=sum(xs.map(x=>x.a)), c=calcWork(es), gs=workGroups(es,xs);
@@ -122,13 +122,13 @@ function workText(acc){
       if(g.exp.length){
         lines.push('הוצאות '+g.name+':'); expLines(g.exp,lines,false);
         lines.push('סה״כ הוצאות: '+fmt(g.expTotal)+' ₪');
-        if(g.calc.count) lines.push('נטו '+g.name+': '+fmt(g.net)+' ₪');
+        if(g.calc.count) lines.push('נטו למסירה '+g.name+': '+fmt(r2(g.calc.gotTotal-g.expTotal))+' ₪');
       }
     });
     lines.push('', 'סה״כ כללי: '+fmt(c.total)+' ₪');
     if(c.notGot.length) lines.push('לא נאסף: '+fmt(c.notTotal)+' ₪ ('+c.notGot.length+')');
     if(c.got.length){ lines.push('נאסף: '+fmt(c.gotTotal)+' ₪ ('+c.got.length+')'); lines.push('נותר לאסוף: '+fmt(c.left)+' ₪ ('+(c.count-c.got.length)+')'); }
-    if(xs.length){ lines.push('סה״כ הוצאות: '+fmt(xt)+' ₪'); lines.push('נטו כללי: '+fmt(r2(c.total-xt))+' ₪'); }
+    if(xs.length){ lines.push('סה״כ הוצאות: '+fmt(xt)+' ₪'); lines.push('נטו למסירה כללי: '+fmt(r2(c.gotTotal-xt))+' ₪'); }
     return lines.join('\n');
   }
   if(c.count){
@@ -140,7 +140,7 @@ function workText(acc){
   if(xs.length){
     lines.push('', 'הוצאות:'); expLines(xs,lines,true);
     lines.push('סה״כ הוצאות: '+fmt(xt)+' ₪');
-    if(c.count) lines.push('נטו: '+fmt(r2(c.total-xt))+' ₪');
+    if(c.count) lines.push('נטו למסירה: '+fmt(r2(c.gotTotal-xt))+' ₪');
   }
   return lines.join('\n');
 }
@@ -148,12 +148,12 @@ function expTableHTML(xl,total,net,withC){
   const rows=xl.map((x,i)=>'<tr><td class="ix">'+(i+1)+'</td><td>'+esc(x.n)+'</td>'+(withC?'<td>'+(x.c?esc(x.c):'—')+'</td>':'')+'<td class="a">'+money(x.a)+'</td></tr>').join('');
   const cs=withC?' colspan="2"':'';
   let foot='<tr class="tot"><td></td><td'+cs+'>סה״כ הוצאות ('+xl.length+')</td><td class="a">'+money(total)+'</td></tr>';
-  if(net!=null) foot+='<tr class="tot2"><td></td><td'+cs+'>נטו (סה״כ חובות פחות הוצאות)</td><td class="a">'+money(net)+'</td></tr>';
+  if(net!=null) foot+='<tr class="tot2"><td></td><td'+cs+'>נטו למסירה (נאסף בפועל פחות הוצאות)</td><td class="a">'+money(net)+'</td></tr>';
   return '<h3 class="rh" style="margin:14px 0 6px">הוצאות</h3><table class="rt brown"><thead><tr><th class="ix">#</th><th>הוצאה</th>'+(withC?'<th>גובה</th>':'')+'<th class="a">סכום</th></tr></thead><tbody>'+rows+'</tbody><tfoot>'+foot+'</tfoot></table>';
 }
 function workTableHTML(c,opts){
   let body='', n=0;
-  const lbl=r=>r.s?'<span class="stl '+(r.s===ST_GOT?'got':(r.s===ST_NOT?'hard':(r.s===ST_NA?'na':'pass')))+'">'+esc(r.s)+(r.ga!==null&&r.ga!==undefined&&Math.abs(r.ga-r.a)>0.004?' '+fmt(r.ga)+' ₪ חלקי':'')+'</span>':(r.t?'<span class="num"><b>'+esc(r.t)+'</b></span>':'—');
+  const lbl=r=>r.s?'<span class="stl '+(r.s===ST_GOT?'got':(r.s===ST_NOT?'hard':(r.s===ST_NA?'na':'pass')))+'">'+esc(r.s)+(r.ga!==null&&r.ga!==undefined&&Math.abs(r.ga-r.a)>0.004?' '+fmt(r.ga)+' ₪ '+(r.ga>r.a?'נגבה יותר':'חלקי'):'')+'</span>':(r.t?'<span class="num"><b>'+esc(r.t)+'</b></span>':'—');
   const row=r=>{n++;const cl=(r.s===ST_GOT?'done':'')+(opts&&opts.hit&&opts.hit(r.n,r.a)?' hit':'');return '<tr'+(cl.trim()?' class="'+cl.trim()+'"':'')+'><td class="ix">'+n+'</td><td>'+(r.s===ST_GOT?'<b class="okv">✓</b> ':'')+esc(r.n)+((r.notes&&r.notes.length)?'<div class="rnotes">'+r.notes.map(t=>esc(t)).join('<br>').replace(/\n/g,'<br>')+'</div>':'')+(r.pp?' <span class="stl part">חלק <span class="num">'+esc(r.pp)+'</span></span>':'')+(r.h?' <span class="stl '+(r.h==='קשה'?'hard':'easy')+'">'+esc(r.h)+'</span>':'')+(r.p?'<div class="phl"><span class="num">'+esc(r.p)+'</span></div>':'')+'</td><td class="a">'+money(r.a)+'</td><td class="a">'+lbl(r)+'</td></tr>';};
   const sep=t=>n>0?'<tr class="hl"><td colspan="4">'+t+'</td></tr>':'';
   /* "לא ענו": בלוק נפרד בראש הרשימה, לא מתערבב עם מי שיש לו שעה */
@@ -171,12 +171,12 @@ function workHTML(acc,opts){
   const es=acc.entries||[], xs=wExpList(acc), xt=sum(xs.map(x=>x.a)), c=calcWork(es), gs=workGroups(es,xs);
   let h='<header class="rhead">'+RSEAL+'<div class="rht"><span class="rbrand">יומן חשבון בוקר</span><h2 class="rtitle">רשימת חייבים · איסוף יומי</h2><div class="rsub">'+esc(weekday(acc.date))+' · '+esc(isoLabel(acc.date))+'</div></div></header>';
   if(opts&&opts.link) h+='<div class="cl-bar"><a class="cl-open" href="'+esc(opts.link)+'">פתח ועדכן את דף הגבייה</a><span class="cl-hint">לחיצה פותחת את הרשימה שלך בטלפון: סימון ״נאסף״, תיקון סכום ושעה</span></div>';
-  if(!gs) return h+(c.count?'<section class="rs">'+workTableHTML(c,opts)+'</section>':'')+(xs.length?'<section class="rs">'+expTableHTML(xs,xt,c.count?r2(c.total-xt):null,true)+'</section>':'')+loansGivenHTML(acc.loans);
-  h+=gs.map(g=>'<section class="cblock"><div class="cband"><span>'+esc(g.name)+'</span>'+(g.calc.count?'<span class="cbs">'+g.calc.count+' חייבים · '+money(g.calc.total)+'</span>':'')+'</div>'+(g.calc.count?workTableHTML(g.calc,opts):'')+(g.exp.length?expTableHTML(g.exp,g.expTotal,g.calc.count?g.net:null,false):'')+'</section>').join('');
+  if(!gs) return h+(c.count?'<section class="rs">'+workTableHTML(c,opts)+'</section>':'')+(xs.length?'<section class="rs">'+expTableHTML(xs,xt,c.count?r2(c.gotTotal-xt):null,true)+'</section>':'')+loansGivenHTML(acc.loans);
+  h+=gs.map(g=>'<section class="cblock"><div class="cband"><span>'+esc(g.name)+'</span>'+(g.calc.count?'<span class="cbs">'+g.calc.count+' חייבים · '+money(g.calc.total)+'</span>':'')+'</div>'+(g.calc.count?workTableHTML(g.calc,opts):'')+(g.exp.length?expTableHTML(g.exp,g.expTotal,g.calc.count?r2(g.calc.gotTotal-g.expTotal):null,false):'')+'</section>').join('');
   h+='<section class="rs"><table class="rt"><tbody><tr class="tot"><td>סה״כ כללי ('+c.count+' חייבים)</td><td class="a">'+money(c.total)+'</td></tr>'+
     (c.notGot.length?'<tr class="tot2"><td>לא נאסף ('+c.notGot.length+')</td><td class="a">'+money(c.notTotal)+'</td></tr>':'')+
     (c.got.length?'<tr class="tot2"><td>נאסף ('+c.got.length+')</td><td class="a">'+money(c.gotTotal)+'</td></tr><tr class="tot2"><td>נותר לאסוף ('+(c.count-c.got.length)+')</td><td class="a">'+money(c.left)+'</td></tr>':'')+
-    (xs.length?'<tr class="tot2"><td>סה״כ הוצאות ('+xs.length+')</td><td class="a">'+money(xt)+'</td></tr><tr class="tot2"><td>נטו כללי (סה״כ חובות פחות הוצאות)</td><td class="a">'+money(r2(c.total-xt))+'</td></tr>':'')+'</tbody></table></section>';
+    (xs.length?'<tr class="tot2"><td>סה״כ הוצאות ('+xs.length+')</td><td class="a">'+money(xt)+'</td></tr><tr class="tot2"><td>נטו למסירה כללי (נאסף בפועל פחות הוצאות)</td><td class="a">'+money(r2(c.gotTotal-xt))+'</td></tr>':'')+'</tbody></table></section>';
   h+=loansGivenHTML(acc.loans);
   return h;
 }
@@ -258,7 +258,7 @@ function wCollText(acc,name){
   if(xs.length){
     lines.push('', 'הוצאות '+name+':'); expLines(xs,lines,false);
     lines.push('סה״כ הוצאות: '+fmt(xt)+' ₪');
-    if(c.count) lines.push('נטו '+name+': '+fmt(r2(c.total-xt))+' ₪');
+    if(c.count) lines.push('נטו למסירה '+name+': '+fmt(r2(c.gotTotal-xt))+' ₪');
   }
   return lines.join('\n');
 }

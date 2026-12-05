@@ -101,6 +101,7 @@ function render() {
   const ae = document.activeElement, fid = ae && (ae.id === 'cp-xa' || ae.id === 'cp-xn') ? ae.id : '', sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
   const ank = anchorGet(); // שמירת מקום הגלילה (העדכון מופיע מעל הרשימה — השורות לא זזות)
   root.innerHTML = `<div class="cp-hd">${bellHTML()}${S.perm ? '<div class="cp-my">הגבייה שלי</div>' : ''}<h1>${esc(S.c)}</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
+    ${S.ro ? `<div class="note warn cp-ro" role="status">זה קישור של יום שעבר (${esc(dmy(S.date))}) — לצפייה בלבד. לתיקון ביום הזה פנה למשרד.</div>` : ''}
     ${mevHTML()}
     ${homeHTML()}${notifyHTML()}
     <div class="cp-sum"><div><span>סה״כ לגבייה</span><b id="cp-s-exp">${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b id="cp-s-got">${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b id="cp-s-left">${fmt(T.left)} ₪</b></div></div>
@@ -389,8 +390,9 @@ const baseOf = (e) => e ? { a: String(r2(num(e.a))), g: String(gotOf(e)), t: e.t
 const collList = () => { const m = new Map(); for (const c of [...S.colls, ...S.es.map(e => cleanColl(e.c))]) { const k = collKey(c); if (c && k && !m.has(k)) m.set(k, c); } return [...m.values()].sort((a, b) => a.localeCompare(b, 'he')); };
 const collOpts = (cur) => `${cur ? '' : '<option value="" selected>— ללא גובה —</option>'}${collList().map(c => `<option value="${esc(c)}"${collKey(c) === collKey(cur) ? ' selected' : ''}>${esc(c)}</option>`).join('')}`;
 function push(op) {
+  if (S.ro && !ALL) { status('err', 'זה קישור של יום שעבר — לצפייה בלבד. לתיקון פנה למשרד.'); return; }
   if (S.stale) { status('err', `אין חיבור לעדכון דף הגבייה — הדף המוצג הוא של ${dmy(S.date)}, אי אפשר לרשום עליו. נסה שוב כשיש קליטה.`); return; }
-  if (S.perm) op.date = S.date; if (ALL && op.key && !op.base) op.base = baseOf(ent(op.key)); op.opId = uid(); S.q.push(op); saveQ(); applyLocal(op); render(); flush(); }
+  if (S.perm) op.date = S.date; if (op.key && !op.base && (ALL || op.op === 'mark' || op.op === 'unmark')) op.base = ALL ? baseOf(ent(op.key)) : { g: String(gotOf(ent(op.key) || {})) }; op.opId = uid(); S.q.push(op); saveQ(); applyLocal(op); render(); flush(); }
 
 let retryT = null;
 // פעולה שהשרת דחה (למשל היום התחלף בזמן שלא היה חיבור, או שהשורה הועברה) — לא נעלמת בשקט: הודעה קבועה עד שנסגרת
@@ -480,7 +482,7 @@ async function load(silent) {
   if (!r.ok) { S.state = 'err'; S.err = (j && j.error) || 'הקישור לא תקף'; return render(); }
   const dayChanged = S.date && S.date !== j.date; if (dayChanged) { S.edit = null; S.hist = null; S.xf = false; }
   S.mev = j.mev || [];
-  S.state = 'on'; S.perm = !!j.perm; S.published = j.published !== false; S.offline = S.stale = false; S.c = j.c; S.date = j.date; permHead(); S.es = j.entries; S.x = j.exp || []; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
+  S.ro = !!j.ro; S.state = 'on'; S.perm = !!j.perm; S.published = j.published !== false; S.offline = S.stale = false; S.c = j.c; S.date = j.date; permHead(); S.es = j.entries; S.x = j.exp || []; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
   document.title = (S.perm ? 'הגבייה שלי · ' : 'דף הגבייה · ') + j.c;
   S.q = loadQ(); S.q.forEach(applyLocal); // פעולות שעוד לא נשמרו — מוצגות מיד
   render(); if (S.q.length) flush(); else if (!silent) status('', '');

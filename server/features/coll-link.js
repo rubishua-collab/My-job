@@ -37,6 +37,9 @@ export async function register(ctx) {
   ctx.collPermFor = (c) => permFor(c, cleanColl(c) + ' (דף הגבייה)');
   // עדכוני המנהל לגובה (coll-notify.js): של התאריך שבדף + כל מה שעוד לא סומן ״ראיתי״
   const mevFor = (k, date) => { try { return db.prepare('SELECT * FROM mev WHERE ck=? AND (date=? OR seen=0) ORDER BY id DESC LIMIT 60').all(k, date).map(ctx.mevRow); } catch { return []; } };
+  // קישור יומי של יום שעבר — לצפייה בלבד (באישור בעל התוכנה): יום שנסגר לא משתנה מהקישור. ״הגבייה שלי״ (קבוע) נפתח תמיד להיום ולא מושפע
+  const pastRO = (perm, date) => !perm && !!date && date < todayIL();
+  const PAST_MSG = 'זה קישור של יום שעבר — לצפייה בלבד. לתיקון ביום הזה פנה למשרד.';
   const byTok = (tok) => {
     const L = getDoc('clinks', String(tok || '')); if (!L || L.deleted || !L.data || L.data.off) throw err(404, 'הקישור לא תקף. בקש מהמשרד קישור חדש.');
     if (L.data.perm) {
@@ -67,7 +70,7 @@ export async function register(ctx) {
     .flatMap(d => (d.data.expenses || []).filter(x => x && (x.n || x.a) && collKey(cleanColl(x.c)) === k)).map(pubX).sort((x, y) => String(x.t).localeCompare(String(y.t)));
   r.get('/api/public/coll/:token', (req, res, { params }) => {
     const { L, W, k, date, perm } = byTok(params.token);
-    return { mev: mevFor(k, date), c: L.data.c, date, perm: !!perm, published: !!W, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(pub) : [], exp: myExp(date, k) };
+    return { ro: pastRO(perm, date), mev: mevFor(k, date), c: L.data.c, date, perm: !!perm, published: !!W, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(pub) : [], exp: myExp(date, k) };
   });
   // ״ראיתי״ של הגובה על עדכון של המנהל — רק עדכון שלו; המנהל רואה מיד ״הגובה ראה בשעה …״
   r.post('/api/public/coll/:token/mev/:id/seen', (req, res, { params }) => {
@@ -112,6 +115,8 @@ export async function register(ctx) {
   };
   const evRow = (x) => ({ id: x.id, at: x.at, hh: hhIL(x.at), work: x.work, date: x.date, c: x.c, key: x.key, n: x.n, kind: x.kind, before: JSON.parse(x.before || '{}'), after: JSON.parse(x.after || '{}'), text: x.text, reason: x.reason || '', status: x.status || '', seen: !!x.seen, seenBy: x.seen_by || '', by: x.by || '' });
   const ping = (id, work) => { try { ctx.bus.emit('change', { col: 'cev', id: String(id), work }); } catch { /* */ } };
+  // פעולה של גובה שמחובר לתוכנה (לא דרך הקישור) — נרשמת גם היא ב״עדכוני גובים״ וממתינה ל״בדקתי״ (באישור בעל התוכנה)
+  ctx.collEv = (o) => { const id = addEv(o); ping(id, o.work); return id; };
 
   // ״עדכוני גובים״: האחרונים קודם; מאז מזהה מסוים (השלמה אחרי ניתוק); רק של רשימה מסוימת; ומונה שטרם נבדקו
   r.get('/api/cev', (req, res, { user, q }) => {
@@ -212,6 +217,7 @@ export async function register(ctx) {
     const out = tx(() => once(body.opId ? 'cl:' + params.token + ':' + String(body.opId).slice(0, 80) : null, who, () => { // מזהה הפעולה בתחום של הקישור בלבד
       const { W, k, date, perm } = byTok(params.token); // תמיד הגרסה העדכנית
       if (perm && body.date && body.date !== date) throw err(409, 'היום התחלף — הרשימה של היום נטענת מחדש. בדוק ונסה שוב.');
+      if (pastRO(perm, date)) throw err(403, PAST_MSG);
       // ״הוסף הוצאה״ מהדף של הגובה: נרשמת דרך רישום ההוצאות הקיים — לגובה של הקישור ולתאריך של הרשימה — ונרשמת ב״עדכוני גובים״
       if (body.op === 'expense') {
         const a = r2(num(body.a)), n = String(body.n || '').trim().slice(0, 80);
@@ -249,6 +255,9 @@ export async function register(ctx) {
       if (!e || collKey(cleanColl(e.c)) !== k) throw err(404, 'השורה לא נמצאה ברשימה שלך (אולי הועברה לגובה אחר). רענן את הדף.');
       const t = now(), a = r2(num(e.a)), g0 = gotOf(e), st0 = normStatus(e.s) || '', t0 = normTime(e.t) || '';
       const cn = L.data.c; const before = { s: st0, a, got: g0, t: t0 }; let text = '', kind = body.op, reason = '', status = '', after;
+      // ״נאסף״ / ביטול מהגובה לא דורס בשקט סכום שהמשרד קבע בינתיים (באישור בעל התוכנה): הסכום שהיה במסך של הגובה נשלח (base.g) ונבדק
+      if ((body.op === 'mark' || body.op === 'unmark') && body.base && body.base.g !== undefined && r2(num(body.base.g)) !== g0) {
+        const x = err(409, `הסכום שנגבה אצל ${e.n} עודכן במשרד ל-${F(g0)} (אצלך היה ${F(r2(num(body.base.g)))}). הסימון לא נשמר — הדף נטען מחדש, בדוק ונסה שוב.`); x.fields = ['g']; throw x; }
       if (body.op === 'mark') { e.s = ST_GOT; delete e.ga; e.by = '@'; e.mk = { u: who.name, at: t }; text = st0 === ST_GOT ? `${cn} תיקן לגבייה מלאה — הסכום שנגבה השתנה מ־${F(g0)} ל־${F(a)}, נותרו 0 ₪` : `${cn} דיווח על גבייה מלאה — תוכנן ${F(a)}, נגבה ${F(a)}, נותרו 0 ₪`; }
       else if (body.op === 'unmark') { if (st0 !== ST_GOT) return { ok: true, entry: pub(e), noop: true }; e.s = ''; delete e.ga; if (e.by === '@') delete e.by; e.mk = { u: who.name, at: t }; text = `${cn} ביטל את סימון ״נאסף״ (היה: נגבה ${F(g0)}) — ${F(a)} חזרו לגבייה`; }
       else if (body.op === 'partial') { // נגבה בפועל פחות מהמתוכנן; סכום שווה למתוכנן = נגבה במלואו

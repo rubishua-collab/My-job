@@ -58,7 +58,7 @@ const clean = (d) => { const x = { ...d }; ['_version', '_updatedAt', '_updatedB
     assert.strictEqual(lines[2], '1. אלף לוי – 1,000 ₪ – 18:30 – 050-0000101');
     assert.strictEqual(lines[3], '2. בית לוי – 500 ₪ – נאסף 450 ₪ (חלקי) – 050-0000102');
     assert.ok(t.includes('סה״כ בן: 1,500 ₪') && t.includes('נאסף: 450 ₪ (1)') && t.includes('נותר לאסוף: 1,050 ₪ (1)'), t);
-    assert.ok(t.includes('הוצאות בן:\n• דלק – 120 ₪\nסה״כ הוצאות: 120 ₪\nנטו בן: 1,380 ₪'), t);
+    assert.ok(t.includes('הוצאות בן:\n• דלק – 120 ₪\nסה״כ הוצאות: 120 ₪\nנטו למסירה בן: 330 ₪'), t);
     assert.ok(!t.includes('גימל'), 'רק הבלוק של בן');
     const href = await d.locator('#wt-per-panel a.btn.wa').first().getAttribute('href');
     assert.ok(decodeURIComponent(href.split('text=')[1]).startsWith('איסוף יומי'), href);

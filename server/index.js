@@ -125,6 +125,8 @@ r.post('/api/accounts/:id/mark', (req, res, { user, params, body }) => once(body
   const e = (d.data.entries || []).find(x => x._k === body.key); if (!e) throw err(404, 'השורה לא נמצאה');
   if (!can.finance(user)) need(collKey(cleanColl(e.c)) === collKey(user.collector_name), 'אפשר לסמן רק איסופים שלך');
   const before = { s: e.s || '', by: e.by || '', ga: e.ga ?? '', pmt: e.pmt || '', nt: e.nt || '' };
+  const fin = can.finance(user), gOf = (x) => x.s === 'נאסף' ? (x.ga != null && x.ga !== '' ? r2(num(x.ga)) : r2(num(x.a))) : 0, g0 = gOf(e);
+  if (!fin) body.by = ''; // גובה מחובר: ״אסף בפועל״ = הגובה עצמו (השורה שלו) — לא שם של מישהו אחר
   // מניעת דריסה שקטה (״איסוף כללי״): אם נשלח הסכום שנגבה כפי שהיה במסך, והוא השתנה בינתיים (למשל הגובה רשם גבייה חלקית) — לא שומרים
   if (body.base && body.base.g !== undefined) { const g0 = e.s === 'נאסף' ? (e.ga != null && e.ga !== '' ? r2(num(e.ga)) : r2(num(e.a))) : 0;
     if (r2(num(body.base.g)) !== g0) { const x = err(409, `הסכום שנגבה אצל ${e.n} שונה בינתיים ל-${g0.toLocaleString('he-IL')} ₪ (במסך שלך היה ${r2(num(body.base.g)).toLocaleString('he-IL')} ₪). הסימון לא נשמר כדי לא לדרוס — בדוק ושמור שוב.`); x.fields = ['g']; throw x; } }
@@ -139,6 +141,12 @@ r.post('/api/accounts/:id/mark', (req, res, { user, params, body }) => once(body
   d.data.updatedAt = now();
   const out = putDoc('accounts', params.id, d.data, { user, action: before.s && before.s !== s ? 'תיקון סימון איסוף' : 'סימון איסוף', item: e.n + ' (' + body.key + ')', note: body.reason || '' });
   logAudit({ user, action: 'שינוי סטטוס', col: 'accounts', doc_id: params.id, item: body.key, before, after, note: e.n });
+  if (!fin && featureCtx.collEv && (before.s !== after.s || String(before.ga) !== String(after.ga))) {
+    const g1 = gOf(e), a = r2(num(e.a)), c = cleanColl(e.c), t = now(), Fm = (v) => v.toLocaleString('he-IL') + ' ₪';
+    const kind = e.s === 'נאסף' ? (g1 < a ? 'partial' : g1 > a ? 'over' : 'mark') : 'unmark';
+    const text = e.s === 'נאסף' ? (g1 === a ? `${c} סימן ״נאסף״: ${Fm(a)}` : `${c} רשם נגבה ${Fm(g1)} מתוך ${Fm(a)}`) : `${c} שינה סטטוס: ${before.s || 'ממתין'} ← ${e.s || 'ממתין'}${g0 ? ` (היה נגבה ${Fm(g0)})` : ''}`;
+    featureCtx.collEv({ at: t, work: d.id, date: d.data.date, c, key: e._k, n: e.n || '', kind, before: { s: before.s, g: g0 }, after: { s: e.s || '', g: g1 }, text: text + ' (מתוך התוכנה)', by: user.name });
+  }
   return { ok: true, version: out.version, entry: e };
 }));
 // ״פיצול / תשלום חלקי״ באיסוף יום. כל חוב שנחלק נשמר כחלקים תחת אותו מזהה חוב (dg), כל חלק שורה רגילה:
@@ -183,6 +191,7 @@ r.post('/api/accounts/:id/part', (req, res, { user, params, body }) => {
     if (added) list.splice(i + 1, 0, added);
     d.data.entries = list; d.data.updatedAt = t;
     const out = putDoc('accounts', params.id, d.data, { user, action: body.op === 'pay' ? 'תשלום חלקי' : 'פיצול חוב', item: e.n + ' (' + body.key + ')', note });
+    if (!can.finance(user) && body.op === 'pay' && featureCtx.collEv) featureCtx.collEv({ at: t, work: d.id, date: d.data.date, c: cleanColl(e.c), key: body.key, n: e.n || '', kind: x === open ? 'mark' : 'partial', before: { a: open }, after: { g: x }, text: `${cleanColl(e.c)} רשם תשלום ${x.toLocaleString('he-IL')} ₪ מתוך ${open.toLocaleString('he-IL')} ₪ (מתוך התוכנה)`, by: user.name });
     logAudit({ user, action: body.op === 'pay' ? 'תשלום חלקי' : 'פיצול חוב', col: 'accounts', doc_id: params.id, item: body.key, after: { amount: x, by: body.by, rest: body.rest, c1: body.c1, c2: body.c2 }, note: e.n + ' · ' + note });
     return { ok: true, version: out.version, entry: e, added, dg };
   });
