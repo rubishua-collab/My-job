@@ -1,7 +1,7 @@
 // יומן חשבון בוקר — ממשק ראשי
 import { SaveCtl, unwatchHeader } from './savectl.js';
 import { get, save, onNet, retryPending, pendingOps, uid } from './api.js';
-import { $, $$, esc, fmt, money, dmy, weekday, todayISO, when, toast, openSheet, viewState, ICON } from './ui.js';
+import { $, $$, esc, fmt, fmtM, money, dmy, weekday, todayISO, when, toast, openSheet, viewState, ICON } from './ui.js';
 import { fmtPhone } from './phone.js';
 import { renderAccounts, renderAccount, renderNew } from './acc.js';
 import { renderWa, renderBatch } from './wa-ui.js';
@@ -24,6 +24,19 @@ function drawNav() {
   $('#tabbar').innerHTML = items;
   $('#side').innerHTML = `<div class="row" style="padding:8px 10px 12px"><div class="seal" style="width:40px;height:40px;font-size:18px">₪</div><b>יומן חשבון בוקר</b></div>` + items +
     `<div class="who">${esc(App.me.name)} · ${esc(App.me.roleName)}${App.me.collector_name ? ' (' + esc(App.me.collector_name) + ')' : ''}<br><a href="#" data-logout>יציאה</a></div>`;
+}
+
+// טלפון: פס עליון דק עם שם המסך והתאריך — מופיע כשהכותרת הכחולה של המסך יוצאת מהמסך בגלילה
+let tbObs = null;
+function topbar(view) {
+  let tb = document.getElementById('topbar'); if (!tb) { tb = document.createElement('div'); tb.id = 'topbar'; tb.className = 'topbar'; tb.setAttribute('aria-hidden', 'true'); document.body.appendChild(tb); }
+  if (tbObs) { tbObs.disconnect(); tbObs = null; } tb.classList.remove('on');
+  const band = view.querySelector('.band'); if (!band) { tb.innerHTML = ''; return; }
+  const h1 = band.querySelector('h1'), ey = band.querySelector('.eyebrow'), dt = band.querySelector('input[type=date]');
+  const title = h1 ? h1.textContent.replace(/\s+/g, ' ').trim() : '';
+  const date = dt && dt.value ? dt.value.split('-').reverse().join('.') : (ey ? ey.textContent.trim() : '');
+  tb.innerHTML = `<b>${esc(title)}</b>${date && !title.includes(date) ? `<span class="num">${esc(date)}</span>` : ''}`;
+  if ('IntersectionObserver' in window) { tbObs = new IntersectionObserver(([e]) => tb.classList.toggle('on', !e.isIntersecting && e.boundingClientRect.top < 0), { threshold: 0 }); tbObs.observe(band); }
 }
 
 const routes = {
@@ -53,6 +66,7 @@ export async function go() {
     const out = await fn(view, rest.map(decodeURIComponent), new URLSearchParams(qs || ''));
     if (typeof out === 'function') leaving = out;
     const sc = viewState.get(h).scroll; window.scrollTo(0, sc || 0);
+    topbar(view);
   } catch (e) {
     if (e.status === 401) return;
     view.innerHTML = `<div class="band"><div class="grow"><h1>שגיאה</h1></div></div><div class="note err">${esc(e.message)}</div><button class="btn" data-act="reload">נסה שוב</button>`;
@@ -127,49 +141,104 @@ async function renderLogin(view) {
 }
 
 // ---- מסך ״היום״ ----
+// שלוש שאלות בראש המסך: כמה היה צריך לגבות, כמה נאסף, כמה נשאר (החישובים של השרת, ללא שינוי).
+// מתחת: הוצאות ונטו בנפרד; רשימת הרשומות שמרכיבות את הסכום שנבחר; ואזור לכל גובה — לפי שעת האיסוף.
+const r2c = (x) => Math.round((+x || 0) * 100) / 100;
+const NOC_T = 'ללא גובה';
+const tMin = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? (+m[1]) * 60 + (+m[2]) : 1e9; };
+// מצב גבייה — תמיד כתוב במילים (הצבע רק מחזק)
+function stTag(i) {
+  if (i.s === 'נאסף') { if (i.got < i.a - 0.004) return '<span class="stl-tag part">שולם חלקית</span>'; if (i.got > i.a + 0.004) return '<span class="stl-tag over">שולם מעבר</span>'; return '<span class="stl-tag got">נאסף</span>'; }
+  if (i.s === 'לא נאסף') return '<span class="stl-tag not">לא נאסף</span>';
+  if (i.s === 'לא ענו') return '<span class="stl-tag na">לא ענו</span>';
+  if (i.s === 'לעבור') return '<span class="stl-tag pass">לעבור</span>';
+  return '<span class="stl-tag wait">ממתין</span>';
+}
+const remOf = (i) => r2c(Math.max(0, i.a - i.got));
+const tdOpen = { rows: new Set() }; // שורות פתוחות (הערות ופעולות) — נשמרות גם אחרי סימון / עדכון חי
 async function renderToday(view, args, q) {
   const vs = viewState.get('today');
   const date = q.get('date') || vs.date || todayISO();
   viewState.set('today', { date });
   const d = await get('/api/today?date=' + date);
-  const filt = vs.kpi || 'pending';
-  const groupsHtml = d.groups.map(w => (w.groups || []).length ? `<div class="card"><h2>${esc(w.title)}</h2><div class="tbl-wrap"><table><thead><tr><th>גובה</th><th class="a">לקוחות</th><th class="a">צפוי (ברוטו)</th><th class="a">נגבה</th><th class="a">נשאר</th>${App.can.finance ? '<th class="a">הוצאות</th><th class="a">נטו</th>' : ''}</tr></thead><tbody>
-    ${w.groups.map(g => `<tr><td><b>${esc(g.name)}</b></td><td class="a">${g.count}</td><td class="a">${money(g.total)}</td><td class="a">${money(g.got)}</td><td class="a">${money(g.left)}</td>${App.can.finance ? `<td class="a">${money(g.exp)}</td><td class="a"><b>${money(g.net)}</b></td>` : ''}</tr>`).join('')}
-    </tbody></table></div>${App.can.finance ? '<p class="small muted">נטו = צפוי פחות הוצאות, כמו בתוכנה המקורית.</p>' : ''}</div>` : '').join('');
-  const sel = { all: d.items, got: d.items.filter(i => i.s === 'נאסף'), left: d.items.filter(i => i.s !== 'נאסף'), pending: d.pending }[filt] || d.pending;
-  const title = { all: 'כל האיסופים שמרכיבים את הצפוי', got: 'האיסופים שנגבו', left: 'מה שנשאר לגבות', pending: 'ממתינים לאיסוף' }[filt];
-  view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">${esc(weekday(date))}</div><h1>היום · ${dmy(date)}</h1></div>
-    <input type="date" class="in" id="tdate" value="${date}" style="max-width:170px;background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.3)"></div>
-    ${!d.works.length ? `<div class="empty">אין רשימת איסוף ליום הזה.${App.can.finance ? ` <a href="#/new/work?date=${date}">פתח איסוף יום</a>` : ''}</div>` : ''}
-    <div class="kpis">
-      <button class="kpi" data-k="all" aria-pressed="${filt === 'all'}"><div class="l">צפוי להיגבות</div><div class="v">${money(d.expected)}</div><div class="s">${d.items.length} איסופים</div></button>
-      <button class="kpi good" data-k="got" aria-pressed="${filt === 'got'}"><div class="l">נגבה בפועל</div><div class="v">${money(d.got)}</div><div class="s">${d.items.filter(i => i.s === 'נאסף').length} נאספו</div></button>
-      <button class="kpi bad" data-k="left" aria-pressed="${filt === 'left'}"><div class="l">נשאר לגבות</div><div class="v">${money(d.left)}</div><div class="s">${d.items.filter(i => i.s !== 'נאסף').length} פתוחים</div></button>
+  const filt = vs.kpi || 'pending', fin = !!App.can.finance;
+  const over = r2c(d.items.reduce((t, i) => t + Math.max(0, i.got - i.a), 0)), remSum = r2c(d.items.reduce((t, i) => t + remOf(i), 0));
+  const net = r2c(d.got - (d.expTotal || 0));
+  const lists = { all: d.items, got: d.items.filter(i => i.s === 'נאסף'), left: d.items.filter(i => remOf(i) > 0), pending: d.pending };
+  const sel = (lists[filt] || d.pending).slice().sort((x, y) => tMin(x.tt) - tMin(y.tt));
+  const title = { all: 'כל הרשומות שמרכיבות את ״היה צריך לגבות״', got: 'מה שנאסף', left: 'מה שנותר לגבייה — כולל יתרה של מי ששילם חלקית', pending: 'ממתינים לאיסוף' }[filt];
+  // אזור לכל גובה: הסיכומים מהחישוב הקיים (workGroups בשרת), מאוחדים לפי שם הגובה אם יש יותר מרשימה אחת ביום
+  const G = new Map(); const ck = (c) => String(c || NOC_T).trim();
+  for (const w of d.groups) for (const g of (w.groups || [])) { const k = ck(g.name); const x = G.get(k) || { name: k, count: 0, total: 0, got: 0, left: 0, exp: 0, net: 0, items: [] }; x.count += g.count || 0; x.total = r2c(x.total + g.total); x.got = r2c(x.got + g.got); x.left = r2c(x.left + g.left); x.exp = r2c(x.exp + g.exp); x.net = r2c(x.net + g.net); G.set(k, x); }
+  for (const i of d.items) { const k = ck(i.c); if (!G.has(k)) G.set(k, { name: k, count: 0, total: 0, got: 0, left: 0, exp: 0, net: 0, items: [], noSum: true }); G.get(k).items.push(i); }
+  const groups = [...G.values()].filter(g => g.items.length || g.exp).sort((a, b) => (a.name === NOC_T) - (b.name === NOC_T) || a.name.localeCompare(b.name, 'he'));
+  const openSet = new Set(vs.cg || []);
+  view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">${esc(weekday(date))} · יום גבייה</div><h1>היום · <span class="num">${dmy(date)}</span></h1></div>
+    <input type="date" class="in" id="tdate" value="${date}" aria-label="תאריך היום הפעיל" style="max-width:170px"></div>
+    ${!d.works.length ? `<div class="empty">אין רשימת איסוף ליום הזה.${fin ? ` <a href="#/new/work?date=${date}">פתח איסוף יום</a>` : ''}</div>` : ''}
+    <div class="kpis td-hero" role="group" aria-label="סיכום היום">
+      <button class="kpi" data-k="all" aria-pressed="${filt === 'all'}"><div class="l">היה צריך לגבות</div><div class="v">${money(d.expected)}</div><div class="s">${d.items.length} רשומות</div><div class="go">הצג רשומות ›</div></button>
+      <button class="kpi good" data-k="got" aria-pressed="${filt === 'got'}"><div class="l">נאסף</div><div class="v">${money(d.got)}</div><div class="s">${d.items.filter(i => i.s === 'נאסף').length} נאספו</div><div class="go">הצג רשומות ›</div></button>
+      <button class="kpi bad left" data-k="left" aria-pressed="${filt === 'left'}"><div class="l">נותר לגבייה</div><div class="v">${money(d.left)}</div><div class="s">${lists.left.length} רשומות פתוחות${lists.left.some(i => i.s === 'נאסף') ? ' · כולל חלקיים' : ''}</div><div class="go">הצג רשומות ›</div></button>
+    </div>
+    <div class="kpis td-sub" role="group" aria-label="הוצאות ונטו">
+      ${fin ? `<div class="kpi" aria-label="הוצאות"><div class="l">הוצאות היום</div><div class="v">${money(d.expTotal || 0)}</div><div class="s">${(d.expenses || []).length} הוצאות</div></div>
+      <div class="kpi" aria-label="נטו"><div class="l">נטו למסירה</div><div class="v">${money(net)}</div><div class="s">נאסף פחות הוצאות</div></div>` : ''}
       <button class="kpi" data-k="pending" aria-pressed="${filt === 'pending'}"><div class="l">ממתינים לאיסוף</div><div class="v">${d.pending.length}</div><div class="s">${money(d.pending.reduce((t, i) => t + i.a, 0))}</div></button>
     </div>
-    <div class="card"><div class="row sp"><h2>${title}</h2><span class="muted small">לחיצה על סכום למעלה מציגה את הרשומות שלו</span></div>
-      ${sel.length ? `<div class="list">${sel.map(i => todayRow(i)).join('')}</div>` : '<div class="empty">אין רשומות</div>'}</div>
-    ${groupsHtml}
-    ${d.works.map(w => `<a class="btn ghost" href="#/acc/${w.id}">פתח את ${esc(w.title)}</a> `).join('')}
-    ${d.splits.map(w => `<a class="btn ghost" href="#/acc/${w.id}">פתח את ${esc(w.title)}</a> `).join('')}
-    ${d.morning.map(w => `<a class="btn ghost" href="#/acc/${w.id}">${esc(w.title)} · קרן סופית ${money(w.final)}</a> `).join('')}
+    <div class="td-sec-h"><h2>${title}</h2><span class="muted small">${sel.length} רשומות · לחיצה על שורה פותחת הערות ופעולות</span></div>
+    <div class="cg td-sel" data-sel="${filt}">${sel.length ? cgTable(sel, { coll: true, rem: filt === 'left' }) : '<div class="empty" style="margin:12px;border:0">אין רשומות</div>'}
+      ${filt === 'left' && sel.length ? `<div class="td-recon"><span>סה״כ יתרות ברשימה: <b class="money">${fmtM(remSum)} ₪</b></span>${over ? `<span>פחות תשלום מעבר למתוכנן: <b class="money">${fmtM(over)} ₪</b></span><span>= נותר לגבייה: <b class="money">${fmtM(d.left)} ₪</b></span>` : ''}</div>` : ''}</div>
+    ${groups.length ? `<div class="td-sec-h"><h2>לפי גובה</h2><span class="muted small">לחיצה על גובה פותחת את הלקוחות שלו לפי שעה</span></div>` : ''}
+    ${groups.map(g => cgSection(g, openSet.has(g.name), fin)).join('')}
+    <div class="row" style="margin-top:6px">${d.works.map(w => `<a class="btn ghost" href="#/acc/${w.id}">פתח את ${esc(w.title)}</a>`).join('')}
+    ${d.splits.map(w => `<a class="btn ghost" href="#/acc/${w.id}">פתח את ${esc(w.title)}</a>`).join('')}
+    ${d.morning.map(w => `<a class="btn ghost" href="#/acc/${w.id}">${esc(w.title)} · קרן סופית ${money(w.final)}</a>`).join('')}</div>
     ${R.todayPanels.map(f => { try { return f(d, App) || ''; } catch (e) { return ''; } }).join('')}`;
+  topbar(view);
   $('#tdate').onchange = (e) => { viewState.set('today', { date: e.target.value }); location.hash = '#/today?date=' + e.target.value; };
-  $$('.kpi', view).forEach(b => b.onclick = () => { viewState.set('today', { kpi: b.dataset.k }); renderToday(view, args, q); });
+  $$('.kpi[data-k]', view).forEach(b => b.onclick = () => { viewState.set('today', { kpi: b.dataset.k }); renderToday(view, args, q).then(() => { const s = $('.td-sel', view); if (s && b.dataset.k !== 'pending') s.scrollIntoView({ block: 'start', behavior: 'smooth' }); }); });
+  $$('details.cg[data-cg]', view).forEach(el => el.addEventListener('toggle', () => { const cur = new Set(viewState.get('today').cg || []); el.open ? cur.add(el.dataset.cg) : cur.delete(el.dataset.cg); viewState.set('today', { cg: [...cur] }); }));
+  view.onclick = (ev) => { // לחיצה על השורה (לא על כפתור / קישור) — פותחת / סוגרת הערות ופעולות
+    const tr = ev.target.closest('tr.cg-r'); if (!tr || ev.target.closest('button,a,input,select')) return;
+    const k = tr.dataset.rk; const more = tr.nextElementSibling; if (!more || !more.classList.contains('cg-more')) return;
+    const on = more.hidden; more.hidden = !on; tr.setAttribute('aria-expanded', String(on)); on ? tdOpen.rows.add(k) : tdOpen.rows.delete(k);
+  };
   $$('[data-mark]', view).forEach(b => b.onclick = async () => {
     const [acc, key, s] = b.dataset.mark.split('|');
-    b.disabled = true;
-    try { await save('POST', `/api/accounts/${acc}/mark`, { key, s }, { label: 'סימון איסוף' }); toast(s ? 'סומן: ' + s : 'הסימון בוטל'); renderToday(view, args, q); }
+    b.disabled = true; const y = window.scrollY;
+    try { await save('POST', `/api/accounts/${acc}/mark`, { key, s }, { label: 'סימון איסוף' }); toast(s ? 'סומן: ' + s : 'הסימון בוטל'); await renderToday(view, args, q); window.scrollTo(0, y); }
     catch (e) { toast(e.network ? 'לא נשמר — בעיית קליטה. לחץ ״נסה שוב״ למעלה' : e.message); b.disabled = false; }
   });
-  return onLive((e) => { if (e.col === 'accounts' && d.works.some(w => w.id === e.id) && !document.querySelector('#sheet:not([hidden])')) renderToday(view, args, q); });
+  return onLive((e) => { if (e.col === 'accounts' && d.works.some(w => w.id === e.id) && !document.querySelector('#sheet:not([hidden])')) { const y = window.scrollY; renderToday(view, args, q).then(() => window.scrollTo(0, y)); } });
 }
-function todayRow(i) {
-  const courier = i.by && i.by !== '@' ? `<span>גובה אחראי: <b>${esc(i.c)}</b> · אסף בפועל: <b>${esc(i.by)}</b></span>` : (i.c ? `<span>גובה: ${esc(i.c)}</span>` : '');
-  return `<div class="li noc ${i.s === 'נאסף' ? 'got' : ''}"><div class="t">${i.t ? `<span class="num">${esc(i.t)}</span> · ` : ''}${esc(i.n)} ${i.s ? `<span class="pill ${i.s === 'נאסף' ? 'ok' : i.s === 'לא נאסף' ? 'err' : 'warn'}">${esc(i.s)}</span>` : ''}${i.h === 'קשה' ? ' <span class="pill err">קשה</span>' : ''}</div>
-  <div class="a">${money(i.a)}${i.s === 'נאסף' && i.got !== i.a ? `<div class="small muted">נגבה ${money(i.got)}</div>` : ''}</div>
-  <div class="m">${courier}${i.p ? `<a href="tel:${esc(i.p)}">${esc(fmtPhone(i.p))}</a>` : ''}</div>
-  <div class="st">${['נאסף', 'לא נאסף', 'לעבור', 'לא ענו'].map(s => `<button data-s="${s}" aria-pressed="${i.s === s}" data-mark="${i.acc}|${i.key}|${i.s === s ? '' : s}">${s}</button>`).join('')}</div></div>`;
+// אזור של גובה: כותרת עם שם וסיכום, הלקוחות לפי שעה, ובסוף — נאסף, הוצאות ונטו של הגובה
+function cgSection(g, open, fin) {
+  const nGot = g.items.filter(i => i.s === 'נאסף').length, p = g.total ? Math.min(100, Math.round(g.got / g.total * 100)) : 0;
+  const items = g.items.slice().sort((x, y) => tMin(x.tt) - tMin(y.tt));
+  const netHand = r2c(g.got - g.exp);
+  return `<details class="cg" data-cg="${esc(g.name)}" ${open ? 'open' : ''}><summary style="--p:${p}%"><span class="cg-av" aria-hidden="true">${esc(g.name.slice(0, 1))}</span>
+    <span><span class="cg-n">${esc(g.name)}</span><span class="cg-s"><span>${items.length} לקוחות · ${nGot} נאספו</span><span>נאסף <b class="money">${fmtM(g.got)} ₪</b> מתוך <b class="money">${fmtM(g.total)} ₪</b></span>${fin && g.exp ? `<span>הוצאות <b class="money">${fmtM(g.exp)} ₪</b></span>` : ''}</span></span>
+    <span class="cg-left">נותר<b class="money${g.left ? '' : ' z'}">${fmtM(g.left)} ₪</b></span></summary>
+    ${cgTable(items, { coll: false })}
+    <div class="cg-foot"><div><span>נאסף</span><b class="money">${fmtM(g.got)} ₪</b></div><div><span>נותר לגבייה</span><b class="money">${fmtM(g.left)} ₪</b></div>
+      ${fin ? `<div><span>הוצאות ${esc(g.name)}</span><b class="money">${fmtM(g.exp)} ₪</b></div><div class="net"><span>נטו למסירה</span><b class="money">${fmtM(netHand)} ₪</b></div>
+      <div class="alt"><span>נטו למסירה = נאסף פחות הוצאות.</span><span>צפוי פחות הוצאות (החישוב של התוכנה המקורית): <b class="money">${fmtM(g.net)} ₪</b></span></div>` : ''}</div></details>`;
+}
+// טבלה במחשב (עמודות מיושרות) / שורה קומפקטית בטלפון: שעה · לקוח · סכום · מצב · כפתור גבייה; לחיצה על השורה — הערות ופעולות
+function cgTable(items, o) {
+  return `<table class="cg-tbl"><thead><tr><th>שעה</th><th>לקוח</th><th class="a">${o.rem ? 'נותר' : 'סכום'}</th><th>מצב</th><th class="a"><span class="sr">פעולה</span></th></tr></thead><tbody>${items.map(i => {
+    const k = i.acc + '|' + i.key, isOpen = tdOpen.rows.has(k), got = i.s === 'נאסף';
+    const sub = [o.coll && i.c ? 'גובה: ' + i.c : '', i.by && i.by !== '@' ? 'אסף בפועל: ' + i.by : '', got && Math.abs(i.got - i.a) > 0.004 ? `נגבה ${fmtM(i.got)} ₪ מתוך ${fmtM(i.a)} ₪` : ''].filter(Boolean).join(' · ');
+    return `<tr class="cg-r${got ? ' got' : ''}" data-rk="${esc(k)}" data-key="${esc(i.key)}" aria-expanded="${isOpen}" tabindex="0">
+      <td class="t num">${esc(i.tt || '—')}</td><td class="nm">${esc(i.n)}${i.cn || i.nt ? ' <span title="יש הערה" aria-label="יש הערה">✎</span>' : ''}${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</td>
+      <td class="a"><span class="money">${fmtM(o.rem ? remOf(i) : i.a)} ₪</span></td><td class="st-c">${stTag(i)}</td>
+      <td class="act"><button class="mk${got ? ' on' : ''}" data-mark="${i.acc}|${i.key}|${got ? '' : 'נאסף'}" aria-pressed="${got}" aria-label="${got ? 'בטל נאסף של' : 'סמן נאסף ל'}${esc(i.n)}">${got ? 'נאסף ✓' : 'נאסף'}</button></td></tr>
+      <tr class="cg-more" ${isOpen ? '' : 'hidden'}><td colspan="5">
+        ${i.cn ? `<div class="cg-note"><b>הערה לגובה:</b> ${esc(i.cn)}</div>` : ''}${i.nt ? `<div class="cg-note"><b>הערה:</b> ${esc(i.nt)}</div>` : ''}
+        <div class="cg-acts"><div class="st" aria-label="מצב גבייה">${['נאסף', 'לא נאסף', 'לעבור', 'לא ענו'].map(s => `<button data-s="${s}" aria-pressed="${i.s === s}" data-mark="${i.acc}|${i.key}|${i.s === s ? '' : s}">${s}</button>`).join('')}</div>
+        ${i.p ? `<a class="btn ghost sm" href="tel:${esc(i.p)}">${esc(fmtPhone(i.p))}</a>` : ''}<a class="btn ghost sm" href="#/acc/${encodeURIComponent(i.acc)}?hl=${encodeURIComponent(i.key)}">פתח בחשבון</a></div></td></tr>`;
+  }).join('')}</tbody></table>`;
 }
 
 // ---- לקוחות: חיפוש לפי שם, טלפון, גובה, שליח ותאריך ----

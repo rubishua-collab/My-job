@@ -138,7 +138,7 @@ export function today(u, date) {
   for (const w of works) for (const e of w.entries || []) {
     if (!(e.n || e.a)) continue;
     const s = normStatus(e.s);
-    items.push({ acc: w.id, title: w.title, key: e._k, n: e.n, a: +e.a || 0, got: s === ST_GOT ? (e.ga != null && e.ga !== '' ? +e.ga : +e.a || 0) : 0, t: s ? '' : normTime(e.t), rawT: e.t, s, c: cleanColl(e.c), p: e.p, by: e.by || '', h: e.h || '' });
+    items.push({ acc: w.id, title: w.title, key: e._k, n: e.n, a: +e.a || 0, got: s === ST_GOT ? (e.ga != null && e.ga !== '' ? +e.ga : +e.a || 0) : 0, t: s ? '' : normTime(e.t), rawT: e.t, tt: normTime(e.t) || '', s, c: cleanColl(e.c), p: e.p, by: e.by || '', h: e.h || '', cn: e.cn || '', nt: e.nt || '' });
   }
   items.sort((x, y) => (x.t ? timeMin(x.t) : 9999) - (y.t ? timeMin(y.t) : 9999) || String(x.c).localeCompare(String(y.c), 'he'));
   const expenses = works.flatMap(w => wExpList(w).map(x => ({ ...x, acc: w.id })));

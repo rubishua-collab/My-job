@@ -1,23 +1,36 @@
-/* יומן חשבון בוקר — עיצוב. אותה שפה כמו התוכנה המקורית: פס כחול-נייבי, זהב, נייר צ׳קים */
+/* יומן חשבון בוקר — עיצוב. שפה עיצובית אחת לכל המסכים: המשתנים מוגדרים מיד כאן למטה (:root) */
+/* ===== שפה עיצובית — ״חשבון בוקר״ (יומן כספי מודרני) =====
+   כל הצבעים, הגופנים, הגדלים והרדיוסים מוגדרים כאן בלבד, וכל הלשוניות והרכיבים משתמשים בהם.
+   נייר חם לרקע · משטחי עבודה לבנים · כחול־דיו לניווט ולכותרות · טורקיז עמוק לפעולה הראשית וללשונית הפעילה.
+   צבעים בולטים (ירוק/כתום/אדום) — רק למצבים שדורשים תשומת לב, ותמיד יחד עם תווית כתובה. */
+@font-face{font-family:"Heebo";font-style:normal;font-weight:100 900;font-display:swap;src:url(/fonts/heebo-hebrew-wght-normal.woff2) format("woff2");unicode-range:U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}
+@font-face{font-family:"Heebo";font-style:normal;font-weight:100 900;font-display:swap;src:url(/fonts/heebo-latin-wght-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 :root{
-  --bg:#edf0f5; --surface:#fff; --surface2:#e6ebf3; --field:#f7f9fc; --fg:#14213a; --muted:#56637b; --line:#d1d9e5;
-  --accent:#1d4f91; --accent-fg:#fff; --accent-soft:#e1e9f6; --accent-ink:#163e73;
-  --band:#0f2444; --band2:#183560; --band-fg:#f3f6fb; --band-muted:#aebcd3; --gold:#c39c4f;
-  --neg:#b3261e; --ok-bg:#dcefe6; --ok-fg:#14573f; --warn-bg:#fbefd0; --warn-fg:#6d4600; --err-bg:#fbe0dd; --err-fg:#8c1d16;
-  --wa:#1f7a46; --shadow:0 1px 2px rgba(16,32,64,.06),0 3px 10px rgba(16,32,64,.05);
-  --ff:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans Hebrew","Arial Hebrew",Arial,sans-serif;
-  --tabbar-h:64px; color-scheme:light;
+  /* צבעי בסיס */
+  --paper:#F7F6F2; --ink:#172B3A; --ink2:#22394B; --teal:#006B65; --teal-ink:#00544F; --teal-soft:#E1EFED;
+  --bg:var(--paper); --surface:#FFFFFF; --surface2:#F1EFE9; --field:#FCFBF8; --fg:var(--ink); --muted:#5D6A73; --line:#E3DFD5; --line-strong:#CFCABD;
+  --accent:var(--teal); --accent-fg:#FFFFFF; --accent-soft:var(--teal-soft); --accent-ink:var(--teal-ink);
+  --band:var(--ink); --band2:var(--ink2); --band-fg:#F7F6F2; --band-muted:#AEBBC4; --gold:#B8913F;
+  /* מצבים — רק במקומות שדורשים תשומת לב */
+  --neg:#B42318; --ok-bg:#E5F2E8; --ok-fg:#1E6B3A; --warn-bg:#FDF0D5; --warn-fg:#7A4A00; --err-bg:#FBE5E1; --err-fg:#9B1C12; --info-bg:#E8EEF3; --info-fg:#2B4A61;
+  --wa:#1F7A46; --shadow:0 1px 0 rgba(23,43,58,.04),0 1px 3px rgba(23,43,58,.06); --shadow-lg:0 10px 30px -12px rgba(23,43,58,.28);
+  /* טיפוגרפיה */
+  --ff:"Heebo",-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans Hebrew","Arial Hebrew",Arial,sans-serif;
+  --fs-xs:12.5px; --fs-sm:13.5px; --fs:16px; --fs-lg:18px; --fs-h2:18px; --fs-h1:24px; --fs-kpi:30px;
+  /* מידות */
+  --r-sm:8px; --r:12px; --r-lg:16px; --gap:12px; --tap:44px;
+  --tabbar-h:64px; --topbar-h:48px; color-scheme:light;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
-  --bg:#0b1322; --surface:#121c2e; --surface2:#1a263b; --field:#0e1727; --fg:#e4eaf4; --muted:#98a7bf; --line:#27344b;
-  --accent:#86b4f0; --accent-fg:#071426; --accent-soft:#1a2c48; --accent-ink:#a9caf5;
-  --band:#081429; --band2:#0f2242; --neg:#ff8f86; --ok-bg:#183428; --ok-fg:#9be0c0; --warn-bg:#3a2f12; --warn-fg:#f1cf84; --err-bg:#3d1c19; --err-fg:#ffb4ac;
-  --wa:#2c9a5c; --shadow:none; color-scheme:dark}}
+  --bg:#0F1A22; --surface:#16242E; --surface2:#1C2D39; --field:#122029; --fg:#E9EEF1; --muted:#9BABB6; --line:#26394A; --line-strong:#33495A;
+  --accent:#2FB3A8; --accent-fg:#04201E; --accent-soft:#123A38; --accent-ink:#7ED8CF; --teal-soft:#123A38;
+  --band:#0B151C; --band2:#132430; --neg:#FF8F86; --ok-bg:#163326; --ok-fg:#9BE0B4; --warn-bg:#3A2D12; --warn-fg:#F1CF84; --err-bg:#3D1C19; --err-fg:#FFB4AC; --info-bg:#1B2C3A; --info-fg:#B7CCDC;
+  --wa:#2C9A5C; --shadow:none; color-scheme:dark}}
 :root[data-theme="dark"]{
-  --bg:#0b1322; --surface:#121c2e; --surface2:#1a263b; --field:#0e1727; --fg:#e4eaf4; --muted:#98a7bf; --line:#27344b;
-  --accent:#86b4f0; --accent-fg:#071426; --accent-soft:#1a2c48; --accent-ink:#a9caf5;
-  --band:#081429; --band2:#0f2242; --neg:#ff8f86; --ok-bg:#183428; --ok-fg:#9be0c0; --warn-bg:#3a2f12; --warn-fg:#f1cf84; --err-bg:#3d1c19; --err-fg:#ffb4ac;
-  --wa:#2c9a5c; --shadow:none; color-scheme:dark}
+  --bg:#0F1A22; --surface:#16242E; --surface2:#1C2D39; --field:#122029; --fg:#E9EEF1; --muted:#9BABB6; --line:#26394A; --line-strong:#33495A;
+  --accent:#2FB3A8; --accent-fg:#04201E; --accent-soft:#123A38; --accent-ink:#7ED8CF; --teal-soft:#123A38;
+  --band:#0B151C; --band2:#132430; --neg:#FF8F86; --ok-bg:#163326; --ok-fg:#9BE0B4; --warn-bg:#3A2D12; --warn-fg:#F1CF84; --err-bg:#3D1C19; --err-fg:#FFB4AC; --info-bg:#1B2C3A; --info-fg:#B7CCDC;
+  --wa:#2C9A5C; --shadow:none; color-scheme:dark}
 *{box-sizing:border-box}
 html{scroll-padding-top:90px;scroll-padding-bottom:230px}
 html,body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--ff);font-size:16px;line-height:1.45;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
@@ -379,3 +392,206 @@ tr.exp-row td{background:color-mix(in srgb,var(--warn-bg,#fff1d6) 55%,transparen
 .cp-sres .cp-rc,.cp-sres .cp-rt,.cp-sres .cp-rs{font-size:14px;color:#4a5874}.cp-sres .cp-rt{text-align:end}
 .cp-sres .cp-rs{grid-column:1/-1;font-weight:700}.cp-sres.got .cp-rs{color:#1e7a3c}
 .cp-ssel{border:2px solid var(--gold,#c39c4f);border-radius:12px;padding:2px}
+
+/* ======================================================================
+   שכבת רכיבים — ״חשבון בוקר״ 2026. משתמשת רק במשתנים שלמעלה.
+   ====================================================================== */
+html,body{font-family:var(--ff);font-size:var(--fs);line-height:1.5;font-feature-settings:"kern"}
+body{background:var(--bg)}
+/* ספרות ברוחב קבוע בכל מקום שיש בו סכום, שעה או מספר — קל להשוות בין שורות */
+.num,.money,.kpi .v,td.a,th.a,.tnum,input[inputmode="decimal"],input[inputmode="numeric"],input[type="tel"],input[type="date"]{font-variant-numeric:tabular-nums lining-nums;font-feature-settings:"tnum" 1,"lnum" 1}
+.money{font-weight:inherit}
+h1,h2,h3{color:inherit;letter-spacing:-.01em}
+a{color:var(--accent-ink);text-underline-offset:3px}
+
+/* ניווט: צד ימין במחשב (כחול־דיו), סרגל תחתון בטלפון; הלשונית הפעילה בטורקיז */
+@media (min-width:980px){
+  .shell{grid-template-columns:232px minmax(0,1fr);gap:28px;padding:0 24px 0 28px}
+  .side{background:var(--ink);border:0;color:#E9EEF1;border-radius:var(--r-lg);padding:14px 10px;margin-top:16px;top:16px;box-shadow:var(--shadow-lg);gap:4px}
+  .side>.row b{color:#fff;font-size:16px;font-weight:700}
+  .side .seal{border-color:var(--gold);color:var(--gold)}
+  .side a{color:#D5DEE4;font-weight:500;padding:11px 12px;border-radius:10px;position:relative;min-height:var(--tap)}
+  .side a:hover{background:rgba(255,255,255,.07);color:#fff}
+  .side a[aria-current="page"]{background:var(--teal);color:#fff;font-weight:700}
+  .side a[aria-current="page"]::before{content:"";position:absolute;inset-inline-start:-10px;top:8px;bottom:8px;width:4px;border-radius:4px;background:#5FD3C8}
+  .side .who{border-top:1px solid rgba(255,255,255,.12);color:#AEBBC4}
+  .side .who a{color:#fff;padding:6px 0;min-height:0}
+  .view{max-width:1200px;padding-bottom:48px}
+}
+.tabbar{background:var(--surface);border-top:1px solid var(--line);box-shadow:0 -4px 18px -10px rgba(23,43,58,.25)}
+.tabbar a{color:var(--muted);font-weight:500;font-size:11.5px}
+.tabbar a[aria-current="page"]{color:var(--teal);background:var(--teal-soft);font-weight:700}
+
+/* פס כותרת של מסך: כחול־דיו, שם המסך + תאריך */
+.band{background:var(--ink);color:var(--band-fg);border-radius:0 0 var(--r-lg) var(--r-lg);padding:18px 16px 20px;gap:12px}
+@media (min-width:980px){.band{margin:16px 0 18px;border-radius:var(--r-lg);padding:20px 22px}}
+.band h1{font-size:var(--fs-h1);font-weight:700;letter-spacing:-.015em}
+.band .eyebrow{color:#9FD9D2;font-size:var(--fs-xs);font-weight:600;letter-spacing:.02em}
+.band .btn{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.22);color:#fff}
+.band input.in{background:rgba(255,255,255,.08)!important;color:#fff!important;border-color:rgba(255,255,255,.25)!important;color-scheme:dark}
+
+/* פס עליון דק בטלפון: שם המסך והתאריך גלויים גם אחרי גלילה (התפריט סגור) */
+.topbar{position:fixed;top:0;inset-inline:0;z-index:25;height:calc(var(--topbar-h) + env(safe-area-inset-top));padding:env(safe-area-inset-top) 16px 0;background:var(--ink);color:#fff;display:flex;align-items:center;gap:10px;box-shadow:0 4px 14px -8px rgba(0,0,0,.45);transform:translateY(-110%);transition:transform .18s ease}
+.topbar.on{transform:none}
+.topbar b{font-size:16px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.topbar span{font-size:13.5px;color:#AEBBC4;white-space:nowrap}
+@media (min-width:980px){.topbar{display:none}}
+@media print{.topbar{display:none!important}}
+
+/* משטחים */
+.card{border-radius:var(--r);border:1px solid var(--line);box-shadow:var(--shadow);padding:16px}
+.card h2{font-size:var(--fs-h2);font-weight:700}
+.empty{border-color:var(--line-strong);background:color-mix(in srgb,var(--surface) 60%,transparent)}
+.note{border-radius:var(--r-sm)}
+.note.info{background:var(--info-bg);color:var(--info-fg)}
+
+/* כפתורים: פעולה ראשית בטורקיז; משנית לבנה עם מסגרת עדינה */
+.btn{border-radius:10px;font-weight:600;letter-spacing:.005em;min-height:var(--tap);transition:background .12s,border-color .12s,box-shadow .12s}
+.btn:not(.ghost):not(.plain):not(.danger):not(.wa):hover{background:var(--teal-ink);border-color:var(--teal-ink)}
+.btn.ghost{background:var(--surface);color:var(--ink);border-color:var(--line-strong)}
+.btn.ghost:hover{border-color:var(--teal);color:var(--teal-ink)}
+.btn.plain{background:var(--surface2);color:var(--ink);border-color:transparent}
+.btn:active{transform:translateY(1px)}
+.in{border-radius:10px;border-color:var(--line-strong);background:var(--surface)}
+.in:focus{border-color:var(--teal);box-shadow:0 0 0 3px color-mix(in srgb,var(--teal) 22%,transparent)}
+:focus-visible{outline-color:var(--teal)}
+.chip[aria-pressed="true"]{background:var(--teal);border-color:var(--teal)}
+
+/* תוויות מצב — תמיד מילה כתובה, הצבע רק מחזק */
+.pill{border-radius:6px;padding:1px 8px;font-weight:600;font-size:var(--fs-xs)}
+.stl-tag{display:inline-flex;align-items:center;gap:4px;border-radius:6px;padding:2px 8px;font-size:var(--fs-xs);font-weight:700;white-space:nowrap;border:1px solid transparent;line-height:1.5}
+.stl-tag::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.stl-tag.wait{background:var(--surface2);color:var(--muted);border-color:var(--line)}
+.stl-tag.got{background:var(--ok-bg);color:var(--ok-fg)}
+.stl-tag.part{background:var(--warn-bg);color:var(--warn-fg)}
+.stl-tag.over{background:var(--info-bg);color:var(--info-fg)}
+.stl-tag.not{background:var(--err-bg);color:var(--err-fg)}
+.stl-tag.na,.stl-tag.pass{background:var(--warn-bg);color:var(--warn-fg)}
+
+/* מדדים */
+.kpis{gap:12px}
+.kpi{border-radius:var(--r);border:1px solid var(--line);padding:14px 16px;transition:border-color .12s,box-shadow .12s;position:relative}
+.kpi:hover{border-color:var(--line-strong)}
+.kpi .l{font-size:var(--fs-sm);font-weight:600;color:var(--muted)}
+.kpi .v{font-size:26px;font-weight:700;letter-spacing:-.01em;color:var(--ink)}
+.kpi .s{font-size:var(--fs-xs)}
+.kpi.good,.kpi.bad{border-color:var(--line)}
+.kpi.good .v{color:var(--ok-fg)} .kpi.bad .v{color:var(--neg)}
+.kpi[aria-pressed="true"]{outline:0;border-color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal),0 0 0 3px var(--teal-soft)}
+
+/* רשימות וטבלאות: קווי הפרדה עדינים, ריווח, שורות נוחות לסריקה */
+.list{border-radius:var(--r);border-color:var(--line)}
+.li{border-top-color:var(--line);padding:11px 12px}
+.li.got{background:color-mix(in srgb,var(--ok-bg) 35%,var(--surface))}
+.grp{background:var(--surface2);font-weight:700}
+.st button{border-radius:8px;font-weight:600;border-color:var(--line-strong);min-height:var(--tap)}
+.st button[aria-pressed="true"][data-s="נאסף"]{background:var(--ok-bg);border-color:var(--ok-fg);color:var(--ok-fg)}
+.tbl-wrap{border-radius:var(--r);border-color:var(--line)}
+th{background:var(--surface2);color:var(--muted);font-weight:600;font-size:var(--fs-xs);letter-spacing:.01em;padding:9px 12px}
+td{border-top-color:var(--line);padding:9px 12px}
+tbody tr:hover td{background:color-mix(in srgb,var(--surface2) 45%,transparent)}
+tr.tot td{background:var(--surface2);font-weight:700}
+tr.final td{background:var(--teal);font-weight:700}
+.rep h3{color:var(--ink)} .rep h3 .n{background:var(--teal)}
+
+/* חלונות עריכה */
+.sheet{background:rgba(23,43,58,.48)}
+.sheet>.box{border-radius:var(--r-lg) var(--r-lg) 0 0;box-shadow:var(--shadow-lg)}
+@media (min-width:760px){.sheet>.box{border-radius:var(--r-lg)}}
+.x{background:var(--surface2)}
+.toast span{background:var(--ink);color:#fff;border-radius:10px}
+.actionbar{border-radius:var(--r-lg);box-shadow:var(--shadow-lg)}
+.login .card{border-radius:var(--r-lg)}
+.seal{border-color:var(--gold);color:var(--gold)}
+
+/* ===== מסך ״היום״ ===== */
+.td-hero{display:grid;gap:12px;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px}
+.td-hero .kpi{padding:16px 18px;min-height:112px;display:flex;flex-direction:column;gap:4px}
+.td-hero .kpi .l{font-size:14.5px;color:var(--ink);font-weight:600}
+.td-hero .kpi .v{font-size:var(--fs-kpi)}
+.td-hero .kpi .go{margin-top:auto;font-size:var(--fs-xs);color:var(--teal-ink);font-weight:600}
+.td-hero .kpi.left{border-color:color-mix(in srgb,var(--neg) 35%,var(--line))}
+.td-sub{display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:16px}
+.td-sub .kpi{padding:10px 14px;box-shadow:none;background:color-mix(in srgb,var(--surface) 70%,var(--paper))}
+.td-sub .kpi .v{font-size:19px}
+.td-sub .kpi .l{font-size:var(--fs-xs)}
+@media (max-width:640px){
+  .td-hero{grid-template-columns:1fr 1fr}
+  .td-hero .kpi:first-child{grid-column:1/-1;min-height:0}
+  .td-hero .kpi{min-height:96px;padding:12px 14px}
+  .td-hero .kpi .v{font-size:24px}
+  .td-sub .kpi .v{font-size:16px}
+  .td-sub{gap:6px}.td-sub .kpi{padding:8px 10px}
+}
+.td-sec-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:18px 2px 8px}
+.td-sec-h h2{font-size:var(--fs-h2);font-weight:700}
+.td-recon{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:var(--fs-sm);color:var(--muted);padding:10px 14px;border-top:1px solid var(--line);background:var(--surface2)}
+.td-recon b{color:var(--ink)}
+
+/* אזור לכל גובה */
+.cg{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);margin-bottom:10px;overflow:hidden}
+.cg>summary{list-style:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 12px;padding:12px 14px;cursor:pointer;min-height:56px}
+.cg>summary::-webkit-details-marker{display:none}
+.cg>summary .cg-av{width:36px;height:36px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-weight:700;font-size:15px}
+.cg>summary .cg-n{font-weight:700;font-size:17px}
+.cg>summary .cg-s{font-size:var(--fs-sm);color:var(--muted);display:flex;gap:2px 12px;flex-wrap:wrap}
+.cg>summary .cg-s b{color:var(--ink);font-weight:600}
+.cg>summary .cg-left{text-align:end;font-size:var(--fs-xs);color:var(--muted)}
+.cg>summary .cg-left b{display:block;font-size:17px;color:var(--neg);font-weight:700}
+.cg>summary .cg-left b.z{color:var(--ok-fg)}
+.cg>summary::after{content:"";grid-column:1/-1;height:4px;border-radius:4px;background:linear-gradient(to left,var(--ok-fg) var(--p,0%),var(--surface2) var(--p,0%))}
+.cg[open]>summary{border-bottom:1px solid var(--line)}
+.cg-tbl{width:100%;border-collapse:collapse}
+.cg-tbl th{position:sticky;top:0}
+.cg-tbl th:first-child{width:64px}.cg-tbl td.a,.cg-tbl th.a{width:120px}
+.cg-tbl td{vertical-align:middle}
+.cg-tbl td.t{display:table-cell;width:64px;color:var(--muted);font-weight:600}
+.cg-tbl td.nm{font-weight:600}
+.cg-tbl td.nm .sub{display:block;font-weight:400;font-size:var(--fs-xs);color:var(--muted)}
+.cg-tbl td.act{width:1%;white-space:nowrap;text-align:end}
+.cg-tbl tr.got td{background:color-mix(in srgb,var(--ok-bg) 30%,var(--surface))}
+.cg-tbl tr.cg-more td{background:var(--field);border-top:0;padding-top:4px}
+.cg-foot{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 10px;padding:12px 14px;background:var(--surface2);border-top:1px solid var(--line)}
+.cg-foot div{display:flex;flex-direction:column;font-size:var(--fs-xs);color:var(--muted)}
+.cg-foot b{font-size:16px;color:var(--ink);font-weight:700}
+.cg-foot .net b{color:var(--teal-ink)}
+.cg-foot .alt{grid-column:1/-1;font-size:var(--fs-xs);color:var(--muted);flex-direction:row;gap:6px}
+.mk{appearance:none;min-height:40px;min-width:84px;padding:6px 12px;border-radius:9px;border:1.5px solid var(--teal);background:var(--surface);color:var(--teal-ink);font:inherit;font-weight:700;font-size:14px;cursor:pointer}
+.mk.on{background:var(--ok-bg);border-color:var(--ok-fg);color:var(--ok-fg)}
+.mk:disabled{opacity:.55}
+.cg-acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.cg-acts .st{margin:0;grid-column:auto;flex:1 1 280px}
+.cg-note{background:var(--warn-bg);color:var(--warn-fg);border-radius:8px;padding:6px 10px;font-size:var(--fs-sm);margin-bottom:6px}
+/* טלפון: שורה קומפקטית — שעה · שם · סכום · כפתור גבייה; לחיצה על השורה פותחת הערות ופעולות */
+@media (max-width:720px){
+  .cg-tbl thead{display:none}
+  .cg-tbl,.cg-tbl tbody{display:block}
+  .cg-tbl tr.cg-r{display:grid;grid-template-columns:48px minmax(0,1fr) auto auto;align-items:center;gap:0 8px;padding:9px 12px;border-top:1px solid var(--line);cursor:pointer}
+  .cg-tbl tr.cg-r td{border:0;padding:0;background:transparent!important}
+  .cg-tbl tr.cg-r.got{background:color-mix(in srgb,var(--ok-bg) 30%,var(--surface))}
+  .cg-tbl tr.cg-r td.st-c{grid-column:2/4;grid-row:2;padding-top:3px}
+  .cg-tbl tr.cg-r td.act{grid-row:1/span 2;grid-column:4}
+  .cg-tbl tr.cg-r td.a{font-size:15.5px;font-weight:700}
+  .cg-tbl tr.cg-more{display:block}
+  .cg-tbl tr.cg-more td{display:block;border:0;padding:4px 12px 12px}
+  .cg-foot{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
+  .mk{min-width:76px;min-height:44px}
+  .cg-tbl tr.cg-r td.t{width:auto;grid-row:1;grid-column:1;font-size:13.5px;white-space:nowrap;overflow:hidden}
+  .cg-tbl tr.cg-r td.nm{grid-row:1;grid-column:2;min-width:0;overflow-wrap:anywhere}
+  .cg-tbl tr.cg-r td.a{grid-row:1;grid-column:3;white-space:nowrap}
+  .band h1{font-size:20px}
+  .band #tdate{max-width:150px!important;min-height:40px;padding:6px 8px}
+}
+
+/* תצוגת הדפסה של האפליקציה: נקי, שחור על לבן */
+@media print{
+  body,html{background:#fff!important}
+  .shell{display:block!important;max-width:none;padding:0}.side,.topbar{display:none!important}
+  .td-hero,.td-sub{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+  .band{background:#fff!important;color:#000!important;border-bottom:2px solid #000;border-radius:0}
+  .band .eyebrow{color:#333!important}
+  .card,.cg,.kpi{box-shadow:none!important;break-inside:avoid}
+  .cg:not([open])>*:not(summary){display:block}
+  .mk,.cg-acts,.td-sub .go{display:none!important}
+}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

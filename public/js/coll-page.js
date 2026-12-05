@@ -20,7 +20,7 @@ const S = { add: null, colls: [], sq: '', ssel: null, listening: false, rec: nul
 const hhNow = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = (n) => (Math.round((+n || 0) * 100) / 100).toLocaleString('he-IL', { maximumFractionDigits: 2 });
+const fmt = (n) => { const v = Math.round((+n || 0) * 100) / 100; return v.toLocaleString('he-IL', Number.isInteger(v) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }; // 1,250.50 — שתי ספרות כשיש אגורות
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const dmy = (d) => String(d || '').split('-').reverse().join('.');
 const GOT = 'נאסף';
@@ -79,7 +79,7 @@ function rowHTML(e) {
   return `<div class="cp-row${got ? ' got' : ''}${part ? ' part' : ''}${over ? ' over' : ''}" data-k="${esc(e._k)}">
     <button type="button" class="cp-ck" role="checkbox" aria-checked="${got}" data-ck="${esc(e._k)}" aria-label="${got ? 'בטל סימון ״נאסף״ של' : 'סמן ״נאסף״ —'} ${esc(e.n)}"></button>
     <button type="button" class="cp-t${e.t ? '' : ' none'}" data-et="${esc(e._k)}" aria-label="שעה של ${esc(e.n)}">${e.t ? esc(e.t) : 'שעה'}</button>
-    <div class="cp-n"><b>${esc(e.n)}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</b>${e.p ? `<a href="tel:${esc(e.p)}">${esc(e.p)}</a>` : ''}${got ? ` <span class="small" style="color:#1e7a3c;font-weight:700">${part ? 'נגבה חלקית' : over ? 'נגבה יותר' : 'נאסף'}</span>` : ''}</div>
+    <div class="cp-n"><b>${esc(e.n)}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</b>${e.p ? `<a href="tel:${esc(e.p)}">${esc(e.p)}</a>` : ''}<span class="stl-tag ${got ? (part ? 'part' : over ? 'over' : 'got') : 'wait'}">${got ? (part ? 'שולם חלקית' : over ? 'נגבה יותר' : 'נאסף') : 'ממתין'}</span></div>
     <button type="button" class="cp-a" data-ea="${esc(e._k)}" aria-label="${ALL ? 'תיקון הסכום הצפוי או הנגבה של' : 'בקשה לשינוי הסכום של'} ${esc(e.n)}">${fmt(e.a)} ₪</button>
     ${part ? `<div class="cp-pl">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | נותר לגבייה ${fmt(r2(num(e.a) - num(e.ga)))} ₪</div>` : ''}
     ${over ? `<div class="cp-pl cp-over">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | שולם מעבר למתוכנן ${fmt(r2(num(e.ga) - num(e.a)))} ₪</div>` : ''}

@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
 <meta name="format-detection" content="telephone=no">
-<meta name="theme-color" content="#14305a">
+<meta name="theme-color" content="#172B3A">
 <title>דף הגבייה</title>
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
@@ -77,6 +77,30 @@ body{background:var(--bg,#eef1f5)}
 .cp-xi.pend{color:#9a5b00}.cp-xi small{font-weight:700}
 .cp-sum2{grid-template-columns:repeat(2,1fr);margin:2px 0 0}
 .cp-sep{font-size:13px;color:var(--muted,#5a6678);margin:6px 2px 0}
+/* שפת העיצוב החדשה: נייר חם, דיו כחולה, טורקיז עמוק לפעולה הראשית */
+body{background:var(--paper);font-family:var(--ff)}
+.cp-hd{background:var(--ink);border-bottom:0;border-radius:var(--r-lg)}
+.cp-hd .d{color:#B9C7D2}.cp-my{color:#9FD9D2}
+.cp-sum div{border-color:var(--line);border-radius:var(--r)}.cp-sum b{font-variant-numeric:tabular-nums}.cp-sum .g b{color:var(--ok-fg)}
+.cp-row{border-color:var(--line);border-radius:var(--r);box-shadow:0 1px 0 rgba(23,43,58,.04)}
+.cp-row.got{background:color-mix(in srgb,var(--ok-bg) 45%,var(--surface));border-color:color-mix(in srgb,var(--ok-fg) 30%,var(--line))}
+.cp-row.got::after{background:color-mix(in srgb,var(--ok-fg) 45%,transparent)}
+.cp-row.part{background:color-mix(in srgb,var(--warn-bg) 45%,var(--surface));border-color:color-mix(in srgb,var(--warn-fg) 30%,var(--line))}
+.cp-ck{width:52px;height:52px;border-color:var(--teal);border-radius:12px;color:var(--teal-ink)}
+.cp-ck[aria-checked="true"]{border-color:var(--ok-fg);background:var(--ok-bg);color:var(--ok-fg)}
+.cp-row{grid-template-columns:60px auto 1fr auto}
+.cp-t,.cp-a{border-bottom-color:var(--line-strong);font-variant-numeric:tabular-nums}
+.cp-n .stl-tag{display:table;margin-top:4px}
+.cp-acts{flex-wrap:wrap;gap:6px}.cp-acts .btn{white-space:nowrap;flex:1 1 auto;padding-inline:10px}
+.cp-cn{font-size:15px;color:var(--ink);background:var(--warn-bg);border-inline-start-color:var(--warn-fg)}
+.cp-pl{color:var(--ink);background:var(--surface2)}
+.cp-bh{background:var(--ink);border-inline-start-color:var(--teal)}
+.cp-home{border-color:var(--teal)}
+.cp-st{background:var(--ink)}.cp-st.ok{background:var(--teal)}
+.cp-xf,.cp-xrf,.cp-hist{background:var(--surface2)}
+.cp-x,.cp-bellp,.cp-empty{border-color:var(--line);border-radius:var(--r)}
+.cp-n a{color:var(--teal-ink)}
+.cp-calc{color:var(--teal-ink)}
 </style>
 <script type="module" src="/js/coll-page.js"></script>
 </head>

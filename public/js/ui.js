@@ -3,7 +3,8 @@ export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 export const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fmt = (n) => (Math.round((+n || 0) * 100) / 100).toLocaleString('he-IL', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-export const money = (n) => `<span class="money${(+n || 0) < 0 ? ' neg' : ''}">${fmt(n)} ₪</span>`;
+export const fmtM = (n) => { const v = Math.round((+n || 0) * 100) / 100; return v.toLocaleString('he-IL', Number.isInteger(v) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }; // סכום על המסך: 1,250.50 (שתי ספרות אחרי הנקודה כשיש אגורות)
+export const money = (n) => `<span class="money${(+n || 0) < 0 ? ' neg' : ''}">${fmtM(n)} ₪</span>`;
 export const dmy = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? `${m[3]}.${m[2]}.${m[1]}` : (iso || ''); };
 export const weekday = (iso) => { try { return new Date(iso + 'T12:00:00').toLocaleDateString('he-IL', { weekday: 'long' }); } catch { return ''; } };
 export const todayISO = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
