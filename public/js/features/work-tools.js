@@ -5,7 +5,7 @@
 import { route, more, accountAction, accountPanel, editorAction, R } from '../registry.js';
 import { get, save, uid } from '../api.js';
 import { givenOf } from './loans-box.js';
-import { $, $$, esc, toast, openSheet } from '../ui.js';
+import { $, $$, esc, toast, openSheet, markCollReturn } from '../ui.js';
 import { num, r2, sum, normName, normTime, normStatus, cleanColl, collKey, workGroups, wExpList, calcWork, ST_GOT, NOC_SP } from '../calc.js';
 import { BOOK, bookSize, knownCollectors, fillFromBook, workText, wCollText, wCollAcc, workHTML, parseWorkText, PROMPT_W, normalizeW, wDupKey, wSameKey, wDupInfo, lgx, LGF_W, LGF_X, fmt } from './work-tools-lib.js';
 import { ensureStyle, sharePdf, resave } from './work-tools-pdf.js';
@@ -67,7 +67,7 @@ accountPanel('work', (ctx) => {
       await sharePdf(workHTML(a, link ? { link } : undefined), a, workText(a) + (link ? '\n\nפתח ועדכן את דף הגבייה: ' + link : ''), box, b); return;
     }
     // ״PDF לוואטסאפ״: פותח את הדף החי ״איסוף כללי״ לתאריך הזה — כל הגובים, עריכה ישירה, שיתוף קישור ו-PDF מעודכן מתוכו
-    if (e.target.closest('[data-wpdf-all]')) { location.href = '/coll.html?all=' + encodeURIComponent(ctx.a.id); return; }
+    if (e.target.closest('[data-wpdf-all]')) { markCollReturn(); location.href = '/coll.html?all=' + encodeURIComponent(ctx.a.id); return; }
     const all = e.target.closest('[data-wpdf-file]');
     if (all) { // PDF של כל החשבון: מהנתונים השמורים בשרת, עם ״הלוואות שנמסרו ללקוחות״
       // דוח האיסוף הכללי של היום (כל הגובים, גם כשהמסך מסונן): תמיד קובץ חדש מהנתונים האחרונים שנשמרו בשרת

@@ -102,6 +102,9 @@ body{background:var(--paper);font-family:var(--ff)}
 .cp-x,.cp-bellp,.cp-empty{border-color:var(--line);border-radius:var(--r)}
 .cp-n a{color:var(--teal-ink)}
 .cp-calc{color:var(--teal-ink)}
+/* ״חזרה״ / ״למסך הראשי״ באיסוף הכללי: בצד ימין מעל הכותרת, גדול ללחיצה באייפון */
+.cp-back{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:0 20px;margin:0 0 10px;border-radius:999px;border:2px solid var(--ink);background:var(--surface,#fff);color:var(--ink);font:inherit;font-weight:800;font-size:17px;text-decoration:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.cp-back span{font-size:20px;line-height:1}.cp-back:active{background:var(--surface2)}
 </style>
 <script type="module" src="/js/coll-auth.js"></script>
 <script type="module" src="/js/coll-page.js"></script>

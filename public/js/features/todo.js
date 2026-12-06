@@ -40,7 +40,7 @@ async function renderTodo(view, args, q) {
   view.innerHTML = '<div class="empty">טוען…</div>';
   let d; try { d = await get('/api/todo?date=' + encodeURIComponent(date)); } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message || 'שגיאה')}</div>`; return; }
   const R = d.rows, nq = queued();
-  const allLink = d.works.length ? `<a class="btn ghost" href="/coll.html?all=${encodeURIComponent(d.works.length === 1 ? d.works[0].id : 'today')}" target="_blank" rel="noopener">איסוף כללי</a>` : '';
+  const allLink = d.works.length ? `<a class="btn ghost" href="/coll.html?all=${encodeURIComponent(d.works.length === 1 ? d.works[0].id : 'today')}">איסוף כללי</a>` : '';
   view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">${esc(weekday(date))}</div><h1>לטיפול · ${dmy(date)}</h1></div>
     <input type="date" class="in" id="td-date" value="${esc(date)}" style="max-width:170px;background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.3)"></div>
     ${!d.works.length ? '<div class="empty">אין רשימת איסוף ליום הזה.</div>' : ''}

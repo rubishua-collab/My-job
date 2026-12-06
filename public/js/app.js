@@ -1,7 +1,7 @@
 // יומן חשבון בוקר — ממשק ראשי
 import { SaveCtl, unwatchHeader } from './savectl.js';
 import { get, save, onNet, retryPending, pendingOps, uid } from './api.js';
-import { $, $$, esc, fmt, fmtM, money, dmy, weekday, todayISO, when, toast, openSheet, viewState, ICON } from './ui.js';
+import { $, $$, esc, fmt, fmtM, money, dmy, weekday, todayISO, when, toast, openSheet, viewState, ICON, markCollReturn } from './ui.js';
 import { fmtPhone } from './phone.js';
 import { renderAccounts, renderAccount, renderNew } from './acc.js';
 import { renderWa, renderBatch } from './wa-ui.js';
@@ -73,6 +73,11 @@ export async function go() {
   }
 }
 window.addEventListener('hashchange', go);
+// ״איסוף כללי״: לפני המעבר — זוכרים את המסך הזה; ביציאה מהדף — את מיקום הגלילה
+document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('a[href^="/coll.html?all="]')) markCollReturn(); }, true);
+window.addEventListener('pagehide', () => { if (App.route) viewState.set(App.route, { scroll: window.scrollY }); });
+// חזרה למסך מהזיכרון של הדפדפן (״חזרה״ מהאיסוף הכללי): מציגים נתונים עדכניים באותו מקום גלילה — אלא אם יש שינויים שטרם נשמרו
+window.addEventListener('pageshow', (e) => { try { sessionStorage.removeItem('cp-live'); } catch { /* */ } if (e.persisted && App.me && !SaveCtl.isDirty()) go(); });
 // מצב ״הקלדה״ — רק בטלפון/טאבלט (מסך מגע) ורק בשדות השעה ברשימת הפיצול, שם מקלידים ברצף והפס מסתיר שורות:
 const TYPING = (el) => !!(el && el.matches && matchMedia('(pointer: coarse)').matches && el.matches('#spt-lists input[data-spt], #spt-lists input[data-mga]'));
 // בזמן שהמקלדת פתוחה בשדה טקסט/מספר — מסתירים את הפס התחתון (ראה app.css body.typing)

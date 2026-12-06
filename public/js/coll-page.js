@@ -9,6 +9,32 @@ const QS = new URLSearchParams(location.search);
 const ALL = QS.get('all') || '';
 // נפתח מאייקון במסך הבית? — אז זו תמיד ״כניסה קבועה״ להיום (גם אם האייקון נשמר מדף של יום מסוים / רשימה מסוימת)
 const STANDALONE = (() => { try { return !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches)); } catch { return false; } })();
+// ״חזרה״ (איסוף כללי בלבד): למסך בתוכנה שממנו נפתח הדף. cp-ret — המסך (נשמר בתוכנה לפני המעבר); cp-live — הדף נפתח מהתוכנה
+// בחלון הזה (נשאר גם במעבר פנימי בדף); cp-back — הרשומה בהיסטוריה שמיד אחרי התוכנה (אז ״חזרה״ = צעד אחד אחורה בדפדפן).
+// נפתח ישירות מקישור / מסמל במסך הבית — אין לאן לחזור: ״למסך הראשי״.
+const BACK = (() => {
+  if (!ALL) return null;
+  const ss = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch { /* */ } return null; };
+  let ret = null; try { ret = JSON.parse(ss('cp-ret') || 'null'); } catch { /* */ }
+  let rp = ''; try { const u = new URL(document.referrer); if (u.origin === location.origin) rp = u.pathname; } catch { /* */ }
+  if (rp && !rp.startsWith('/coll.html')) { // הגענו מהתוכנה
+    if (!ret) ret = { u: '/' };
+    ss('cp-live', '1'); ss('cp-back', STANDALONE && ALL !== 'today' ? '/coll.html?all=today' : location.pathname + location.search);
+    return ret;
+  }
+  if (ret && ss('cp-live')) return ret; // מעבר פנימי בדף (למשל ״הוסף לקוח להיום״)
+  ss('cp-ret', null); ss('cp-back', null); ss('cp-live', null);
+  return null;
+})();
+function goBack() {
+  let b = null; try { b = sessionStorage.getItem('cp-back'); } catch { /* */ }
+  if (b && b === location.pathname + location.search && history.length > 1) history.back();
+  else location.href = BACK.u || '/';
+}
+const backHTML = () => !ALL ? '' : BACK
+  ? '<a class="cp-back" href="' + esc(BACK.u || '/') + '" data-cp-back><span aria-hidden="true">→</span> חזרה</a>'
+  : '<a class="cp-back" href="/"><span aria-hidden="true">⌂</span> למסך הראשי</a>'; // התוכנה מציגה לכל משתמש את המסך שמותר לו (גובה — רק את שלו)
+document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('[data-cp-back]'); if (!a) return; e.preventDefault(); goBack(); });
 if (STANDALONE && ALL && ALL !== 'today') location.replace('/coll.html?all=today');
 let WID = ALL === 'today' ? '' : ALL; // ״איסוף כללי״ של היום: הרשומה נקבעת מול השרת בכל טעינה
 const todayClient = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
@@ -99,7 +125,7 @@ function rowHTML(e) {
 }
 function render() {
   const root = $('#cp'); if (!root) return;
-  if (S.state === 'err') { root.innerHTML = S.err === 'login' ? `<div class="cp-hd"><div class="cp-my">איסוף כללי</div><h1>צריך להתחבר</h1></div><div class="note warn" style="margin-top:12px">הדף הכללי פתוח רק למנהל. התחבר לתוכנה ואז פתח שוב את הקישור.</div><a class="btn" style="margin-top:10px;display:inline-flex" href="/#/login">כניסה לתוכנה</a>` : `<div class="cp-hd"><h1>${ALL ? 'איסוף כללי' : 'דף הגבייה'}</h1></div><div class="note err" style="margin-top:12px">${esc(S.err)}</div>`; return; }
+  if (S.state === 'err') { root.innerHTML = backHTML() + (S.err === 'login' ? `<div class="cp-hd"><div class="cp-my">איסוף כללי</div><h1>צריך להתחבר</h1></div><div class="note warn" style="margin-top:12px">הדף הכללי פתוח רק למנהל. התחבר לתוכנה ואז פתח שוב את הקישור.</div><a class="btn" style="margin-top:10px;display:inline-flex" href="/#/login">כניסה לתוכנה</a>` : `<div class="cp-hd"><h1>${ALL ? 'איסוף כללי' : 'דף הגבייה'}</h1></div><div class="note err" style="margin-top:12px">${esc(S.err)}</div>`); return; }
   if (ALL) return renderAll();
   const T = totals(), list = sorted(), y = window.scrollY;
   const ae = document.activeElement, fid = ae && (ae.id === 'cp-xa' || ae.id === 'cp-xn') ? ae.id : '', sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
@@ -226,12 +252,12 @@ document.addEventListener('click', (ev) => {
 });
 function renderAll() {
   const root = $('#cp'), T = totals(), y = window.scrollY;
-  if (S.unpub) { root.innerHTML = `<div class="cp-hd"><div class="cp-my">כל הגובים</div><h1>איסוף כללי</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))}</div></div>${homeHTML()}<div class="empty cp-empty cp-unpub">טרם פורסם דף גבייה להיום<br><span class="small">${esc(wday(S.date))} ${esc(dmy(S.date))}</span></div>`; return; }
+  if (S.unpub) { root.innerHTML = `${backHTML()}<div class="cp-hd"><div class="cp-my">כל הגובים</div><h1>איסוף כללי</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))}</div></div>${homeHTML()}<div class="empty cp-empty cp-unpub">טרם פורסם דף גבייה להיום<br><span class="small">${esc(wday(S.date))} ${esc(dmy(S.date))}</span></div>`; return; }
   const ae = document.activeElement, fid = ae && (ae.id === 'cp-xa' || ae.id === 'cp-xn' || ae.id === 'cp-sq') ? ae.id : '', sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
   if (S.ssel && !ent(S.ssel)) S.ssel = null;
   const srch = !!nq(S.sq);
   const wa = 'https://wa.me/?text=' + encodeURIComponent(`איסוף כללי · ${dmy(S.date)}\nדף חי לעדכון (כניסת מנהל): ${location.origin}/coll.html?all=${encodeURIComponent(WID)}`);
-  root.innerHTML = `<div class="cp-hd"><div class="cp-my">כל הגובים</div><h1>איסוף כללי</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
+  root.innerHTML = `${backHTML()}<div class="cp-hd"><div class="cp-my">כל הגובים</div><h1>איסוף כללי</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
     ${searchHTML()}
     ${homeHTML()}
     ${S.stale ? `<div class="note err cp-stale" role="alert">אין חיבור לעדכון דף הגבייה. הדף המוצג הוא של ${esc(dmy(S.date))} — אי אפשר לרשום עליו. נסה שוב כשיש קליטה.</div>` : ''}

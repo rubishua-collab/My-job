@@ -25,6 +25,10 @@ export function openSheet(html, { onClose } = {}) {
 export const closeSheet = () => { const s = $('#sheet'); if (!s.hidden) { s.hidden = true; s.innerHTML = ''; document.documentElement.style.overflow = ''; } };
 
 // שמירת סינון ומיקום גלילה לכל מסך, כדי שחזרה מכרטיס לקוח תחזיר לאותו מקום
+// ״איסוף כללי״ נפתח באותו חלון: שומרים לאן לחזור (המסך עם התאריך והמסננים שבכתובת) ואת מיקום הגלילה
+export function markCollReturn() {
+  try { viewState.set(location.hash || '#/today', { scroll: window.scrollY }); sessionStorage.setItem('cp-ret', JSON.stringify({ u: location.pathname + location.search + location.hash, t: Date.now() })); } catch { /* */ }
+}
 export const viewState = {
   get(k) { try { return JSON.parse(sessionStorage.getItem('vs:' + k) || '{}'); } catch { return {}; } },
   set(k, v) { try { sessionStorage.setItem('vs:' + k, JSON.stringify({ ...viewState.get(k), ...v })); } catch { /* */ } },
