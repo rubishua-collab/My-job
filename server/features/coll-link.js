@@ -52,6 +52,7 @@ export async function register(ctx) {
     const W = getDoc('accounts', L.data.work); if (!W || W.deleted) throw err(404, 'רשימת האיסוף נמחקה. בקש מהמשרד קישור חדש.');
     return { L, W, k: collKey(L.data.c), date: W.data.date };
   };
+  ctx.collByTok = byTok; // אותה בדיקת קישור גם ל״החשבון בינינו״ (between.js)
   const pub = (e) => ({ _k: e._k, n: e.n || '', a: r2(num(e.a)), t: normTime(e.t) || '', s: normStatus(e.s) || '', ...(e.ga != null && e.ga !== '' ? { ga: num(e.ga) } : {}), ...(e.p ? { p: e.p } : {}), ...(e.pp ? { pp: e.pp } : {}), ...(e.areq ? { areq: { a: e.areq.a, reason: e.areq.reason } } : {}), ...(e.cn ? { cn: e.cn } : {}), ...(e.dreq ? { dreq: 1 } : {}), ...(e.drej ? { drej: e.drej } : {}) });
   const mine = (W, k) => (W.data.entries || []).filter(e => e && (e.n || e.a) && collKey(cleanColl(e.c)) === k);
 

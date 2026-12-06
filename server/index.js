@@ -204,11 +204,23 @@ r.post('/api/accounts/:id/assign', (req, res, { user, params, body }) => {
     const e = (d.data.entries || []).find(x => x && x._k === body.key); if (!e) throw err(404, 'השורה לא נמצאה (אולי נמחקה). רענן את המסך.');
     const c = cleanColl(body.c); if (!c || c === 'לשנות' || c === 'ללא גובה') throw err(400, 'בחר גובה מהרשימה');
     const before = cleanColl(e.c) || '';
+    let added = null, note = (before || 'ללא גובה') + ' ← ' + c;
+    const moving = before && collKey(before) !== collKey(c) && normStatus(e.s) === ST_GOT;
+    const paid = moving ? r2(e.ga != null && e.ga !== '' ? num(e.ga) : num(e.a)) : 0, due = r2(num(e.a));
+    if (moving && paid > 0 && paid < due) {
+      // שולם חלקית ואז הועבר: כמו ״תשלום חלקי״ הקיים (dg) — החלק שנגבה נשאר שורה ״נאסף״ אצל מי שגבה, ורק היתרה עוברת לגובה החדש
+      const t = now(), dg = e.dg || ('d' + newId()), dgA = e.dgA != null ? e.dgA : due, byP = e.by && e.by !== '@' ? e.by : '@';
+      added = { n: e.n, ...(e.p ? { p: e.p } : {}), ...(e.t ? { t: e.t } : {}), ...(e.h ? { h: e.h } : {}), ...(e.sid ? { sid: e.sid, spl: e.spl } : {}), ...(e.pg ? { pg: e.pg, pp: e.pp } : {}), ...(Array.isArray(e.sn) ? { sn: e.sn } : {}),
+        dg, dgA, _k: 'e' + newId(), a: paid, c: before, s: 'נאסף', ga: paid, by: byP, pay: 1, mk: e.mk || { u: user.name, at: t } };
+      e.a = r2(due - paid); e.s = ''; delete e.ga; delete e.by; delete e.mk; e.dg = dg; e.dgA = dgA;
+      const list = d.data.entries; list.splice(list.indexOf(e), 0, added);
+      note = `נגבו ${paid} ₪ אצל ${before} (נשאר אצלו) · היתרה ${e.a} ₪ עברה ל${c}`;
+    } else if (moving && (!e.by || e.by === '@')) e.by = before; // נגבה במלואו: נרשם במפורש מי אסף בפועל, כדי שהכסף יישאר בחשבון שלו
     e.c = c; e.ca = { u: user.name, at: now() };
     d.data.updatedAt = now();
-    const out = putDoc('accounts', params.id, d.data, { user, action: 'שיוך לגובה', item: e.n + ' (' + body.key + ')', note: (before || 'ללא גובה') + ' ← ' + c });
+    const out = putDoc('accounts', params.id, d.data, { user, action: 'שיוך לגובה', item: e.n + ' (' + body.key + ')', note });
     logAudit({ user, action: 'שינוי גובה אחראי', col: 'accounts', doc_id: params.id, item: body.key, before: { c: before }, after: { c }, note: e.n });
-    return { ok: true, version: out.version, entry: e };
+    return { ok: true, version: out.version, entry: e, ...(added ? { added } : {}) };
   });
 });
 // עריכה בתוך השורה (״ערוך גבייה״ / לחיצה על שעה או סכום): מעדכן רק את השורה שנבחרה לפי המזהה שלה (_k).

@@ -89,7 +89,7 @@ export async function renderAccount(view, [id], q) {
   const a = await get('/api/accounts/' + id);
   if (App.nav !== my) return; // בינתיים עברו למסך אחר (למשל לעריכה) — לא מציירים מעליו
   const st = viewState.get('acc:' + id);
-  const ctx = { a, id, view, q, sel: new Set(st.sel || []), filter: st.filter || '', coll: st.coll || '', nav: my, today: q.get('today') === '1', xcolls: st.xcolls || [] };
+  const ctx = { a, id, view, q, sel: new Set(st.sel || []), filter: st.filter || '', coll: q.get('c') || st.coll || '', /* ?c= — נפתח מסונן לגובה (מ״ניהול גבייה יומית״) */ nav: my, today: q.get('today') === '1', xcolls: st.xcolls || [] };
   if (q.get('edit') === '1' && App.can.finance) return renderEditor(ctx);
   draw(ctx);
   const hl = q.get('hl'); if (hl) { const el = view.querySelector(`[data-key="${CSS.escape(hl)}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.style.outline = '3px solid var(--gold)'; } }
@@ -907,7 +907,8 @@ async function assignSheet(ctx, key) {
     try {
       const r = await save('POST', `/api/accounts/${ctx.a.id}/assign`, { key, c: chosen, opId }, { queue: false, label: 'שיוך לגובה' });
       const row = (ctx.a.entries || []).find(x => x._k === key); // השורה ברשימה המוצגת עכשיו
-      if (row) { row.c = r.entry.c; row.ca = r.entry.ca; }
+      if (r.added) { await freshLoad(ctx, true); toast(`החלק שנגבה נשאר אצל ${r.added.c}; היתרה עברה ל־${r.entry.c}`); } // שולם חלקית: נשמר כשני חלקים (כמו ״תשלום חלקי״)
+      else if (row) { row.c = r.entry.c; row.ca = r.entry.ca; }
       if (r.version > ctx.a._version) ctx.a._version = r.version;
       if (ctx.coll && collKey(ctx.coll) !== collKey(r.entry.c)) { ctx.coll = r.entry.c; persist(ctx); } // סינון לפי גובה אחר — עוברים לסינון של הגובה החדש כדי שהכרטיס יישאר במסך
       s.close(); redraw(ctx); SaveCtl.saved();
