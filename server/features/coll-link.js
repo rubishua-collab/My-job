@@ -71,7 +71,7 @@ export async function register(ctx) {
     .flatMap(d => (d.data.expenses || []).filter(x => x && (x.n || x.a) && collKey(cleanColl(x.c)) === k)).map(pubX).sort((x, y) => String(x.t).localeCompare(String(y.t)));
   r.get('/api/public/coll/:token', (req, res, { params }) => {
     const { L, W, k, date, perm } = byTok(params.token);
-    return { ro: pastRO(perm, date), mev: mevFor(k, date), c: L.data.c, date, perm: !!perm, published: !!W, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(pub) : [], exp: myExp(date, k) };
+    return { ro: pastRO(perm, date), mev: mevFor(k, date), c: L.data.c, date, perm: !!perm, published: !!W, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(e => collLocked(W.id, e) ? { ...pub(e), chk: 1 } : pub(e)) : [], exp: myExp(date, k) };
   });
   // ״ראיתי״ של הגובה על עדכון של המנהל — רק עדכון שלו; המנהל רואה מיד ״הגובה ראה בשעה …״
   r.post('/api/public/coll/:token/mev/:id/seen', (req, res, { params }) => {
@@ -118,6 +118,16 @@ export async function register(ctx) {
   const ping = (id, work) => { try { ctx.bus.emit('change', { col: 'cev', id: String(id), work }); } catch { /* */ } };
   // פעולה של גובה שמחובר לתוכנה (לא דרך הקישור) — נרשמת גם היא ב״עדכוני גובים״ וממתינה ל״בדקתי״ (באישור בעל התוכנה)
   ctx.collEv = (o) => { const id = addEv(o); ping(id, o.work); return id; };
+
+  // גבייה שהמשרד כבר בדק (״בדקתי״ על הסימון האחרון שלה) — הגובה לא משנה אותה לבד; לשינוי: בקשת תיקון (באישור בעל התוכנה)
+  const collLocked = (workId, e) => {
+    if (!e || normStatus(e.s) !== ST_GOT) return false;
+    const x = db.prepare("SELECT kind, seen FROM cev WHERE work=? AND key=? AND kind IN ('mark','unmark','partial','over') ORDER BY id DESC LIMIT 1").get(workId, e._k);
+    return !!(x && x.seen && x.kind !== 'unmark');
+  };
+  ctx.collLocked = collLocked;
+  const LOCK_MSG = 'המשרד כבר בדק את הגבייה הזו, ולכן אי אפשר לשנות אותה מכאן. לשינוי — ״החשבון בינינו״ ← ״בקש תיקון״, או פנה למשרד.';
+  ctx.collLockMsg = LOCK_MSG;
 
   // ״עדכוני גובים״: האחרונים קודם; מאז מזהה מסוים (השלמה אחרי ניתוק); רק של רשימה מסוימת; ומונה שטרם נבדקו
   r.get('/api/cev', (req, res, { user, q }) => {
@@ -256,6 +266,7 @@ export async function register(ctx) {
       if (!e || collKey(cleanColl(e.c)) !== k) throw err(404, 'השורה לא נמצאה ברשימה שלך (אולי הועברה לגובה אחר). רענן את הדף.');
       const t = now(), a = r2(num(e.a)), g0 = gotOf(e), st0 = normStatus(e.s) || '', t0 = normTime(e.t) || '';
       const cn = L.data.c; const before = { s: st0, a, got: g0, t: t0 }; let text = '', kind = body.op, reason = '', status = '', after;
+      if (['mark', 'unmark', 'partial', 'over'].includes(body.op) && st0 === ST_GOT && collLocked(W.id, e)) { const x = err(409, LOCK_MSG); x.extra = { locked: true }; throw x; }
       // ״נאסף״ / ביטול מהגובה לא דורס בשקט סכום שהמשרד קבע בינתיים (באישור בעל התוכנה): הסכום שהיה במסך של הגובה נשלח (base.g) ונבדק
       if ((body.op === 'mark' || body.op === 'unmark') && body.base && body.base.g !== undefined && r2(num(body.base.g)) !== g0) {
         const x = err(409, `הסכום שנגבה אצל ${e.n} עודכן במשרד ל-${F(g0)} (אצלך היה ${F(r2(num(body.base.g)))}). הסימון לא נשמר — הדף נטען מחדש, בדוק ונסה שוב.`); x.fields = ['g']; throw x; }

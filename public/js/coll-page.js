@@ -59,7 +59,10 @@ function totals() {
   return { exp, got, left, xp, net: r2(got - xp), n: S.es.length, nGot: S.es.filter(e => e.s === GOT).length };
 }
 const gotOf = (e) => e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0;
+const LOCK = 'המשרד כבר בדק את הגבייה הזו — אי אפשר לשנות אותה מכאן. לשינוי: ״החשבון בינינו״ ← ״בקש תיקון״, או פנה למשרד.';
+const locked = (e) => !ALL && e && e.chk && e.s === GOT; // ״בדקתי״ של המשרד על הגבייה — שינוי רק בבקשת תיקון
 function rowHTML(e) {
+  const lk = locked(e);
   const got = e.s === GOT, part = got && e.ga != null && num(e.ga) < num(e.a), over = got && e.ga != null && num(e.ga) > num(e.a), ed = S.edit && S.edit.key === e._k ? S.edit : null, H = S.hist && S.hist.key === e._k ? S.hist : null;
   const form = !ed ? '' : ed.f === 'm'
     ? `<div class="cp-ed cp-col"><b>תיקון סכום · ${esc(e.n)}</b><div class="cp-xr"><label class="small">הסכום הצפוי (מתוכנן)<input class="in num" id="cp-in-a" inputmode="decimal" value="${esc(ed.va ?? String(r2(num(e.a))))}"></label><label class="small">הסכום שנגבה בפועל<input class="in num" id="cp-in-g" inputmode="decimal" value="${esc(ed.vg ?? String(gotOf(e)))}"></label></div><span class="small">0 בסכום שנגבה = לא נאסף. כל שדה נשמר לחוד — שינוי של הגובה בשדה אחר לא יידרס.</span><div class="row"><button type="button" class="btn" data-eok>שמור</button><button type="button" class="btn ghost" data-eno>ביטול</button></div></div>`
@@ -77,18 +80,19 @@ function rowHTML(e) {
       ? `<div class="cp-ed cp-col"><label class="small">כמה נגבה בפועל? (מתוך ${fmt(e.a)} ₪)<input class="in num" id="cp-in" inputmode="decimal" value="${esc(ed.v)}" aria-label="כמה נגבה בפועל"></label><div class="cp-calc" id="cp-calc">${esc(ed.calc || '')}</div><div class="row"><button type="button" class="btn" data-eok>שמור ״נגבה חלקית״</button><button type="button" class="btn ghost" data-eno>ביטול</button></div></div>`
       : `<div class="cp-ed cp-col"><b>בקשה לשינוי סכום</b><span class="small">הסכום המתוכנן עכשיו: ${fmt(e.a)} ₪. הסכום ישתנה רק אחרי אישור המשרד.</span><label class="small">סכום מבוקש<input class="in num" id="cp-in" inputmode="decimal" value="${esc(ed.v)}" aria-label="סכום מבוקש"></label><label class="small">סיבה<input class="in" id="cp-rs" value="${esc(ed.r || '')}" aria-label="סיבה לבקשה" placeholder="למשל: הלקוח שילם חלק אתמול"></label><div class="row"><button type="button" class="btn" data-eok>שלח בקשה</button><button type="button" class="btn ghost" data-eno>ביטול</button></div></div>`;
   return `<div class="cp-row${got ? ' got' : ''}${part ? ' part' : ''}${over ? ' over' : ''}" data-k="${esc(e._k)}">
-    <button type="button" class="cp-ck" role="checkbox" aria-checked="${got}" data-ck="${esc(e._k)}" aria-label="${got ? 'בטל סימון ״נאסף״ של' : 'סמן ״נאסף״ —'} ${esc(e.n)}"></button>
+    <button type="button" class="cp-ck${lk ? ' lock' : ''}" role="checkbox" aria-checked="${got}" ${lk ? 'aria-disabled="true" ' : ''}data-ck="${esc(e._k)}" aria-label="${lk ? 'נבדק במשרד —' : got ? 'בטל סימון ״נאסף״ של' : 'סמן ״נאסף״ —'} ${esc(e.n)}"></button>
     <button type="button" class="cp-t${e.t ? '' : ' none'}" data-et="${esc(e._k)}" aria-label="שעה של ${esc(e.n)}">${e.t ? esc(e.t) : 'שעה'}</button>
     <div class="cp-n"><b>${esc(e.n)}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</b>${e.p ? `<a href="tel:${esc(e.p)}">${esc(e.p)}</a>` : ''}<span class="stl-tag ${got ? (part ? 'part' : over ? 'over' : 'got') : 'wait'}">${got ? (part ? 'שולם חלקית' : over ? 'נגבה יותר' : 'נאסף') : 'ממתין'}</span></div>
     <button type="button" class="cp-a" data-ea="${esc(e._k)}" aria-label="${ALL ? 'תיקון הסכום הצפוי או הנגבה של' : 'בקשה לשינוי הסכום של'} ${esc(e.n)}">${fmt(e.a)} ₪</button>
     ${part ? `<div class="cp-pl">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | נותר לגבייה ${fmt(r2(num(e.a) - num(e.ga)))} ₪</div>` : ''}
     ${over ? `<div class="cp-pl cp-over">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | שולם מעבר למתוכנן ${fmt(r2(num(e.ga) - num(e.a)))} ₪</div>` : ''}
+    ${lk ? `<div class="cp-pl cp-chk" role="status">✓ נבדק במשרד — לשינוי: ״החשבון בינינו״ ← ״בקש תיקון״</div>` : ''}
     ${e.cn ? `<div class="cp-cn" data-cn="${esc(e._k)}">📝 הערה מהמנהל: ${esc(e.cn)}</div>` : ''}
     ${e.dreq ? `<div class="cp-pl cp-req" role="status">ממתין לאישור מחיקה — השורה נשארת ברשימה עד החלטת המנהל</div>` : ''}
     ${!e.dreq && e.drej ? `<div class="cp-pl cp-rej" role="status">בקשת המחיקה נדחתה — השורה נשארת פעילה</div>` : ''}
     ${e.areq && !ALL ? `<div class="cp-pl cp-req">בקשה לשינוי סכום ל-${fmt(e.areq.a)} ₪ ממתינה לאישור המשרד</div>` : ''}
     ${ALL ? pendHTML(e) : ''}
-    <div class="cp-acts"><button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eo="${esc(e._k)}">נגבה יותר</button><button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button>${ALL ? `<button type="button" class="btn ghost sm" data-efull="${esc(e._k)}">ערוך גבייה</button>${gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר למחוק מהיום">מחק מהגבייה של היום</button>` : `<button type="button" class="btn ghost sm cp-delb" data-edd="${esc(e._k)}">מחק מהגבייה של היום</button>`}` : gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר לבקש מחיקה">בקש מחיקה מהיום</button>` : e.dreq ? '' : `<button type="button" class="btn ghost sm cp-delb" data-ed="${esc(e._k)}">בקש מחיקה מהיום</button>`}</div>
+    <div class="cp-acts">${lk ? '' : `<button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eo="${esc(e._k)}">נגבה יותר</button>`}<button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button>${ALL ? `<button type="button" class="btn ghost sm" data-efull="${esc(e._k)}">ערוך גבייה</button>${gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר למחוק מהיום">מחק מהגבייה של היום</button>` : `<button type="button" class="btn ghost sm cp-delb" data-edd="${esc(e._k)}">מחק מהגבייה של היום</button>`}` : gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר לבקש מחיקה">בקש מחיקה מהיום</button>` : e.dreq ? '' : `<button type="button" class="btn ghost sm cp-delb" data-ed="${esc(e._k)}">בקש מחיקה מהיום</button>`}</div>
     ${form}${ed && ed.err ? `<div class="cp-err">${esc(ed.err)}</div>` : ''}
     ${H ? `<div class="cp-hist">${H.items ? (H.items.length ? H.items.map(h => `<div><span class="num">${esc(h.hh)}</span> · ${esc(h.text)}${h.status === 'pending' ? ' <b>(ממתין לאישור)</b>' : h.status === 'approved' ? ' (אושר)' : h.status === 'rejected' ? ' (נדחה)' : ''}</div>`).join('') : '<div class="small">אין עדיין שינויים בשורה הזו</div>') : '<div class="small">טוען…</div>'}</div>` : ''}
   </div>`;
@@ -536,7 +540,7 @@ document.addEventListener('click', (ev) => {
   if (ev.target.closest('[data-addno]')) { S.add = null; return render(); }
   if (ev.target.closest('[data-addok]')) { ev.preventDefault(); return addCommit(); }
   if (ev.target.closest('[data-allpdf]')) { allPdf(ev.target.closest('[data-allpdf]')); return; }
-  const ck = ev.target.closest('[data-ck]'); if (ck) { const e = ent(ck.dataset.ck), t0 = tapT.get(ck.dataset.ck) || 0; if (Date.now() - t0 < 700 && S.q.some(q => q.key === ck.dataset.ck)) return; /* הלחיצה הקודמת עוד נשמרת */ tapT.set(ck.dataset.ck, Date.now()); if (e) push({ key: e._k, op: e.s === GOT ? 'unmark' : 'mark' }); return; }
+  const ck = ev.target.closest('[data-ck]'); if (ck) { const e = ent(ck.dataset.ck), t0 = tapT.get(ck.dataset.ck) || 0; if (Date.now() - t0 < 700 && S.q.some(q => q.key === ck.dataset.ck)) return; /* הלחיצה הקודמת עוד נשמרת */ tapT.set(ck.dataset.ck, Date.now()); if (locked(e)) { status('err', LOCK); return; } if (e) push({ key: e._k, op: e.s === GOT ? 'unmark' : 'mark' }); return; }
   const et = ev.target.closest('[data-et]'); if (et) return startEdit(et.dataset.et, 't');
   const ea = ev.target.closest('[data-ea]'); if (ea) return startEdit(ea.dataset.ea, 'a');
   if (ev.target.closest('[data-eok]')) return commitEdit();
