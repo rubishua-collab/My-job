@@ -219,7 +219,45 @@ export async function register(ctx) {
       .map(x => ({ id: x.id, at: x.at, date: x.date, c: x.c, kind: x.kind, text: x.text, a: (() => { try { return num(JSON.parse(x.after || '{}').a); } catch { return 0; } })(), key: x.key, work: x.work }));
     const works = listDocs('accounts').filter(x => !x.deleted && x.data.kind === 'work' && x.data.date === date).sort((p, q) => ((q.data.entries || []).length - (p.data.entries || []).length) || ((q.data.updatedAt || 0) - (p.data.updatedAt || 0)));
     return { date, today: todayIL(), start: C.start, work: works[0] ? works[0].id : null, rows, T, pending: { handovers: handPend, expenses: ev.filter(x => x.kind === 'exp'), requests: ev.filter(x => x.kind !== 'exp'), devices: ctx.devPending ? ctx.devPending() : [],
-      corrections: db.prepare("SELECT * FROM corrections WHERE status='pending' ORDER BY at").all().map(pubCorr) } };
+      corrections: db.prepare("SELECT * FROM corrections WHERE status='pending' ORDER BY at").all().map(pubCorr), unknownBy: unknownBy(S, C).length } };
+  });
+
+  // ---- ״מי אסף״ שלא צוין: רשימה לתיקון. המנהל בוחר מי אסף בפועל — נשמר בשורה המקורית (שדה by), אותו שדה שקיים היום ----
+  const unknownBy = (S, C, from, to) => S.L.recs.filter(rc => rc.got > 0.005 && !rc.byk).map(rc => {
+    const d = recDate(rc); if (!d || d < C.start || (from && d < from) || (to && d > to)) return null;
+    const refs = (rc.refs || []).map(ref => { const a = S.byId.get(ref.id); const e = a && (a[ref.arr] || [])[ref.i]; return e ? { id: ref.id, i: ref.i, k: e._k || '', kind: a.kind } : null; }).filter(Boolean);
+    return refs.length ? { date: d, n: rc.n, c: rc.rc, ck: rc.rck, got: rc.got, due: rc.due, t: rc.t || '', refs } : null;
+  }).filter(Boolean).sort((p, q) => q.date.localeCompare(p.date) || p.c.localeCompare(q.c, 'he') || String(p.t).localeCompare(String(q.t)));
+  r.get('/api/between/unknown-by', (req, res, { user, q }) => {
+    need(can.finance(user));
+    const S = source(), C = cfg();
+    const items = unknownBy(S, C, q.get('from'), q.get('to'));
+    // שמות לבחירה: כל הגובים + שליחים שכבר הופיעו ב״מי אסף״
+    const names = new Map(knownCollectors().map(c => [collKey(c), cleanColl(c)]));
+    S.L.recs.forEach(rc => { if (rc.byk && rc.byk !== LG_SELF && rc.by && !names.has(collKey(stripInv(rc.by)))) names.set(collKey(stripInv(rc.by)), stripInv(rc.by)); });
+    return { start: C.start, items, names: [...names.values()].filter(Boolean).sort((a, b) => a.localeCompare(b, 'he')) };
+  });
+  r.post('/api/between/set-by', (req, res, { user, body }) => {
+    need(can.finance(user), 'רק בעלים או מנהל יכולים לקבוע מי אסף');
+    return tx(() => once(body.opId, user, () => {
+      const raw = String(body.by || '').trim(); if (!raw) throw err(400, 'בחר מי אסף');
+      if (raw.length > 40) throw err(400, 'השם ארוך מדי');
+      let done = 0; const items = [];
+      for (const g of [].concat(body.items || [])) {
+        for (const ref of [].concat(g.refs || [])) {
+          const d = getDoc('accounts', String(ref.id || '')); if (!d || d.deleted) continue;
+          const data = JSON.parse(JSON.stringify(d.data)), arr = data.entries || [];
+          const e = (ref.k && arr.find(x => x && x._k === ref.k)) || arr[ref.i]; if (!e) continue;
+          if (String(e.by || '').trim()) continue; // כבר צוין בינתיים — לא דורסים
+          const self = raw === LG_SELF || collKey(raw) === collKey(cleanColl(e.c));
+          e.by = self ? LG_SELF : raw; data.updatedAt = now();
+          putDoc('accounts', d.id, data, { user, action: 'מי אסף — תיקון', item: e.n });
+          items.push(`${e.n} (${dmyS(d.data.date)}) ← ${self ? 'הגובה עצמו (' + cleanColl(e.c) + ')' : raw}`); done++;
+        }
+      }
+      if (done) { logAudit({ user, action: 'קביעת ״מי אסף״ לגביות שלא צוין בהן', col: 'accounts', item: items.length + ' שורות', after: { by: raw }, note: items.slice(0, 20).join(' · ') }); ping(); }
+      return { ok: true, changed: done };
+    }));
   });
 
   // ---- סגירת יום (מנהל) / פתיחה מחדש (בעל התוכנה בלבד, עם סיבה) ----

@@ -22,7 +22,7 @@ async function renderDaily(view, args, q) {
   let off = null, timer = null;
   const draw = async () => {
     let D; try { D = await get('/api/between/summary?date=' + encodeURIComponent(date)); } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-    const y = window.scrollY, T = D.T, P = D.pending, PD = P.devices || [], PC = P.corrections || [], nP = P.handovers.length + P.expenses.length + P.requests.length + PD.length + PC.length;
+    const y = window.scrollY, T = D.T, P = D.pending, PD = P.devices || [], PC = P.corrections || [], UB = P.unknownBy || 0, nP = P.handovers.length + P.expenses.length + P.requests.length + PD.length + PC.length + (UB ? 1 : 0);
     const openRows = D.rows.filter(r => !(r.close && r.close.status === 'closed')), readyRows = openRows.filter(r => !r.blockers.length);
     view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">ניהול</div><h1>ניהול גבייה יומית</h1><div class="small" style="color:var(--band-muted)">${esc(weekday(date))} ${dmy(date)}</div></div>
       <label class="small" style="color:var(--band-fg)">תאריך<input class="in" type="date" id="dc-d" value="${esc(date)}" max="${esc(D.today)}" style="max-width:170px"></label></div>
@@ -40,6 +40,7 @@ async function renderDaily(view, args, q) {
       ${P.expenses.map(x => `<div class="dc-p" data-x="${x.id}"><div><b>${esc(x.c)}</b> · ${esc(x.text)} · ${dmy(x.date)}</div><div>${money(x.a)}</div>
         <div class="dc-x"><button class="btn sm" data-dc-seen="${x.id}">בדקתי — לאשר הוצאה</button>${x.work ? `<a class="btn sm ghost" href="#/acc/${esc(x.work)}?c=${encodeURIComponent(x.c)}">לתיקון / מחיקה</a>` : ''}</div></div>`).join('')}
       ${P.requests.length ? `<div class="dc-p"><div>${P.requests.length} בקשות שינוי סכום / מחיקה / תיקון הוצאה מגובים</div><div></div><div class="dc-x"><a class="btn sm ghost" href="#/todo">לטיפול</a></div></div>` : ''}
+      ${UB ? `<div class="dc-p" id="dc-ub"><div><b>${UB} גביות בלי ״מי אסף״</b> · נספרות כרגע אצל הגובה האחראי על הלקוח</div><div></div><div class="dc-x"><a class="btn sm" href="#/who-collected">לקבוע מי אסף</a></div></div>` : ''}
       ${PC.map(x => `<div class="dc-p" data-cr="${esc(x.id)}"><div><b>${esc(x.c)}</b> · בקשת תיקון · ${dmy(x.date)}${x.refText ? ' · ' + esc(x.refText) : ''}${x.want != null ? ' · הסכום הנכון לפי הגובה: ' + money(x.want) : ''}<div class="small muted">״${esc(x.note)}״</div></div><div>${x.refA != null ? money(x.refA) : ''}</div>
         <div class="dc-x"><a class="btn sm" href="#/between/${encodeURIComponent(x.c)}?from=${esc(x.date)}&to=${esc(x.date)}">פתח את החשבון לטיפול</a></div></div>`).join('')}
       ${PD.map(d => `<div class="dc-p" data-dv="${esc(d.id)}"><div><b>${esc(d.c)}</b> · מכשיר חדש ממתין לאישור: ${esc(d.label || '')} · משתמש ${esc(d.username || '')} · ${when(d.created)}</div><div></div>
@@ -122,8 +123,47 @@ async function renderMine(view) {
   await draw();
 }
 
+// ״מי אסף״ שלא צוין: המנהל קובע מי אסף בפועל (הגובה עצמו / גובה אחר / שליח) — נשמר בשורה המקורית
+async function renderWho(view) {
+  style();
+  let off = null, timer = null;
+  const draw = async () => {
+    let D; try { D = await get('/api/between/unknown-by'); } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    const y = window.scrollY, byDate = new Map();
+    D.items.forEach((x, i) => { x.i = i; if (!byDate.has(x.date)) byDate.set(x.date, []); byDate.get(x.date).push(x); });
+    const opts = (x) => `<option value="">— בחר מי אסף —</option><option value="@">${esc(x.c || 'הגובה')} בעצמו</option>${D.names.filter(n => n !== x.c).map(n => `<option>${esc(n)}</option>`).join('')}<option value="~">שליח / אחר (לכתוב שם)…</option>`;
+    view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow"><a href="#/daily-coll" style="color:inherit">ניהול גבייה יומית</a></div><h1>מי אסף?</h1><div class="small" style="color:var(--band-muted)">גביות שלא צוין בהן מי אסף בפועל</div></div></div>
+    <div class="card"><p class="small muted" style="margin:0">עד שתבחר, הכסף נספר אצל הגובה האחראי על הלקוח. כשאתה בוחר — הכסף עובר לחשבון של מי שאסף (ב״החשבון בינינו״ וביומן הגובים). אם אסף שליח, הכסף נספר אצלו עד שמעביר לגובה. כל שינוי נרשם ביומן השינויים.</p></div>
+    ${D.items.length ? [...byDate.entries()].map(([d, L]) => `<div class="card" data-ub-day="${esc(d)}"><div class="row sp"><h2>${esc(weekday(d))} ${dmy(d)} · ${L.length} גביות</h2><button class="btn sm ghost" data-ub-self="${esc(d)}">כולן — הגובה האחראי אסף בעצמו</button></div>
+      ${L.map(x => `<div class="dc-p" data-ub="${x.i}"><div><b>${esc(x.n)}</b>${x.t ? ` <span class="small muted">${esc(x.t)}</span>` : ''} · גובה אחראי: ${esc(x.c || 'ללא גובה')}</div><div>${money(x.got)}</div>
+        <div class="dc-x"><select class="in" data-ub-sel="${x.i}" style="max-width:260px">${opts(x)}</select><input class="in" data-ub-name="${x.i}" placeholder="שם השליח" maxlength="40" hidden style="max-width:180px"><button class="btn sm" data-ub-save="${x.i}" disabled>שמור</button></div></div>`).join('')}</div>`).join('')
+      : '<div class="empty">✓ בכל הגביות מאז תחילת החשבון צוין מי אסף</div>'}`;
+    window.scrollTo(0, y);
+    const save1 = async (b, items, by, msg) => { b.disabled = true; try { const r = await save('POST', '/api/between/set-by', { items: items.map(x => ({ refs: x.refs })), by, opId: uid() }, { queue: false }); toast(msg + (r.changed ? '' : ' (כבר צוין בינתיים)')); draw(); } catch (e) { b.disabled = false; toast(e.message); } };
+    $$('[data-ub-sel]', view).forEach(sel => sel.onchange = () => {
+      const i = sel.dataset.ubSel, nm = view.querySelector(`[data-ub-name="${i}"]`), bt = view.querySelector(`[data-ub-save="${i}"]`);
+      nm.hidden = sel.value !== '~'; if (!nm.hidden) nm.focus();
+      bt.disabled = !sel.value || (sel.value === '~' && !nm.value.trim());
+      nm.oninput = () => { bt.disabled = !nm.value.trim(); };
+    });
+    $$('[data-ub-save]', view).forEach(b => b.onclick = () => {
+      const i = +b.dataset.ubSave, x = D.items[i], v = view.querySelector(`[data-ub-sel="${i}"]`).value, by = v === '~' ? view.querySelector(`[data-ub-name="${i}"]`).value.trim() : v;
+      if (by) save1(b, [x], by, `נשמר: ${x.n} — ${by === '@' ? x.c + ' בעצמו' : by}`);
+    });
+    $$('[data-ub-self]', view).forEach(b => b.onclick = () => {
+      const L = byDate.get(b.dataset.ubSelf); if (!confirm(`לסמן ש${L.length} הגביות של ${dmy(b.dataset.ubSelf)} נאספו על ידי הגובה האחראי בעצמו?`)) return;
+      save1(b, L, '@', `נשמר ל-${L.length} גביות`);
+    });
+  };
+  await draw();
+  off = onLive && onLive((e) => { if (e && (e.col === 'accounts' || e.col === 'handovers') && !document.activeElement?.closest?.('[data-ub]')) { clearTimeout(timer); timer = setTimeout(draw, 500); } });
+  return () => { clearTimeout(timer); if (typeof off === 'function') off(); };
+}
+
+route('who-collected', (view, args, q) => App.can.finance ? renderWho(view, args, q) : (view.innerHTML = '<div class="empty">אין לך הרשאה למסך הזה</div>'));
 route('daily-coll', renderDaily);
 route('between', (view, args, q) => (App.can.finance ? renderBetween : renderMine)(view, args, q));
 more({ href: '#/daily-coll', label: 'ניהול גבייה יומית — גובים, כסף ו״החשבון בינינו״', can: A => A.can.finance, order: 0 });
+more({ href: '#/who-collected', label: 'מי אסף? — גביות שלא צוין בהן מי אסף', can: A => A.can.finance, order: 0 });
 more({ href: '#/between/me', label: 'החשבון בינינו', can: A => !A.can.finance && A.me?.role === 'collector', order: 0 });
 todayPanel((d, A) => A.can.finance ? `<a class="btn" id="dc-today" href="#/daily-coll?date=${esc(d.date)}">ניהול גבייה יומית</a> ` : '');
