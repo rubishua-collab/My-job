@@ -20,6 +20,11 @@ export async function register(ctx) {
   db.exec(`CREATE TABLE IF NOT EXISTS handovers(id TEXT PRIMARY KEY, ck TEXT NOT NULL, c TEXT NOT NULL, date TEXT NOT NULL, amount REAL NOT NULL, note TEXT,
     status TEXT NOT NULL, src TEXT, by TEXT, at INTEGER NOT NULL, dec_by TEXT, dec_at INTEGER, dec_note TEXT)`);
   db.exec('CREATE INDEX IF NOT EXISTS handovers_ck ON handovers(ck, date)');
+  // שלב 3: בקשות תיקון מהגובה (לא משנות שום סכום — המנהל מתקן בעצמו במקום המתאים ומסמן ״טופל״), וסגירת יום לכל גובה
+  db.exec(`CREATE TABLE IF NOT EXISTS corrections(id TEXT PRIMARY KEY, ck TEXT NOT NULL, c TEXT NOT NULL, date TEXT NOT NULL, ref_kind TEXT, ref_key TEXT, ref_text TEXT, ref_a REAL,
+    want_a REAL, note TEXT NOT NULL, status TEXT NOT NULL, src TEXT, by TEXT, at INTEGER NOT NULL, dec_by TEXT, dec_at INTEGER, dec_note TEXT)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS dayclose(ck TEXT NOT NULL, date TEXT NOT NULL, c TEXT, status TEXT NOT NULL, at INTEGER, by TEXT, snap TEXT,
+    reopen_by TEXT, reopen_at INTEGER, reopen_note TEXT, PRIMARY KEY(ck, date))`);
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const out = fn(); db.exec('COMMIT'); return out; } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; } };
   const ping = () => { try { bus.emit('change', { col: 'handovers', id: '' }); } catch { /* */ } };
 
@@ -110,9 +115,66 @@ export async function register(ctx) {
       now: { toHand: nowBal, pendingHand: pendHand, afterPending: r2(nowBal - pendHand), pendingExp: pendExp, left: leftOf(ck, S, today, today).left },
       period: { before, after, got: T(['got']), trin: T(['trin']), trout: T(['trout']), exp: T(['exp']), xpend: T(['xpend']), xmgr: T(['xmgr']), hand: T(['hand']), hpend: T(['hpend']), ...leftOf(ck, S, from, to) },
       moves: inR,
+      closes: db.prepare('SELECT * FROM dayclose WHERE ck=? AND date>=? AND date<=? ORDER BY date').all(ck, from, to).map(x => closeInfo(x, all, open)),
+      corrections: db.prepare("SELECT * FROM corrections WHERE ck=? AND (status='pending' OR (date>=? AND date<=?)) ORDER BY at").all(ck, from, to).map(pubCorr),
     };
   }
   ctx.betweenAccount = account;
+
+  // ---- סגירת יום: צילום של מספרי היום לגובה. אחרי הסגירה — אין דיווחי מסירה ליום הזה; שינוי בנתונים מוצג כ״שונה אחרי הסגירה״ ----
+  const dayFig = (all, open, d) => {
+    const inD = all.filter(m => m.date === d), T = (k) => r2(sum(inD.filter(m => k.includes(m.kind)).map(m => m.a)));
+    return { before: r2(open + sum(all.filter(m => m.date < d).map(m => m.eff))), got: T(['got']), trin: T(['trin']), exp: T(['exp']), trout: T(['trout']), hand: T(['hand']), after: r2(open + sum(all.filter(m => m.date <= d).map(m => m.eff))) };
+  };
+  const FIG_L = { before: 'יתרה מהימים הקודמים', got: 'נגבה מלקוחות', trin: 'העברות משליחים', exp: 'הוצאות שאושרו', trout: 'העברות לאחרים', hand: 'מסירות שהתקבלו', after: 'יתרה בסוף היום' };
+  function closeInfo(x, all, open) {
+    const out = { date: x.date, status: x.status, at: x.at, by: x.by, reopenBy: x.reopen_by, reopenAt: x.reopen_at, reopenNote: x.reopen_note, changes: [] };
+    if (x.status === 'closed') { const snap = JSON.parse(x.snap || '{}'), cur = dayFig(all, open, x.date); out.snap = snap; out.changes = Object.keys(FIG_L).filter(k => Math.abs(num(snap[k]) - num(cur[k])) > 0.004).map(k => ({ k, l: FIG_L[k], was: num(snap[k]), now: cur[k] })); }
+    return out;
+  }
+  const isClosed = (ck, d) => !!db.prepare("SELECT 1 FROM dayclose WHERE ck=? AND date=? AND status='closed'").get(ck, d);
+  ctx.betweenIsClosed = isClosed;
+  // מה מונע סגירה: דברים שממתינים להחלטה של המנהל עד התאריך הזה (כדי שהמספרים שנסגרים יהיו סופיים)
+  const blockersOf = (ck, d, all) => {
+    const b = [];
+    const hp = all.filter(m => m.kind === 'hpend' && m.date <= d); if (hp.length) b.push(`${hp.length} דיווחי מסירה ממתינים לאישור (${F(sum(hp.map(m => m.a)))})`);
+    const xp = all.filter(m => m.kind === 'xpend' && m.date <= d); if (xp.length) b.push(`${xp.length} הוצאות ממתינות ל״בדקתי״ (${F(sum(xp.map(m => m.a)))})`);
+    const cr = db.prepare("SELECT COUNT(*) n FROM corrections WHERE ck=? AND status='pending' AND date<=?").get(ck, d).n; if (cr) b.push(`${cr} בקשות תיקון פתוחות`);
+    return b;
+  };
+  const closeDay = (cName, d, user, S) => {
+    const C = cfg(), ck = collKey(cleanColl(cName)); if (!ck) throw err(400, 'חסר שם גובה');
+    if (!ISO.test(d || '') || d > todayIL()) throw err(400, 'אפשר לסגור רק יום שכבר התחיל');
+    if (d < C.start) throw err(400, 'התאריך לפני תחילת החשבון');
+    if (isClosed(ck, d)) return { ok: true, already: true };
+    const o = C.open[ck] || null, open = r2(num(o && o.a)), all = movesOf(ck, S, C);
+    const bl = blockersOf(ck, d, all);
+    if (bl.length) throw Object.assign(err(409, `אי אפשר לסגור את ${dmyS(d)} ל${cleanColl(cName)}: ` + bl.join(' · ') + '. קודם מטפלים בהם.'), { extra: { blockers: bl } });
+    const snap = dayFig(all, open, d);
+    db.prepare(`INSERT INTO dayclose(ck,date,c,status,at,by,snap) VALUES(?,?,?,'closed',?,?,?) ON CONFLICT(ck,date) DO UPDATE SET status='closed', at=excluded.at, by=excluded.by, snap=excluded.snap, c=excluded.c`)
+      .run(ck, d, cleanColl(cName), now(), user.name, JSON.stringify(snap));
+    logAudit({ user, action: 'סגירת יום לגובה', col: 'dayclose', doc_id: ck + '|' + d, item: cleanColl(cName), after: snap, note: dmyS(d) + ' · יתרה בסוף היום ' + F(snap.after) });
+    return { ok: true, snap };
+  };
+  const dmyS = (d) => String(d || '').split('-').reverse().join('.');
+
+  // ---- בקשות תיקון ----
+  const pubCorr = (x) => ({ id: x.id, c: x.c, date: x.date, refKind: x.ref_kind, refKey: x.ref_key, refText: x.ref_text, refA: x.ref_a, want: x.want_a, note: x.note, status: x.status, by: x.by, at: x.at, decBy: x.dec_by, decAt: x.dec_at, decNote: x.dec_note });
+  const addCorrection = ({ id, c, body, user, src }) => {
+    const ck = collKey(cleanColl(c)); if (!ck) throw err(400, 'חסר שם גובה');
+    const note = String(body.note || '').trim().slice(0, 400); if (note.length < 3) throw err(400, 'כתוב מה לא נכון ומה צריך לתקן');
+    const ref = body.ref || {}, date = ISO.test(ref.date || '') ? ref.date : todayIL();
+    if (date > todayIL()) throw err(400, 'תאריך לא תקין');
+    const wantRaw = String(body.want ?? '').trim(), want = wantRaw === '' ? null : r2(num(wantRaw));
+    if (want != null && (!isFinite(want) || want < 0 || want > 1e6)) throw err(400, 'הסכום הנכון לא מובן');
+    const cid = id || 'cr' + newId();
+    const ex = db.prepare('SELECT * FROM corrections WHERE id=?').get(cid); if (ex) return { ok: true, id: cid, existing: true, status: ex.status };
+    db.prepare('INSERT INTO corrections(id,ck,c,date,ref_kind,ref_key,ref_text,ref_a,want_a,note,status,src,by,at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(cid, ck, cleanColl(c), date, String(ref.kind || '').slice(0, 20), String(ref.id || ref.key || '').slice(0, 80), String(ref.n || '').slice(0, 120), ref.a == null ? null : r2(num(ref.a)), want, note, 'pending', src, user.name, now());
+    logAudit({ user, action: 'בקשת תיקון מגובה', col: 'corrections', doc_id: cid, item: cleanColl(c), after: { ref: ref.n || '', a: ref.a ?? null, want }, note: dmyS(date) + ' · ' + note });
+    ping();
+    return { ok: true, id: cid, status: 'pending' };
+  };
 
   // ---- מסירות כסף ----
   const addHandover = ({ c, amount, note, date, src, user, status, id }) => {
@@ -122,6 +184,7 @@ export async function register(ctx) {
     if (d < cfg().start) throw err(400, `החשבון מתחיל ב-${cfg().start.split('-').reverse().join('.')} — אי אפשר לרשום לפני`);
     const t = now(), hid = id || 'h' + newId();
     const ex = db.prepare('SELECT * FROM handovers WHERE id=?').get(hid); if (ex) return { ok: true, id: hid, existing: true, status: ex.status };
+    if (isClosed(ck, d)) throw err(409, src === 'collector' ? `המשרד סגר את ${dmyS(d)} — אי אפשר לדווח עוד מסירה ליום הזה. פנה למשרד.` : `היום ${dmyS(d)} סגור לגובה הזה. כדי לרשום — בעל התוכנה צריך לפתוח אותו מחדש.`);
     db.prepare('INSERT INTO handovers(id,ck,c,date,amount,note,status,src,by,at,dec_by,dec_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(hid, ck, cleanColl(c), d, a, String(note || '').trim().slice(0, 200), status, src, user.name, t, status === 'approved' ? user.name : null, status === 'approved' ? t : null);
     logAudit({ user, action: status === 'approved' ? 'קבלת כסף מגובה' : 'דיווח מסירת כסף', col: 'handovers', doc_id: hid, item: cleanColl(c), before: {}, after: { a, date: d, status }, note: F(a) + (note ? ' · ' + note : '') });
@@ -145,15 +208,60 @@ export async function register(ctx) {
     const keys = new Map(knownCollectors().map(c => [collKey(c), c]));
     S.L.recs.forEach(rc => { if (rc.rck && (rc.dates || [rc.date]).includes(date) && !keys.has(rc.rck)) keys.set(rc.rck, rc.rc); });
     db.prepare('SELECT DISTINCT ck, c FROM handovers').all().forEach(h => { if (!keys.has(h.ck)) keys.set(h.ck, h.c); });
-    const rows = [...keys.values()].map(c => { const A = account(c, date, date, S); return { c: A.c, ck: A.ck, due: A.period.due, n: A.period.n, got: A.period.got, left: A.period.left, exp: A.period.exp, xpend: A.period.xpend, hand: A.period.hand, hpend: A.period.hpend, bal: A.period.after, toHand: A.now.toHand, pendingHand: A.now.pendingHand, open: A.open, openSet: A.openSet }; })
-      .filter(x => x.n || x.got || x.exp || x.xpend || x.hand || x.hpend || Math.abs(x.toHand) > 0.004 || x.openSet)
+    const rows = [...keys.values()].map(c => { const A = account(c, date, date, S); const cl = A.closes.find(x => x.date === date) || null;
+      return { c: A.c, ck: A.ck, due: A.period.due, n: A.period.n, got: A.period.got, left: A.period.left, exp: A.period.exp, xpend: A.period.xpend, hand: A.period.hand, hpend: A.period.hpend, bal: A.period.after, toHand: A.now.toHand, pendingHand: A.now.pendingHand, open: A.open, openSet: A.openSet,
+        close: cl, blockers: cl && cl.status === 'closed' ? [] : blockersOf(A.ck, date, movesOf(A.ck, S, C)), corr: A.corrections.filter(x => x.status === 'pending').length }; })
+      .filter(x => x.n || x.got || x.exp || x.xpend || x.hand || x.hpend || Math.abs(x.toHand) > 0.004 || x.openSet || x.close || x.corr)
       .sort((p, q) => (q.due - p.due) || p.c.localeCompare(q.c, 'he'));
     const T = {}; ['due', 'got', 'left', 'exp', 'xpend', 'hand', 'hpend', 'bal'].forEach(k => { T[k] = r2(sum(rows.map(x => x[k]))); });
     const handPend = db.prepare("SELECT * FROM handovers WHERE status='pending' ORDER BY at").all().map(h => ({ id: h.id, c: h.c, date: h.date, a: h.amount, note: h.note, by: h.by, at: h.at }));
     const ev = db.prepare("SELECT id, at, date, c, kind, text, after, key, work FROM cev WHERE (kind='exp' AND seen=0) OR (kind IN ('req','delreq','xreq','xdel') AND status='pending') ORDER BY id").all()
       .map(x => ({ id: x.id, at: x.at, date: x.date, c: x.c, kind: x.kind, text: x.text, a: (() => { try { return num(JSON.parse(x.after || '{}').a); } catch { return 0; } })(), key: x.key, work: x.work }));
     const works = listDocs('accounts').filter(x => !x.deleted && x.data.kind === 'work' && x.data.date === date).sort((p, q) => ((q.data.entries || []).length - (p.data.entries || []).length) || ((q.data.updatedAt || 0) - (p.data.updatedAt || 0)));
-    return { date, today: todayIL(), start: C.start, work: works[0] ? works[0].id : null, rows, T, pending: { handovers: handPend, expenses: ev.filter(x => x.kind === 'exp'), requests: ev.filter(x => x.kind !== 'exp'), devices: ctx.devPending ? ctx.devPending() : [] } };
+    return { date, today: todayIL(), start: C.start, work: works[0] ? works[0].id : null, rows, T, pending: { handovers: handPend, expenses: ev.filter(x => x.kind === 'exp'), requests: ev.filter(x => x.kind !== 'exp'), devices: ctx.devPending ? ctx.devPending() : [],
+      corrections: db.prepare("SELECT * FROM corrections WHERE status='pending' ORDER BY at").all().map(pubCorr) } };
+  });
+
+  // ---- סגירת יום (מנהל) / פתיחה מחדש (בעל התוכנה בלבד, עם סיבה) ----
+  r.post('/api/between/close', (req, res, { user, body }) => {
+    need(can.finance(user), 'רק בעלים או מנהל יכולים לסגור יום');
+    return tx(() => once(body.opId, user, () => { const out = closeDay(body.c, body.date, user, source()); ping(); return out; }));
+  });
+  r.post('/api/between/close-all', (req, res, { user, body }) => {
+    need(can.finance(user), 'רק בעלים או מנהל יכולים לסגור יום');
+    const d = String(body.date || ''), S = source();
+    return tx(() => once(body.opId, user, () => {
+      const closed = [], skipped = [];
+      for (const c of [].concat(body.cs || [])) { try { const o = closeDay(c, d, user, S); if (!o.already) closed.push(cleanColl(c)); } catch (e) { if (!e.status) throw e; skipped.push({ c: cleanColl(c), why: e.message }); } }
+      ping(); return { ok: true, closed, skipped };
+    }));
+  });
+  r.post('/api/between/reopen', (req, res, { user, body }) => {
+    need(can.users(user), 'רק בעל התוכנה יכול לפתוח מחדש יום סגור');
+    const ck = collKey(cleanColl(body.c)), d = String(body.date || ''), note = String(body.note || '').trim().slice(0, 200);
+    if (note.length < 3) throw err(400, 'כתוב למה פותחים מחדש את היום');
+    const x = db.prepare('SELECT * FROM dayclose WHERE ck=? AND date=?').get(ck, d); if (!x || x.status !== 'closed') return { ok: true, already: true };
+    db.prepare("UPDATE dayclose SET status='reopened', reopen_by=?, reopen_at=?, reopen_note=? WHERE ck=? AND date=?").run(user.name, now(), note, ck, d);
+    logAudit({ user, action: 'פתיחה מחדש של יום סגור', col: 'dayclose', doc_id: ck + '|' + d, item: x.c, before: JSON.parse(x.snap || '{}'), note: dmyS(d) + ' · ' + note });
+    ping(); return { ok: true };
+  });
+
+  // ---- בקשות תיקון: הגובה מבקש, המנהל מסמן ״טופל״ (אחרי שתיקן במקום המתאים) או ״נדחה״ עם הסבר ----
+  r.post('/api/between/correction', (req, res, { user, body }) => {
+    if (user.role === 'collector' && user.collector_name) return tx(() => once(body.opId, user, () => addCorrection({ c: user.collector_name, body, user, src: 'collector' })));
+    throw err(403, 'בקשת תיקון נשלחת מהגובה');
+  });
+  r.post('/api/between/correction/:id/decide', (req, res, { user, params, body }) => {
+    need(can.finance(user), 'רק בעלים או מנהל יכולים לטפל בבקשת תיקון');
+    return tx(() => once(body.opId, user, () => {
+      const x = db.prepare('SELECT * FROM corrections WHERE id=?').get(params.id); if (!x) throw err(404, 'הבקשה לא נמצאה');
+      if (x.status !== 'pending') return { ok: true, already: true, status: x.status };
+      const st = body.done ? 'done' : 'rejected', note = String(body.note || '').trim().slice(0, 300);
+      if (!body.done && note.length < 2) throw err(400, 'כתוב לגובה למה הבקשה נדחתה');
+      db.prepare('UPDATE corrections SET status=?, dec_by=?, dec_at=?, dec_note=? WHERE id=?').run(st, user.name, now(), note, x.id);
+      logAudit({ user, action: body.done ? 'בקשת תיקון — טופלה' : 'בקשת תיקון — נדחתה', col: 'corrections', doc_id: x.id, item: x.c, before: { status: 'pending' }, after: { status: st }, note: x.note + (note ? ' · ' + note : '') });
+      ping(); return { ok: true, status: st };
+    }));
   });
   r.get('/api/between/account', (req, res, { user, q }) => {
     if (can.finance(user)) return account(q.get('c') || '', q.get('from'), q.get('to'));
@@ -219,5 +327,11 @@ export async function register(ctx) {
     if (!B.perm && B.date && B.date < todayIL()) throw err(403, 'זה קישור של יום שעבר — לצפייה בלבד. לדיווח מסירה פתח את ״הגבייה שלי״ או פנה למשרד.');
     const id = body.opId ? 'hl' + String(params.token).slice(0, 8) + String(body.opId).replace(/[^\w-]/g, '').slice(0, 60) : undefined;
     return tx(() => addHandover({ id, c: B.L.data.c, amount: body.a, note: body.note, date: todayIL(), src: 'collector', user: who, status: 'pending' }));
+  });
+  r.post('/api/public/coll/:token/correction', (req, res, { params, body }) => {
+    const { B, who } = linkUser(params.token);
+    if (!B.perm && B.date && B.date < todayIL()) throw err(403, 'זה קישור של יום שעבר — לצפייה בלבד. לבקשת תיקון פתח את ״הגבייה שלי״ או פנה למשרד.');
+    const id = body.opId ? 'cl' + String(params.token).slice(0, 8) + String(body.opId).replace(/[^\w-]/g, '').slice(0, 60) : undefined;
+    return tx(() => addCorrection({ id, c: B.L.data.c, body, user: who, src: 'collector' }));
   });
 }

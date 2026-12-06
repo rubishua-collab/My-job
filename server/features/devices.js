@@ -64,14 +64,14 @@ CREATE TABLE IF NOT EXISTS clog(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER
   };
 
   // כניסה (/api/login) של גובה: מכשיר שלא אושר — לא נפתח חיבור; המכשיר נרשם ומחכה לאישור
-  ctx.loginGate = (u, req) => {
+  ctx.loginGates.push((u, req) => {
     if (u.role !== 'collector' || !needDevice(u)) return {};
     const { d, cookies } = ensureDevice(req, u);
     const base = { ck: collKey(u.collector_name || ''), c: cleanColl(u.collector_name || ''), username: u.username, dev: d.label, ip: ipOf(req) };
     if (d.status === 'approved') { touch(d, req); logC({ ...base, ok: 1, what: 'כניסה' }); return { cookies }; }
     if (d.status === 'blocked') { logC({ ...base, what: 'ניסיון כניסה ממכשיר חסום' }); return { block: true, status: 403, cookies, body: { error: 'המכשיר הזה נחסם על ידי המשרד. פנה למשרד.', blocked: true } }; }
     return { block: true, status: 403, cookies, body: { error: 'המכשיר הזה ממתין לאישור המנהל. ברגע שיאשר — תיכנס אוטומטית.', pending: true } };
-  };
+  });
 
   const LOGIN_MSG = 'כדי לפתוח את דף הגבייה צריך להיכנס עם שם המשתמש והסיסמה שלך';
   const OPEN = new Set(['/api/logout', '/api/public/cdev']);

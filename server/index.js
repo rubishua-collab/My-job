@@ -32,10 +32,12 @@ r.post('/api/login', async (req, res, { body }) => {
   const u = verifyLogin(body.username, body.password);
   if (!u) { attempts.set(ip, { n: a.n + 1, t: now() }); throw err(401, 'שם משתמש או סיסמה שגויים'); }
   attempts.delete(ip);
-  // גובה: בדיקת המכשיר (devices.js) — מכשיר שלא אושר לא מקבל חיבור
-  const g = featureCtx.loginGate ? featureCtx.loginGate(u, req) : {};
-  const cookies = [].concat(g.cookies || []);
-  if (g.block) return send(res, g.status || 403, g.body, cookies.length ? { 'Set-Cookie': cookies } : {});
+  // בדיקות נוספות אחרי סיסמה נכונה: מכשיר של גובה (devices.js), קוד אימות למנהל (totp.js)
+  const cookies = [];
+  for (const gate of LOGIN_GATES) {
+    const g = gate(u, req, body) || {}; cookies.push(...[].concat(g.cookies || []));
+    if (g.block) return send(res, g.status || 403, g.body, cookies.length ? { 'Set-Cookie': cookies } : {});
+  }
   const s = startSession(u, req.headers['user-agent']);
   logAudit({ user: s.user, action: 'כניסה' });
   send(res, 200, { user: s.user }, { 'Set-Cookie': [`sid=${s.token}; HttpOnly; Path=/; Max-Age=${s.maxAge}; SameSite=Lax${SECURE ? '; Secure' : ''}`, ...cookies] });
@@ -459,8 +461,8 @@ r.post('/api/docs/:col', (req, res, { user, params, body }) => { colRule(params.
 r.del('/api/docs/:col/:id', (req, res, { user, params }) => { colRule(params.col, 'write', user); need(user.role === 'owner', 'רק בעל התוכנה יכול למחוק'); deleteDoc(params.col, params.id, { user }); return { ok: true }; });
 
 // ---- טעינת יכולות נוספות מהתיקייה server/features ----
-const GUARDS = []; // בדיקות גישה נוספות לפני כל בקשה (devices.js: כניסת גובים)
-export const featureCtx = { guards: GUARDS, SECURE, startSession, r, err, need, can, db, getDoc, listDocs, putDoc, deleteDoc, once, newId, now, logAudit, kvGet, kvSet, DATA_DIR, COLLECTIONS, wa, send, bus };
+const GUARDS = [], LOGIN_GATES = []; // בדיקות גישה נוספות לפני כל בקשה (devices.js: כניסת גובים)
+export const featureCtx = { guards: GUARDS, loginGates: LOGIN_GATES, SECURE, startSession, r, err, need, can, db, getDoc, listDocs, putDoc, deleteDoc, once, newId, now, logAudit, kvGet, kvSet, DATA_DIR, COLLECTIONS, wa, send, bus };
 const FDIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'features');
 if (fs.existsSync(FDIR)) for (const f of fs.readdirSync(FDIR).filter(f => f.endsWith('.js')).sort()) {
   const m = await import(path.join(FDIR, f)); if (m.register) await m.register(featureCtx);

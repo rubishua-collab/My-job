@@ -12,6 +12,7 @@ const CSS = `.dc-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.d
 .dc-c{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center}.dc-c h2{margin:0}.dc-c .bal{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
 .dc-c .m{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px;color:var(--muted)}.dc-c .m b{color:var(--fg)}
 .dc-c .acts{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}.dc-c .acts .btn{flex:1;min-width:140px}
+.dc-cl{grid-column:1/-1;font-size:14px;padding:6px 10px;border-radius:8px;background:#eefaf2;border:1px solid #9bd3b4}.dc-cl.w{background:var(--warn-bg,#FDF0D5);border-color:#e8c36a}.dc-cl.b{background:var(--surface2,#f4f6f8);border-color:var(--line)}
 .dc-p{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:9px 0;border-top:1px solid var(--line)}.dc-p .dc-x{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}`;
 let styled = false; const style = () => { bwStyle(); if (styled) return; styled = true; const s = document.createElement('style'); s.textContent = CSS; document.head.appendChild(s); };
 
@@ -21,7 +22,8 @@ async function renderDaily(view, args, q) {
   let off = null, timer = null;
   const draw = async () => {
     let D; try { D = await get('/api/between/summary?date=' + encodeURIComponent(date)); } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-    const y = window.scrollY, T = D.T, P = D.pending, PD = P.devices || [], nP = P.handovers.length + P.expenses.length + P.requests.length + PD.length;
+    const y = window.scrollY, T = D.T, P = D.pending, PD = P.devices || [], PC = P.corrections || [], nP = P.handovers.length + P.expenses.length + P.requests.length + PD.length + PC.length;
+    const openRows = D.rows.filter(r => !(r.close && r.close.status === 'closed')), readyRows = openRows.filter(r => !r.blockers.length);
     view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">ניהול</div><h1>ניהול גבייה יומית</h1><div class="small" style="color:var(--band-muted)">${esc(weekday(date))} ${dmy(date)}</div></div>
       <label class="small" style="color:var(--band-fg)">תאריך<input class="in" type="date" id="dc-d" value="${esc(date)}" max="${esc(D.today)}" style="max-width:170px"></label></div>
     <div class="dc-sum">
@@ -38,11 +40,17 @@ async function renderDaily(view, args, q) {
       ${P.expenses.map(x => `<div class="dc-p" data-x="${x.id}"><div><b>${esc(x.c)}</b> · ${esc(x.text)} · ${dmy(x.date)}</div><div>${money(x.a)}</div>
         <div class="dc-x"><button class="btn sm" data-dc-seen="${x.id}">בדקתי — לאשר הוצאה</button>${x.work ? `<a class="btn sm ghost" href="#/acc/${esc(x.work)}?c=${encodeURIComponent(x.c)}">לתיקון / מחיקה</a>` : ''}</div></div>`).join('')}
       ${P.requests.length ? `<div class="dc-p"><div>${P.requests.length} בקשות שינוי סכום / מחיקה / תיקון הוצאה מגובים</div><div></div><div class="dc-x"><a class="btn sm ghost" href="#/todo">לטיפול</a></div></div>` : ''}
+      ${PC.map(x => `<div class="dc-p" data-cr="${esc(x.id)}"><div><b>${esc(x.c)}</b> · בקשת תיקון · ${dmy(x.date)}${x.refText ? ' · ' + esc(x.refText) : ''}${x.want != null ? ' · הסכום הנכון לפי הגובה: ' + money(x.want) : ''}<div class="small muted">״${esc(x.note)}״</div></div><div>${x.refA != null ? money(x.refA) : ''}</div>
+        <div class="dc-x"><a class="btn sm" href="#/between/${encodeURIComponent(x.c)}?from=${esc(x.date)}&to=${esc(x.date)}">פתח את החשבון לטיפול</a></div></div>`).join('')}
       ${PD.map(d => `<div class="dc-p" data-dv="${esc(d.id)}"><div><b>${esc(d.c)}</b> · מכשיר חדש ממתין לאישור: ${esc(d.label || '')} · משתמש ${esc(d.username || '')} · ${when(d.created)}</div><div></div>
         <div class="dc-x"><button class="btn sm" data-dc-dv="${esc(d.id)}">אשר מכשיר</button><button class="btn sm ghost" data-dc-dvno="${esc(d.id)}">חסום</button><a class="btn sm ghost" href="#/devices">מכשירים וכניסות</a></div></div>`).join('')}</div>
     ${D.rows.map(r => `<div class="card dc-c" data-dc-c="${esc(r.c)}"><h2>${esc(r.c)}</h2><div class="bal" title="נותר למסור עכשיו">${money(r.toHand)}</div>
-      <div class="m"><span>מתוכנן <b>${money(r.due)}</b> · ${r.n} לקוחות</span><span>נאסף <b>${money(r.got)}</b></span><span>נותר לאסוף <b>${money(r.left)}</b></span><span>הוצאות <b>${money(r.exp)}</b>${r.xpend ? ` (+${money(r.xpend)} ממתינות)` : ''}</span><span>קיבלתי <b>${money(r.hand)}</b>${r.hpend ? ` (+${money(r.hpend)} ממתינות)` : ''}</span><span>יתרה בסוף ${dmy(date)} <b>${money(r.bal)}</b></span></div>
-      <div class="acts">${D.work ? `<a class="btn ghost" href="#/acc/${esc(D.work)}?c=${encodeURIComponent(r.c)}">פתח דף גבייה</a>` : '<button class="btn ghost" disabled>אין דף גבייה לתאריך</button>'}<a class="btn" href="#/between/${encodeURIComponent(r.c)}?from=${esc(date)}&to=${esc(date)}">החשבון בינינו</a></div></div>`).join('') || '<div class="empty">אין גובים עם פעילות בתאריך הזה</div>'}
+      <div class="m"><span>מתוכנן <b>${money(r.due)}</b> · ${r.n} לקוחות</span><span>נאסף <b>${money(r.got)}</b></span><span>נותר לאסוף <b>${money(r.left)}</b></span><span>הוצאות <b>${money(r.exp)}</b>${r.xpend ? ` (+${money(r.xpend)} ממתינות)` : ''}</span><span>קיבלתי <b>${money(r.hand)}</b>${r.hpend ? ` (+${money(r.hpend)} ממתינות)` : ''}</span><span>יתרה בסוף ${dmy(date)} <b>${money(r.bal)}</b></span>${r.corr ? `<span style="color:var(--neg,#B42318)">${r.corr} בקשות תיקון פתוחות</span>` : ''}</div>
+      ${r.close && r.close.status === 'closed' ? `<div class="dc-cl ${r.close.changes.length ? 'w' : ''}" data-dc-closed="${esc(r.c)}">✓ היום נסגר · ${esc(r.close.by || '')} ${when(r.close.at).split(' ').pop()}${r.close.changes.length ? ` · <b>שונה אחרי הסגירה:</b> ${r.close.changes.map(c => esc(c.l)).join(', ')}` : ''}</div>`
+        : r.blockers.length ? `<div class="dc-cl b small">לפני סגירת היום: ${r.blockers.map(esc).join(' · ')}</div>` : ''}
+      <div class="acts">${D.work ? `<a class="btn ghost" href="#/acc/${esc(D.work)}?c=${encodeURIComponent(r.c)}">פתח דף גבייה</a>` : '<button class="btn ghost" disabled>אין דף גבייה לתאריך</button>'}<a class="btn" href="#/between/${encodeURIComponent(r.c)}?from=${esc(date)}&to=${esc(date)}">החשבון בינינו</a>${!(r.close && r.close.status === 'closed') ? `<button class="btn ghost" data-dc-close="${esc(r.c)}" ${r.blockers.length ? 'disabled title="יש דברים שממתינים לאישור"' : ''}>סגירת היום</button>` : ''}</div></div>`).join('') || '<div class="empty">אין גובים עם פעילות בתאריך הזה</div>'}
+    ${D.rows.length ? `<div class="card" id="dc-closeall"><div class="row sp"><div><b>סגירת היום ${dmy(date)}</b><div class="small muted">${openRows.length ? `${D.rows.length - openRows.length} מתוך ${D.rows.length} גובים נסגרו.${openRows.length - readyRows.length ? ` ${openRows.length - readyRows.length} עוד לא מוכנים — יש דברים שממתינים לאישור.` : ''}` : 'כל הגובים נסגרו ✓'}</div></div>
+      ${readyRows.length ? `<button class="btn" id="dc-close-all">סגור את היום ל-${readyRows.length} גובים</button>` : ''}</div></div>` : ''}
     <div class="card"><details><summary>הגדרות החשבון: תאריך התחלה ויתרות פתיחה</summary>
       <p class="small muted">החשבון מתחיל ב-<b>${dmy(D.start)}</b>. גביות, הוצאות ומסירות מלפני התאריך הזה לא נספרות. יתרת פתיחה = כסף שהיה אצל הגובה ביום ההתחלה ועוד לא נמסר.</p>
       <div class="row"><label class="field">תאריך התחלה<input class="in" type="date" id="dc-start" value="${esc(D.start)}" max="${esc(D.today)}"></label><button class="btn sm ghost" id="dc-start-s">שמור תאריך</button></div>
@@ -55,6 +63,14 @@ async function renderDaily(view, args, q) {
     $$('[data-dc-no]', view).forEach(b => b.onclick = () => { const note = prompt('סיבה (לא חובה) — הגובה יראה אותה'); if (note === null) return; act(b, `/api/between/handover/${encodeURIComponent(b.dataset.dcNo)}/decide`, { approve: false, note }, 'הדיווח סומן ״לא התקבל״'); });
     $$('[data-dc-dv]', view).forEach(b => b.onclick = () => act(b, `/api/devices/${encodeURIComponent(b.dataset.dcDv)}/decide`, { approve: true }, 'המכשיר אושר — הגובה נכנס'));
     $$('[data-dc-dvno]', view).forEach(b => b.onclick = () => { if (confirm('לחסום את המכשיר? הגובה לא יוכל להיכנס ממנו')) act(b, `/api/devices/${encodeURIComponent(b.dataset.dcDvno)}/decide`, { approve: false }, 'המכשיר נחסם'); });
+    $$('[data-dc-close]', view).forEach(b => b.onclick = () => { if (confirm(`לסגור את ${dmy(date)} ל${b.dataset.dcClose}? אחרי הסגירה אי אפשר לרשום עוד מסירה ליום הזה.`)) act(b, '/api/between/close', { c: b.dataset.dcClose, date }, 'היום נסגר ל' + b.dataset.dcClose); });
+    const ca = $('#dc-close-all', view);
+    if (ca) ca.onclick = async () => {
+      if (!confirm(`לסגור את ${dmy(date)} ל-${readyRows.length} גובים?`)) return;
+      ca.disabled = true;
+      try { const r = await save('POST', '/api/between/close-all', { date, cs: readyRows.map(x => x.c), opId: uid() }, { queue: false }); toast(`נסגר ל-${r.closed.length} גובים` + (r.skipped.length ? ` · ${r.skipped.length} לא נסגרו` : '')); draw(); }
+      catch (e) { ca.disabled = false; toast(e.message); }
+    };
     $$('[data-dc-seen]', view).forEach(b => b.onclick = () => act(b, `/api/cev/${b.dataset.dcSeen}/seen`, {}, 'ההוצאה אושרה'));
     $('#dc-start-s', view).onclick = (e) => act(e.target, '/api/between/config', { start: $('#dc-start', view).value }, 'תאריך ההתחלה נשמר');
     $$('[data-open-s]', view).forEach(b => b.onclick = () => act(b, '/api/between/config', { c: b.dataset.openS, open: view.querySelector(`[data-open="${CSS.escape(b.dataset.openS)}"]`).value }, 'יתרת הפתיחה נשמרה'));
@@ -73,13 +89,16 @@ async function renderBetween(view, args, q) {
   const draw = async () => {
     let A; try { A = await get(`/api/between/account?c=${encodeURIComponent(c)}${from ? '&from=' + from : ''}${to ? '&to=' + to : ''}`); } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     const y = window.scrollY;
-    view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow"><a href="#/daily-coll" style="color:inherit">ניהול גבייה יומית</a></div><h1>החשבון בינינו · ${esc(A.c)}</h1></div></div>${betweenHTML(A, { manager: true, form: true })}`;
+    view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow"><a href="#/daily-coll" style="color:inherit">ניהול גבייה יומית</a></div><h1>החשבון בינינו · ${esc(A.c)}</h1></div></div>${betweenHTML(A, { manager: true, form: true, owner: App.me?.role === 'owner' })}`;
     window.scrollTo(0, y);
     bindBetween(view, A, {
       load: (f, t) => { from = f; to = t; history.replaceState(null, '', `#/between/${encodeURIComponent(c)}?from=${f}&to=${t}`); draw(); },
       report: async (a, note, opId) => { await save('POST', '/api/between/handover', { c: A.c, a, note, opId }, { queue: false, label: 'קבלת כסף' }); toast('נרשם שקיבלת ' + a.toLocaleString('he-IL') + ' ₪'); draw(); },
       decide: async (id, approve) => { const note = approve ? '' : prompt('סיבה (לא חובה) — הגובה יראה אותה'); if (note === null) return draw(); await save('POST', `/api/between/handover/${encodeURIComponent(id)}/decide`, { approve, note, opId: uid() }, { queue: false }); toast(approve ? 'אושר — היתרה עודכנה' : 'סומן ״לא התקבל״'); draw(); },
       expPaid: async (key, date, byManager) => { await save('POST', '/api/between/expense-paid', { key, date, byManager, opId: uid() }, { queue: false }); toast(byManager ? 'ההוצאה סומנה ״שילמתי אני״ — לא מנוכה מהגובה' : 'ההוצאה מנוכה מכספי הגבייה'); draw(); },
+      close: async (date) => { if (!confirm(`לסגור את ${dmy(date)} ל${A.c}? אחרי הסגירה אי אפשר לרשום עוד מסירה ליום הזה.`)) throw new Error('בוטל'); await save('POST', '/api/between/close', { c: A.c, date, opId: uid() }, { queue: false }); toast('היום נסגר'); draw(); },
+      reopen: async (date, note) => { await save('POST', '/api/between/reopen', { c: A.c, date, note, opId: uid() }, { queue: false }); toast('היום נפתח מחדש'); draw(); },
+      cdecide: async (id, done, note) => { await save('POST', `/api/between/correction/${encodeURIComponent(id)}/decide`, { done, note, opId: uid() }, { queue: false }); toast(done ? 'סומן ״טופל״' : 'הבקשה נדחתה'); draw(); },
     });
   };
   await draw();
@@ -93,10 +112,11 @@ async function renderMine(view) {
   let from = '', to = '';
   const draw = async () => {
     const A = await get(`/api/between/account${from ? `?from=${from}&to=${to}` : ''}`);
-    view.innerHTML = `<div class="band"><div class="grow"><h1>החשבון בינינו</h1></div></div>${betweenHTML(A, { form: true })}`;
+    view.innerHTML = `<div class="band"><div class="grow"><h1>החשבון בינינו</h1></div></div>${betweenHTML(A, { form: true, fix: true })}`;
     bindBetween(view, A, {
       load: (f, t) => { from = f; to = t; draw(); },
       report: async (a, note, opId) => { await save('POST', '/api/between/handover', { a, note, opId }, { queue: false, label: 'דיווח מסירה' }); toast('הדיווח נשלח למנהל'); draw(); },
+      correct: async (ref, want, note, opId) => { await save('POST', '/api/between/correction', { ref, want, note, opId }, { queue: false, label: 'בקשת תיקון' }); toast('הבקשה נשלחה למשרד'); draw(); },
     });
   };
   await draw();

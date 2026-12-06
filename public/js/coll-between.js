@@ -30,10 +30,11 @@ if (tok) {
     const box = ov.querySelector('#cb-body');
     try {
       const A = await api('GET', base + '/between' + (from ? `?from=${from}&to=${to}` : ''));
-      box.innerHTML = betweenHTML(A, { form: true });
+      box.innerHTML = betweenHTML(A, { form: true, fix: true });
       bindBetween(box, A, {
         load: (f, t) => { from = f; to = t; draw(); },
         report: async (a, note, opId) => { await api('POST', base + '/handover', { a, note, opId }); draw(); },
+        correct: async (ref, want, note, opId) => { await api('POST', base + '/correction', { ref, want, note, opId }); draw(); },
       });
     } catch (e) { box.innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
   };

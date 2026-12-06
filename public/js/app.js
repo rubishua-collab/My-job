@@ -132,11 +132,14 @@ async function renderLogin(view) {
   view.innerHTML = `<div class="login"><div class="card"><div class="row" style="margin-bottom:14px"><div class="seal">₪</div><div><div class="muted small">ברוכים הבאים</div><h1 style="font-size:22px">יומן חשבון בוקר</h1></div></div>
   <form id="lf" class="grid" style="grid-template-columns:1fr"><label class="f">שם משתמש<input class="in" name="u" autocomplete="username" autocapitalize="off" required></label>
   <label class="f">סיסמה<input class="in" name="p" type="password" autocomplete="current-password" required></label>
+  <label class="f" id="l2" hidden>קוד אימות מהאפליקציה (6 ספרות) או קוד גיבוי<input class="in" name="c" inputmode="numeric" autocomplete="one-time-code" dir="ltr" maxlength="11"></label>
   <div id="lerr"></div><button class="btn xl">כניסה</button></form></div></div>`;
   $('#lf').onsubmit = async (e) => {
     e.preventDefault(); const f = e.target;
-    try { const r = await save('POST', '/api/login', { username: f.u.value, password: f.p.value }, { queue: false }); App.me = null; location.hash = '#/today'; }
+    try { const r = await save('POST', '/api/login', { username: f.u.value, password: f.p.value, ...(f.c.value.trim() ? { code: f.c.value.trim() } : {}) }, { queue: false }); App.me = null; location.hash = '#/today'; }
     catch (er) {
+      // קוד אימות (אבטחת כניסה): הסיסמה נכונה — מבקשים את הקוד מהאפליקציה
+      if (er.need2fa) { const l2 = $('#l2'); const first = l2.hidden; l2.hidden = false; f.c.required = true; if (first) { $('#lerr').innerHTML = `<div class="note">${esc(er.message)}</div>`; f.c.value = ''; } else $('#lerr').innerHTML = `<div class="note err">${esc(er.message)}</div>`; f.c.focus(); return; }
       // גובה ממכשיר חדש: המכשיר ממתין לאישור המנהל (מכשירים וכניסות) — אחרי האישור נכנסים אוטומטית
       if (er.pending) { const { waitApproval, caStyle } = await import('./cauth.js'); caStyle(); waitApproval(f.closest('.card'), { username: f.u.value.trim().toLowerCase(), onApproved: () => { App.me = null; location.hash = '#/today'; location.reload(); } }); return; }
       $('#lerr').innerHTML = `<div class="note err">${esc(er.message)}</div>`;
