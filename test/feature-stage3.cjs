@@ -122,15 +122,14 @@ const totp = (sec, off = 0) => { const c = Buffer.alloc(8); c.writeBigUInt64BE(B
       const y = await req(cA, 'POST', '/api/between/correction/whatever/decide', { done: true }); assert.ok(y.s === 401 || y.s === 403);
     });
 
-    await step('אחרי ״בדקתי״ על גבייה: הגובה לא יכול לבטל / לשנות אותה (קישור + תוכנה); שורה שלא נבדקה — כרגיל', async () => {
+    await step('אחרי ״בדקתי״ על גבייה: הגובה לא יכול לבטל או להקטין (קישור + תוכנה); הגדלה מותרת; שורה שלא נבדקה — כרגיל', async () => {
       const k2 = keys['לקוח דמה 2'];
       const ev = (await api('GET', '/api/cev?work=' + W)).items.find(x => x.key === k2 && x.kind === 'mark' && !x.seen);
       assert.ok(ev, 'יש סימון לא נבדק'); await api('POST', `/api/cev/${ev.id}/seen`, {});
-      for (const o2 of ['unmark', 'over']) { const r = await op(cA, TA, { op: o2, key: k2, v: 999 }); assert.strictEqual(r.s, 409, o2); assert.ok(/המשרד כבר בדק/.test(r.j.error)); }
+      for (const [o2, v] of [['unmark'], ['partial', 100]]) { const r = await op(cA, TA, { op: o2, key: k2, v }); assert.strictEqual(r.s, 409, o2); assert.ok(/המשרד כבר בדק/.test(r.j.error)); }
       const E = (await req(cA, 'GET', '/api/public/coll/' + encodeURIComponent(TA))).j.entries;
       assert.strictEqual(E.find(e => e._k === k2).chk, 1); assert.ok(!E.find(e => e._k === keys['לקוח דמה 1']).chk, 'שורה 1 לא נבדקה');
       await pA.goto(BASE + '/coll.html?k=' + encodeURIComponent(TA)); await pA.waitForSelector(`.cp-row[data-k="${k2}"] .cp-chk`);
-      assert.strictEqual(await pA.locator(`.cp-row[data-k="${k2}"] [data-ep]`).count(), 0, 'אין ״נגבה חלקית״');
       await pA.evaluate((k) => document.querySelector(`.cp-row[data-k="${k}"] .cp-ck`).click(), k2); await sleep(400);
       assert.strictEqual(await pA.getAttribute(`.cp-row[data-k="${k2}"] .cp-ck`, 'aria-checked'), 'true', 'הסימון לא בוטל');
       await pA.locator(`.cp-row[data-k="${k2}"]`).scrollIntoViewIfNeeded(); await shot(pA, 's3-7-collector-locked');
@@ -138,6 +137,9 @@ const totp = (sec, off = 0) => { const c = Buffer.alloc(8); c.writeBigUInt64BE(B
       const cu = await b.newContext(); await req(cu, 'POST', '/api/login', { username: 'coll-a', password: 'Collector-pass-1' });
       assert.strictEqual((await req(cu, 'POST', `/api/accounts/${W}/mark`, { key: k2, s: '', opId: 'u1' })).s, 409, 'גובה מחובר לתוכנה'); await cu.close();
       assert.strictEqual((await req(octx, 'POST', `/api/accounts/${W}/mark`, { key: k2, s: 'נאסף', ga: 240, opId: 'm1' })).s, 200, 'המנהל כן יכול לתקן');
+      const ev2 = (await api('GET', '/api/cev?work=' + W)).items.find(x => x.key === k2 && !x.seen); if (ev2) await api('POST', `/api/cev/${ev2.id}/seen`, {});
+      const up = await op(cA, TA, { op: 'over', key: k2, v: 300 }); assert.strictEqual(up.s, 200, 'הגדלה (הלקוח השלים / שילם יותר) מותרת');
+      assert.ok((await api('GET', '/api/cev?work=' + W)).items.some(x => x.key === k2 && x.kind === 'over' && !x.seen), 'ההגדלה ממתינה ל״בדקתי״ חדש');
     });
 
     let SECRET = '', REC = [];

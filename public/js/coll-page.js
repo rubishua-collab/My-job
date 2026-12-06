@@ -59,8 +59,8 @@ function totals() {
   return { exp, got, left, xp, net: r2(got - xp), n: S.es.length, nGot: S.es.filter(e => e.s === GOT).length };
 }
 const gotOf = (e) => e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0;
-const LOCK = 'המשרד כבר בדק את הגבייה הזו — אי אפשר לשנות אותה מכאן. לשינוי: ״החשבון בינינו״ ← ״בקש תיקון״, או פנה למשרד.';
-const locked = (e) => !ALL && e && e.chk && e.s === GOT; // ״בדקתי״ של המשרד על הגבייה — שינוי רק בבקשת תיקון
+const LOCK = 'המשרד כבר בדק את הגבייה הזו — אי אפשר לבטל אותה או להקטין את הסכום מכאן. לשינוי: ״החשבון בינינו״ ← ״בקש תיקון״, או פנה למשרד.';
+const locked = (e) => !ALL && e && e.chk && e.s === GOT; // ״בדקתי״ של המשרד על הגבייה — ביטול / הקטנה רק בבקשת תיקון (הגדלה מותרת)
 function rowHTML(e) {
   const lk = locked(e);
   const got = e.s === GOT, part = got && e.ga != null && num(e.ga) < num(e.a), over = got && e.ga != null && num(e.ga) > num(e.a), ed = S.edit && S.edit.key === e._k ? S.edit : null, H = S.hist && S.hist.key === e._k ? S.hist : null;
@@ -86,13 +86,13 @@ function rowHTML(e) {
     <button type="button" class="cp-a" data-ea="${esc(e._k)}" aria-label="${ALL ? 'תיקון הסכום הצפוי או הנגבה של' : 'בקשה לשינוי הסכום של'} ${esc(e.n)}">${fmt(e.a)} ₪</button>
     ${part ? `<div class="cp-pl">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | נותר לגבייה ${fmt(r2(num(e.a) - num(e.ga)))} ₪</div>` : ''}
     ${over ? `<div class="cp-pl cp-over">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | שולם מעבר למתוכנן ${fmt(r2(num(e.ga) - num(e.a)))} ₪</div>` : ''}
-    ${lk ? `<div class="cp-pl cp-chk" role="status">✓ נבדק במשרד — לשינוי: ״החשבון בינינו״ ← ״בקש תיקון״</div>` : ''}
+    ${lk ? `<div class="cp-pl cp-chk" role="status">✓ נבדק במשרד — לביטול או להקטנת הסכום: ״החשבון בינינו״ ← ״בקש תיקון״</div>` : ''}
     ${e.cn ? `<div class="cp-cn" data-cn="${esc(e._k)}">📝 הערה מהמנהל: ${esc(e.cn)}</div>` : ''}
     ${e.dreq ? `<div class="cp-pl cp-req" role="status">ממתין לאישור מחיקה — השורה נשארת ברשימה עד החלטת המנהל</div>` : ''}
     ${!e.dreq && e.drej ? `<div class="cp-pl cp-rej" role="status">בקשת המחיקה נדחתה — השורה נשארת פעילה</div>` : ''}
     ${e.areq && !ALL ? `<div class="cp-pl cp-req">בקשה לשינוי סכום ל-${fmt(e.areq.a)} ₪ ממתינה לאישור המשרד</div>` : ''}
     ${ALL ? pendHTML(e) : ''}
-    <div class="cp-acts">${lk ? '' : `<button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eo="${esc(e._k)}">נגבה יותר</button>`}<button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button>${ALL ? `<button type="button" class="btn ghost sm" data-efull="${esc(e._k)}">ערוך גבייה</button>${gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר למחוק מהיום">מחק מהגבייה של היום</button>` : `<button type="button" class="btn ghost sm cp-delb" data-edd="${esc(e._k)}">מחק מהגבייה של היום</button>`}` : gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר לבקש מחיקה">בקש מחיקה מהיום</button>` : e.dreq ? '' : `<button type="button" class="btn ghost sm cp-delb" data-ed="${esc(e._k)}">בקש מחיקה מהיום</button>`}</div>
+    <div class="cp-acts"><button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eo="${esc(e._k)}">נגבה יותר</button><button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button>${ALL ? `<button type="button" class="btn ghost sm" data-efull="${esc(e._k)}">ערוך גבייה</button>${gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר למחוק מהיום">מחק מהגבייה של היום</button>` : `<button type="button" class="btn ghost sm cp-delb" data-edd="${esc(e._k)}">מחק מהגבייה של היום</button>`}` : gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר לבקש מחיקה">בקש מחיקה מהיום</button>` : e.dreq ? '' : `<button type="button" class="btn ghost sm cp-delb" data-ed="${esc(e._k)}">בקש מחיקה מהיום</button>`}</div>
     ${form}${ed && ed.err ? `<div class="cp-err">${esc(ed.err)}</div>` : ''}
     ${H ? `<div class="cp-hist">${H.items ? (H.items.length ? H.items.map(h => `<div><span class="num">${esc(h.hh)}</span> · ${esc(h.text)}${h.status === 'pending' ? ' <b>(ממתין לאישור)</b>' : h.status === 'approved' ? ' (אושר)' : h.status === 'rejected' ? ' (נדחה)' : ''}</div>`).join('') : '<div class="small">אין עדיין שינויים בשורה הזו</div>') : '<div class="small">טוען…</div>'}</div>` : ''}
   </div>`;

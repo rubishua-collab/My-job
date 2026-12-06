@@ -133,7 +133,10 @@ r.post('/api/accounts/:id/mark', (req, res, { user, params, body }) => once(body
   if (!can.finance(user)) need(collKey(cleanColl(e.c)) === collKey(user.collector_name), 'אפשר לסמן רק איסופים שלך');
   const before = { s: e.s || '', by: e.by || '', ga: e.ga ?? '', pmt: e.pmt || '', nt: e.nt || '' };
   const fin = can.finance(user), gOf = (x) => x.s === 'נאסף' ? (x.ga != null && x.ga !== '' ? r2(num(x.ga)) : r2(num(x.a))) : 0, g0 = gOf(e);
-  if (!fin && e.s === 'נאסף' && featureCtx.collLocked && featureCtx.collLocked(d.id, e)) throw err(409, featureCtx.collLockMsg); // גבייה שהמשרד בדק — רק בבקשת תיקון
+  if (!fin && e.s === 'נאסף' && featureCtx.collLocked && featureCtx.collLocked(d.id, e)) { // גבייה שהמשרד בדק: ביטול / הקטנה — רק בבקשת תיקון
+    const g1 = body.s === 'נאסף' ? (body.ga != null && body.ga !== '' ? r2(num(body.ga)) : r2(num(e.a))) : body.s === undefined ? g0 : 0;
+    if (g1 < g0) throw err(409, featureCtx.collLockMsg);
+  }
   if (!fin) body.by = ''; // גובה מחובר: ״אסף בפועל״ = הגובה עצמו (השורה שלו) — לא שם של מישהו אחר
   // מניעת דריסה שקטה (״איסוף כללי״): אם נשלח הסכום שנגבה כפי שהיה במסך, והוא השתנה בינתיים (למשל הגובה רשם גבייה חלקית) — לא שומרים
   if (body.base && body.base.g !== undefined) { const g0 = e.s === 'נאסף' ? (e.ga != null && e.ga !== '' ? r2(num(e.ga)) : r2(num(e.a))) : 0;
