@@ -18,7 +18,7 @@ async function raw(method, url, body, { timeout = 20000, rawBody = false } = {})
   let j = null; const ct = r.headers.get('content-type') || '';
   if (ct.includes('json')) { try { j = await r.json(); } catch { /* */ } }
   if (r.status === 401 && !url.endsWith('/api/login')) { location.hash = '#/login'; throw new ApiError('צריך להתחבר', 401); }
-  if (!r.ok) throw new ApiError((j && j.error) || 'שגיאה ' + r.status, r.status, { network: r.status >= 500 || r.status === 0, current: j && j.current, exists: j && j.exists, pending: j && j.pending, need2fa: j && j.need2fa });
+  if (!r.ok) throw new ApiError((j && j.error) || 'שגיאה ' + r.status, r.status, { network: r.status >= 500 || r.status === 0, current: j && j.current, exists: j && j.exists, ck: j && j.ck, pending: j && j.pending, need2fa: j && j.need2fa });
   return j;
 }
 

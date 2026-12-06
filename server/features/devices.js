@@ -7,6 +7,7 @@ import { cleanColl, collKey } from '../../public/js/calc.js';
 import { parseCookies } from '../http.js';
 import { sha256 } from '../db.js';
 import { createUser, hashPassword } from '../auth.js';
+import { normPhone, phoneProblem, fmtPhone } from '../../public/js/phone.js';
 
 const INVITE_H = 72;          // הזמנה תקפה 72 שעות
 const TICKET_H = 24;          // כניסה אוטומטית אחרי אישור המכשיר — עד 24 שעות מהבקשה
@@ -122,16 +123,47 @@ CREATE TABLE IF NOT EXISTS clog(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER
   const collUser = (ck) => db.prepare("SELECT * FROM users WHERE role='collector' AND disabled=0").all().find(u => collKey(u.collector_name || '') === ck) || null;
   const baseUrl = (req) => (process.env.PUBLIC_URL || '').replace(/\/$/, '') || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
 
-  r.post('/api/cinvites', (req, res, { user, body }) => {
-    need(can.finance(user), 'רק בעלים או מנהל יכולים להזמין גובה');
-    const c = cleanColl(body.c), ck = collKey(c); if (!ck) throw err(400, 'חסר שם גובה');
+  // קישור הרשמה אישי (״שלח הזמנה להרשמה״) — אותו מנגנון לכרטיס קיים ולגובה שנוסף עכשיו
+  const makeInvite = (req, user, c0) => {
+    const c = cleanColl(c0), ck = collKey(c); if (!ck) throw err(400, 'חסר שם גובה');
     const names = ctx.collAllNames ? ctx.collAllNames() : new Map();
     if (!names.has(ck) && !collUser(ck)) throw err(400, 'הגובה לא נמצא ברשימת הגובים');
     const tok = rnd(), id = 'ci' + rnd(8), exp = now() + INVITE_H * 36e5;
     db.prepare('INSERT INTO cinvites(id,token_hash,ck,c,by,at,expires) VALUES(?,?,?,?,?,?,?)').run(id, sha256(tok), ck, names.get(ck) || c, user.name, now(), exp);
     logAudit({ user, action: 'הזמנת גובה לכניסה אישית', item: names.get(ck) || c });
-    const ex = collUser(ck);
-    return { url: baseUrl(req) + '/join.html#' + tok, expires: exp, c: names.get(ck) || c, existing: ex ? ex.username : '' };
+    const ex = collUser(ck); ping(ck);
+    return { url: baseUrl(req) + '/join.html#' + tok, expires: exp, c: names.get(ck) || c, ck, existing: ex ? ex.username : '' };
+  };
+  r.post('/api/cinvites', (req, res, { user, body }) => {
+    need(can.finance(user), 'רק בעלים או מנהל יכולים להזמין גובה');
+    return makeInvite(req, user, body.c);
+  });
+
+  // ״＋ הוסף גובה חדש״ (מנהל בלבד): שם + טלפון → נשמר ברשימת הגובים הקיימת (settings/coll) עם המספר, ואם ביקשו — קישור הרשמה.
+  // מספר שכבר שייך לגובה (05… / ‎+972… / רווחים ומקפים — אותו מספר) או שם שכבר קיים: לא יוצרים כפילות, מחזירים את הכרטיס הקיים.
+  const SYS_NAMES = new Set(['—', 'ללא גובה']);
+  r.post('/api/collectors/create', (req, res, { user, body }) => {
+    need(can.finance(user), 'רק בעלים או מנהל יכולים להוסיף גובה');
+    const c = cleanColl(body.name), ck = collKey(c);
+    if (!ck || c.length > 40 || SYS_NAMES.has(c)) throw err(400, 'כתוב את שם הגובה');
+    const raw = String(body.phone || '').trim(), bad = phoneProblem(raw);
+    if (bad) throw err(400, bad === 'אין מספר טלפון' ? 'כתוב מספר נייד, למשל 050-1234567' : bad + ' — כתוב מספר נייד, למשל 050-1234567');
+    const ph = normPhone(raw);
+    const dup = (opId) => ctx.once(opId, user, () => {
+      const d = ctx.getDoc('settings', 'coll'), S = { ...(d && d.data || {}) }, phones = { ...(S.phones || {}) };
+      const names = ctx.collAllNames ? ctx.collAllNames() : new Map();
+      const byPhone = Object.entries(phones).find(([k, v]) => v && normPhone(v) === ph && (names.has(k) || collUser(k)));
+      if (byPhone) { const nm = names.get(byPhone[0]) || cleanColl(collUser(byPhone[0])?.collector_name || ''); const e = err(409, `המספר ${fmtPhone(ph)} כבר שייך לגובה ${nm}`); e.extra = { exists: nm, ck: byPhone[0], why: 'phone' }; throw e; }
+      if (names.has(ck) || collUser(ck)) { const nm = names.get(ck) || c; const e = err(409, `הגובה ${nm} כבר קיים ברשימה`); e.extra = { exists: nm, ck, why: 'name' }; throw e; }
+      phones[ck] = ph;
+      ctx.putDoc('settings', 'coll', { ...S, phones, coll: (S.coll || []).filter(x => collKey(x) !== ck).concat([c]), off: (S.off || []).filter(x => collKey(x) !== ck), del: (S.del || []).filter(x => collKey(x) !== ck), at: Date.now() }, { user, action: 'הוספת גובה', note: c + ' · ' + ph });
+      logAudit({ user, action: 'הוספת גובה חדש (מכשירים וכניסות)', col: 'settings', doc_id: 'coll', item: c, after: { phone: ph } });
+      return { ok: true, name: c, ck, phone: ph };
+    });
+    const out = dup(body.opId);
+    if (body.invite) { out.invite = makeInvite(req, user, out.name); }
+    ping(out.ck);
+    return out;
   });
 
   r.get('/api/public/cjoin/:tok', (req, res, { params }) => {
