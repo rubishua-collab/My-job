@@ -22,6 +22,7 @@ export async function register(ctx) {
     return m;
   };
   const isOff = (s, c) => (s.off || []).some(x => collKey(x) === collKey(c));
+  ctx.collAllNames = allNames; ctx.collIsOff = (c) => isOff(S(), c); // גם ל״מכשירים וכניסות״ (devices.js)
 
   // מספרי הוואטסאפ של הגובים (לשליחת הרשימה של הגובה ישירות אליו). נשמרים לפי השם המנורמל — אותו גובה בכל כתיב
   r.get('/api/collectors/phones', (req, res, { user }) => { need(can.finance(user)); return S().phones || {}; });

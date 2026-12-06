@@ -33,13 +33,20 @@ export function createUser({ username, name, role, collector_name, password }) {
 export const publicUser = (u) => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, roleName: ROLES[u.role], collector_name: u.collector_name, disabled: !!u.disabled });
 
 const SESSION_DAYS = 60;
-export function login(username, password, ua) {
+// בדיקת סיסמה בלבד (בלי פתיחת חיבור) — כדי שאפשר יהיה לבדוק את המכשיר של הגובה לפני שנפתח חיבור
+export function verifyLogin(username, password) {
   const u = db.prepare('SELECT * FROM users WHERE username=? AND disabled=0').get(String(username || '').trim().toLowerCase());
-  if (!u || !checkPassword(password, u.pass_hash)) return null;
+  return u && checkPassword(password, u.pass_hash) ? u : null;
+}
+export function startSession(u, ua) {
   const token = crypto.randomBytes(32).toString('base64url');
   db.prepare('INSERT INTO sessions(token_hash,user_id,created_at,expires_at,ua) VALUES(?,?,?,?,?)')
     .run(sha256(token), u.id, now(), now() + SESSION_DAYS * 864e5, String(ua || '').slice(0, 200));
   return { token, user: publicUser(u), maxAge: SESSION_DAYS * 86400 };
+}
+export function login(username, password, ua) {
+  const u = verifyLogin(username, password);
+  return u ? startSession(u, ua) : null;
 }
 export function sessionUser(token) {
   if (!token) return null;

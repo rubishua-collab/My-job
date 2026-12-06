@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bus, db, getDoc, listDocs, putDoc, deleteDoc, once, newId, now, logAudit, kvGet, kvSet, DATA_DIR, touchSaved } from './db.js';
 import { Router, parseCookies, readBody, send, serveStatic, SECURITY_HEADERS } from './http.js';
-import { login, logout, sessionUser, createUser, can, ROLES, hashPassword, publicUser } from './auth.js';
+import { login, verifyLogin, startSession, logout, sessionUser, createUser, can, ROLES, hashPassword, publicUser } from './auth.js';
 import { listAccounts, filterForUser, search, clientCard, today, loansView, knownCollectors, clientIndex, KIND_NAMES, accTimes } from './data.js';
 import { importBackup } from './importer.js';
 import { reconcile, metrics, dbCols, dbFiles } from './reconcile.js';
@@ -29,11 +29,16 @@ const attempts = new Map();
 r.post('/api/login', async (req, res, { body }) => {
   const ip = req.socket.remoteAddress; const a = attempts.get(ip) || { n: 0, t: 0 };
   if (a.n >= 8 && now() - a.t < 10 * 60e3) throw err(429, 'יותר מדי ניסיונות. נסה שוב בעוד כמה דקות');
-  const s = login(body.username, body.password, req.headers['user-agent']);
-  if (!s) { attempts.set(ip, { n: a.n + 1, t: now() }); throw err(401, 'שם משתמש או סיסמה שגויים'); }
+  const u = verifyLogin(body.username, body.password);
+  if (!u) { attempts.set(ip, { n: a.n + 1, t: now() }); throw err(401, 'שם משתמש או סיסמה שגויים'); }
   attempts.delete(ip);
+  // גובה: בדיקת המכשיר (devices.js) — מכשיר שלא אושר לא מקבל חיבור
+  const g = featureCtx.loginGate ? featureCtx.loginGate(u, req) : {};
+  const cookies = [].concat(g.cookies || []);
+  if (g.block) return send(res, g.status || 403, g.body, cookies.length ? { 'Set-Cookie': cookies } : {});
+  const s = startSession(u, req.headers['user-agent']);
   logAudit({ user: s.user, action: 'כניסה' });
-  send(res, 200, { user: s.user }, { 'Set-Cookie': `sid=${s.token}; HttpOnly; Path=/; Max-Age=${s.maxAge}; SameSite=Lax${SECURE ? '; Secure' : ''}` });
+  send(res, 200, { user: s.user }, { 'Set-Cookie': [`sid=${s.token}; HttpOnly; Path=/; Max-Age=${s.maxAge}; SameSite=Lax${SECURE ? '; Secure' : ''}`, ...cookies] });
 });
 r.post('/api/logout', (req, res, { token }) => { logout(token); send(res, 200, { ok: true }, { 'Set-Cookie': 'sid=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax' }); });
 r.get('/api/me', (req, res, { user }) => ({ user, can: { finance: can.finance(user), sensitive: can.sensitive(user), users: can.users(user), restore: can.restore(user), send: can.send(user), waConfig: can.waConfig(user) } }));
@@ -454,7 +459,8 @@ r.post('/api/docs/:col', (req, res, { user, params, body }) => { colRule(params.
 r.del('/api/docs/:col/:id', (req, res, { user, params }) => { colRule(params.col, 'write', user); need(user.role === 'owner', 'רק בעל התוכנה יכול למחוק'); deleteDoc(params.col, params.id, { user }); return { ok: true }; });
 
 // ---- טעינת יכולות נוספות מהתיקייה server/features ----
-export const featureCtx = { r, err, need, can, db, getDoc, listDocs, putDoc, deleteDoc, once, newId, now, logAudit, kvGet, kvSet, DATA_DIR, COLLECTIONS, wa, send, bus };
+const GUARDS = []; // בדיקות גישה נוספות לפני כל בקשה (devices.js: כניסת גובים)
+export const featureCtx = { guards: GUARDS, SECURE, startSession, r, err, need, can, db, getDoc, listDocs, putDoc, deleteDoc, once, newId, now, logAudit, kvGet, kvSet, DATA_DIR, COLLECTIONS, wa, send, bus };
 const FDIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'features');
 if (fs.existsSync(FDIR)) for (const f of fs.readdirSync(FDIR).filter(f => f.endsWith('.js')).sort()) {
   const m = await import(path.join(FDIR, f)); if (m.register) await m.register(featureCtx);
@@ -470,6 +476,7 @@ export const server = http.createServer(async (req, res) => {
       const m = r.match(req.method, url.pathname); if (!m) return send(res, 404, { error: 'לא נמצא' });
       const token = parseCookies(req).sid; const user = sessionUser(token);
       if (!user && !isPublic(url.pathname)) return send(res, 401, { error: 'צריך להתחבר' });
+      for (const g of GUARDS) { const o = g(req, url, user); if (o) return send(res, o.status || 401, o.body, o.headers || {}); }
       if (req.method !== 'GET' && !url.pathname.startsWith('/webhooks/')) {
         // הגנה מ-CSRF: בקשות שינוי רק מאותו מקור
         const origin = req.headers.origin; if (origin && new URL(origin).host !== req.headers.host) return send(res, 403, { error: 'מקור לא מורשה' });

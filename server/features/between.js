@@ -153,7 +153,7 @@ export async function register(ctx) {
     const ev = db.prepare("SELECT id, at, date, c, kind, text, after, key, work FROM cev WHERE (kind='exp' AND seen=0) OR (kind IN ('req','delreq','xreq','xdel') AND status='pending') ORDER BY id").all()
       .map(x => ({ id: x.id, at: x.at, date: x.date, c: x.c, kind: x.kind, text: x.text, a: (() => { try { return num(JSON.parse(x.after || '{}').a); } catch { return 0; } })(), key: x.key, work: x.work }));
     const works = listDocs('accounts').filter(x => !x.deleted && x.data.kind === 'work' && x.data.date === date).sort((p, q) => ((q.data.entries || []).length - (p.data.entries || []).length) || ((q.data.updatedAt || 0) - (p.data.updatedAt || 0)));
-    return { date, today: todayIL(), start: C.start, work: works[0] ? works[0].id : null, rows, T, pending: { handovers: handPend, expenses: ev.filter(x => x.kind === 'exp'), requests: ev.filter(x => x.kind !== 'exp') } };
+    return { date, today: todayIL(), start: C.start, work: works[0] ? works[0].id : null, rows, T, pending: { handovers: handPend, expenses: ev.filter(x => x.kind === 'exp'), requests: ev.filter(x => x.kind !== 'exp'), devices: ctx.devPending ? ctx.devPending() : [] } };
   });
   r.get('/api/between/account', (req, res, { user, q }) => {
     if (can.finance(user)) return account(q.get('c') || '', q.get('from'), q.get('to'));

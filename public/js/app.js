@@ -136,7 +136,11 @@ async function renderLogin(view) {
   $('#lf').onsubmit = async (e) => {
     e.preventDefault(); const f = e.target;
     try { const r = await save('POST', '/api/login', { username: f.u.value, password: f.p.value }, { queue: false }); App.me = null; location.hash = '#/today'; }
-    catch (er) { $('#lerr').innerHTML = `<div class="note err">${esc(er.message)}</div>`; }
+    catch (er) {
+      // גובה ממכשיר חדש: המכשיר ממתין לאישור המנהל (מכשירים וכניסות) — אחרי האישור נכנסים אוטומטית
+      if (er.pending) { const { waitApproval, caStyle } = await import('./cauth.js'); caStyle(); waitApproval(f.closest('.card'), { username: f.u.value.trim().toLowerCase(), onApproved: () => { App.me = null; location.hash = '#/today'; location.reload(); } }); return; }
+      $('#lerr').innerHTML = `<div class="note err">${esc(er.message)}</div>`;
+    }
   };
 }
 
