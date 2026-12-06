@@ -32,25 +32,25 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
   const { id: PID } = await api('POST', '/api/partners', { name: 'אבי', rp: 50, opId: 'pz' });
   const { id: NOV } = await api('POST', '/api/pmonths', { pid: PID, month: '2026-11', rows, file: 'nov.xlsx', opId: 'nov' });
   { const a = await api('GET', '/api/accounts/' + NOV); await api('PUT', '/api/accounts/' + NOV, { data: { ...strip(a), keren: 210082.34 }, baseVersion: a._version, opId: 'k' }); }
-  { const a = await api('GET', '/api/accounts/' + NOV); assert.strictEqual(a.finalKeren, 294375.65); assert.strictEqual(a.rp, 50); }
+  { const a = await api('GET', '/api/accounts/' + NOV); assert.strictEqual(a.finalKeren, 223639.03); /* תבנית הקו: 210,082.34 + 13,556.69 — החזרי הקרן לא נוספים */ assert.strictEqual(a.rp, 50); }
   const NAME = 'חשבון חודשי עם אבי - נובמבר 2026.pdf';
   const lastStage = () => p.evaluate(() => window.__stage[window.__stage.length - 1] || '');
   const sendWa = async (pg = p) => { await pg.waitForFunction(() => { const b = document.getElementById('pwa'); return b && !b.disabled; }, null, { timeout: 60000 }); await pg.click('#pwa'); };
   const checkDoc = async (h) => {
     const d = await p.evaluate((h) => { const el = document.createElement('div'); el.innerHTML = h.replace(/<\/(td|th|div|span|b|h2|h3)>/g, ' </$1>'); const t = el.textContent.replace(/\s+/g, ' ');
       return { n: el.querySelectorAll('table.pm-rows tbody tr').length, head: el.querySelector('.rhead').textContent.replace(/\s+/g, ' '), hl: el.querySelector('.pm-hl').textContent.replace(/\s+/g, ' '), t, cols: [...el.querySelectorAll('table.pm-rows thead th')].map(x => x.textContent.trim()) }; }, h);
-    assert.strictEqual(d.n, 79, 'שורות'); assert.deepStrictEqual(d.cols, ['#', 'לקוח', 'ריבית', 'קרן']);
+    assert.strictEqual(d.n, 79, 'שורות'); assert.deepStrictEqual(d.cols, ['#', 'לקוח', 'ריבית', 'החזר קרן']);
     assert.match(d.head, /חשבון חודשי עם אבי/); assert.match(d.head, /נובמבר 2026/);
-    assert.match(d.hl, /אבי/); assert.match(d.hl, /נובמבר 2026/); assert.match(d.hl, /294,375\.65/);
+    assert.match(d.hl, /אבי/); assert.match(d.hl, /נובמבר 2026/); assert.match(d.hl, /223,639\.03/);
     assert.match(d.t, /סה״כ \(79 שורות\) 27,113\.38 ₪ 70,736\.62 ₪/);
-    assert.match(d.t, /הופרש לקרן הקו \(50%\) 13,556\.69 ₪/); assert.match(d.t, /נותר לחלוקה — יתרת הריבית \(50%\) 13,556\.69 ₪/);
-    assert.match(d.t, /סה״כ סופי 294,375\.65 ₪/);
+    assert.match(d.t, /חלק הריבית שהופרש לקו \(50%\) 13,556\.69 ₪/); assert.match(d.t, /יתרת הריבית למשכורות \(50%\) 13,556\.69 ₪/);
+    assert.match(d.t, /קרן הקו בסוף החודש 223,639\.03 ₪/); assert.match(d.t, /החזרי קרן שנגבו מלקוחות: 70,736\.62/);
     return d;
   };
 
   await step('בלשונית השותף: ״שליחת PDF״ על הכרטיס ״נובמבר 2026״ ליד הסכום הסופי', async () => {
     await p.goto(URL + '/#/accounts'); await p.click('.chip[data-k="pmonth"]'); await p.waitForSelector('[data-pmacc="2026-11"] [data-pmpdf]');
-    const card = p.locator('[data-pmacc="2026-11"]'); assert.match(await card.innerText(), /294,375\.65/);
+    const card = p.locator('[data-pmacc="2026-11"]'); assert.match(await card.innerText(), /223,639\.03/);
     const bb = await card.locator('[data-pmpdf]').boundingBox(), fb = await card.locator('[data-pmfinal]').boundingBox(); assert.ok(bb && fb && Math.abs((bb.y + bb.height / 2) - (fb.y + fb.height / 2)) < 60, 'ליד הסכום');
   });
 
@@ -80,7 +80,7 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
     await p.click('[data-pmpdf-here]'); await sendWa(); await p.waitForFunction(() => window.__shared.length === 2, null, { timeout: 20000 });
     const a = await api('GET', '/api/accounts/' + NOV); assert.strictEqual(a.rp, 40);
     const t = await p.evaluate((h) => { const el = document.createElement('div'); el.innerHTML = h.replace(/<\/(td|th|div|span|b|h2|h3)>/g, ' </$1>'); return el.textContent.replace(/\s+/g, ' '); }, await lastStage());
-    assert.match(t, /הופרש לקרן הקו \(60%\) 16,268\.03 ₪/); assert.match(t, /יתרת הריבית \(40%\) 10,845\.35 ₪/);
+    assert.match(t, /חלק הריבית שהופרש לקו \(60%\) 16,268\.03 ₪/); assert.match(t, /יתרת הריבית למשכורות \(40%\) 10,845\.35 ₪/);
     await p.click('#sheet [data-close]');
     assert.strictEqual((await p.innerText('[data-pmpdf-here]')).trim(), 'שליחת PDF');
     // חזרה ל־50/50 ושמירה

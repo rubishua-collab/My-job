@@ -284,18 +284,22 @@ export function calcPLine(a, open, invest, ssDef){
   return {interest,principal,rp,lp,robi,line,courier,worker,workerIn,expenses,pay,growth,invest:inv,open:o,close,accBefore:r2(o-inv),accAfter:r2(close-inv),final:close,loans:a.loans||[],loansTotal:sum((a.loans||[]).map(l=>l.a))};
 }
 // השרשרת של שותף: החודשים לפי הסדר; כל חודש עם האחוז השמור שלו. firstOpen = קרן פתיחה שאושרה לחודש הראשון (אם יש)
-export function pLineChain(list, inv){
+export function pLineChain(list, inv0){
   const out=new Map(); let prev=null;
   const L=(list||[]).filter(a=>a&&a.month).slice().sort((x,y)=>x.month.localeCompare(y.month));
+  // שותף שעוד לא הוזנה לו השקעה מקורית: ה״קרן הקיימת״ של החודש הראשון משמשת כהשקעה (כמו בהמרה של חשבונות ישנים) — ומסומן כנתון חסר
+  let inv=inv0||{amount:0}; if(!(+inv.amount>0)&&L[0]&&r2(+L[0].keren||0)>0) inv={...inv,amount:r2(+L[0].keren||0),growth:inv.growth??0};
   L.forEach((a,i)=>{
     let open, needOpen=null;
     if(i===0){
-      const conf=inv.open&&inv.open.month===a.month?inv.open.amount:null;
-      open=conf!=null?conf:inv.amount;
+      // הגדרות השותף: השקעה מקורית + גידול שכבר הצטבר (growth). בלי growth (נתון ישן) — קרן פתיחה שאושרה ידנית, ואם אין — מבקשים אישור
+      const g=inv.growth!=null&&inv.growth!==''?r2(+inv.growth||0):null;
+      const conf=g!=null?r2((+inv.amount||0)+g):(inv.open&&inv.open.month===a.month?inv.open.amount:null);
+      open=conf!=null?conf:r2(+inv.amount||0);
       const legacy=r2(+a.keren||0);
-      if(conf==null&&legacy&&legacy!==r2(inv.amount)) needOpen={month:a.month,invest:r2(inv.amount),legacy};
+      if(conf==null&&legacy&&legacy!==r2(+inv.amount||0)) needOpen={month:a.month,invest:r2(+inv.amount||0),legacy};
     } else open=prev.close;
-    const c=calcPLine(a,open,inv.amount); c.needOpen=needOpen; c.first=i===0; out.set(a.id,c); prev=c;
+    const c=calcPLine(a,open,+inv.amount||0); c.needOpen=needOpen; c.first=i===0; out.set(a.id,c); prev=c;
   });
   return out;
 }

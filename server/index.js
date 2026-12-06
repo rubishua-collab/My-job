@@ -116,7 +116,7 @@ r.put('/api/accounts/:id', (req, res, { user, params, body }) => {
     keyed.updatedAt = now(); keyed.edits = (keyed.edits || 0) + 1;
     const out = putDoc('accounts', params.id, keyed, { user, baseVersion: body.baseVersion, note: body.note });
     if (keyed.kind === 'pmonth' && featureCtx.pmRecalc) featureCtx.pmRecalc(keyed.pid, user);
-    if (keyed.kind === 'pmonth' && featureCtx.pmSs && keyed.ss != null) featureCtx.pmSs(keyed.pid, keyed.ss, user); // יחס המשכורות נשמר גם כברירת מחדל לחודשים הבאים // החודשים שאחריו
+    // חודש שומר את האחוזים שלו בלבד — ברירת המחדל של השותף משתנה רק ב״הגדרות השותף״ // יחס המשכורות נשמר גם כברירת מחדל לחודשים הבאים // החודשים שאחריו
     return { id: params.id, version: out.version, times: accTimes(out, out.data) };
   });
 });

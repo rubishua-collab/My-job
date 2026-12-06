@@ -42,36 +42,36 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
   await step('״חשבון עם אבי · נובמבר 2026״: הסרגל מעל שורות הגבייה; 60% לקרן → 16,268.03 ₪ לקרן ו־10,845.35 ₪ יתרת ריבית, מיד', async () => {
     await p.goto(URL + '/#/acc/' + NOV); await p.waitForSelector('[data-pmbar]');
     assert.strictEqual((await p.innerText('#pm-title')).trim(), 'חשבון עם אבי · נובמבר 2026');
-    assert.ok(await p.evaluate(() => { const b = document.querySelector('[data-pmbar]'), h = [...document.querySelectorAll('.rep h3')].find(x => /ריבית שנגבתה/.test(x.textContent)); return b.compareDocumentPosition(h) & Node.DOMPosition_FOLLOWING || b.compareDocumentPosition(h) & 4; }), 'הסרגל מעל השורות');
+    assert.ok(await p.evaluate(() => { const b = document.querySelector('[data-pmbar]'), h = [...document.querySelectorAll('.rep h3')].find(x => /שורות הגבייה/.test(x.textContent)); return b.compareDocumentPosition(h) & Node.DOMPosition_FOLLOWING || b.compareDocumentPosition(h) & 4; }), 'הסרגל מעל השורות');
     assert.match(await p.innerText('[data-pmbar] [data-amt]'), /27,113\.38/);
     // גרירה: הסרגל על 40% יתרת ריבית = 60% לקרן
     await p.evaluate(() => { const r = document.querySelector('[data-pmbar] [data-rg]'); r.value = '40'; r.dispatchEvent(new Event('input', { bubbles: true })); });
     let v = await vals(); assert.strictEqual(v.l, '60'); assert.strictEqual(v.r, '40');
     assert.match(v.al, /16,268\.03/); assert.match(v.ar, /10,845\.35/);
     assert.match(await p.innerText('[data-m="line"]'), /16,268\.03/); assert.match(await p.innerText('[data-m="robi"]'), /10,845\.35/);
-    // קרן סופית: 6,000 קרן + 16,268.03 = 22,268.03 (נחשב מחדש מהשורות — לא מצטבר)
-    assert.match(await p.innerText('[data-amt-f]'), /22,268\.03/); assert.match(await p.innerText('[data-m="final"]'), /22,268\.03/);
+    // תבנית הקו: קרן הפתיחה (סגירת אוקטובר 750) + 16,268.03 לקו = 17,018.03 — החזרי הקרן לא נוספים (נחשב מחדש מהשורות — לא מצטבר)
+    assert.match(await p.innerText('[data-amt-f]'), /17,018\.03/); assert.match(await p.innerText('[data-m="close"]'), /17,018\.03/);
     // הקלדה בצד אחד — השני משלים ל־100%; חזרה ל־60 בהקלדה נותנת אותם סכומים (בלי ספירה כפולה)
     await p.fill('[data-pmbar] [data-in="l"]', '75'); v = await vals(); assert.strictEqual(v.r, '25');
-    await p.fill('[data-pmbar] [data-in="l"]', '60'); v = await vals(); assert.strictEqual(v.r, '40'); assert.match(v.al, /16,268\.03/); assert.match(await p.innerText('[data-m="final"]'), /22,268\.03/);
+    await p.fill('[data-pmbar] [data-in="l"]', '60'); v = await vals(); assert.strictEqual(v.r, '40'); assert.match(v.al, /16,268\.03/); assert.match(await p.innerText('[data-m="close"]'), /17,018\.03/);
     const a = await api('GET', '/api/accounts/' + NOV); assert.strictEqual(a.rp, 25, 'לפני ״שמור שינויים״ — לא נשמר');
   });
 
   await step('״שמור שינויים״ → נשמר; אחרי רענון ומההיסטוריה הסרגל על 60% / 40%', async () => {
     await p.click('#hsave'); await p.waitForFunction(() => /נשמר בשעה/.test(document.querySelector('[data-savest]')?.textContent || ''), null, { timeout: 10000 });
-    const a = await api('GET', '/api/accounts/' + NOV); assert.strictEqual(a.rp, 40); assert.strictEqual(a.finalKeren, 22268.03);
+    const a = await api('GET', '/api/accounts/' + NOV); assert.strictEqual(a.rp, 40); assert.strictEqual(a.finalKeren, 17018.03);
     await p.reload(); await p.waitForSelector('[data-pmbar]'); let v = await vals(); assert.deepStrictEqual([v.l, v.r, v.rg], ['60', '40', '40']); assert.match(v.al, /16,268\.03/);
     await p.goto(URL + '/#/accounts'); await p.click('.chip[data-k="pmonth"]'); await p.waitForSelector('#pm-hist .pm-row[data-month="2026-11"]');
-    assert.match(await p.innerText('#pm-hist .pm-row[data-month="2026-11"]'), /22,268\.03/);
+    assert.match(await p.innerText('#pm-hist .pm-row[data-month="2026-11"]'), /17,018\.03/);
     await p.click('#pm-hist .pm-row[data-month="2026-11"]'); await p.waitForSelector('[data-pmbar]'); v = await vals(); assert.deepStrictEqual([v.l, v.r], ['60', '40']);
   });
 
   await step('בעריכת החשבון השמור: אותו סרגל ליד סיכום הקרן; ״קרן סופית לפי הנתונים״ מתעדכנת מיד', async () => {
     await p.click('a[href$="?edit=1"]'); await p.waitForSelector('#ed-sum + [data-pmbar], .card [data-pmbar]');
-    let v = await vals(); assert.deepStrictEqual([v.l, v.r], ['60', '40']); assert.match(await p.innerText('#ed-final'), /22,268\.03/);
-    await p.fill('[data-pmbar] [data-in="l"]', '70'); // 70% לקרן: 18,979.37 → סופי 24,979.37
-    assert.match(await p.innerText('#ed-final'), /24,979\.37/); v = await vals(); assert.match(v.al, /18,979\.37/);
-    await p.fill('[data-pmbar] [data-in="l"]', '60'); assert.match(await p.innerText('#ed-final'), /22,268\.03/);
+    let v = await vals(); assert.deepStrictEqual([v.l, v.r], ['60', '40']); assert.match(await p.innerText('#ed-final'), /17,018\.03/);
+    await p.fill('[data-pmbar] [data-in="l"]', '70'); // 70% לקרן: 18,979.37 → סגירה 19,729.37
+    assert.match(await p.innerText('#ed-final'), /19,729\.37/); v = await vals(); assert.match(v.al, /18,979\.37/);
+    await p.fill('[data-pmbar] [data-in="l"]', '60'); assert.match(await p.innerText('#ed-final'), /17,018\.03/);
     await p.click('#ed-save'); await p.waitForURL(new RegExp('#/acc/' + NOV + '$'), { timeout: 15000 }); await p.waitForSelector('[data-pmbar]');
     v = await vals(); assert.deepStrictEqual([v.l, v.r], ['60', '40']);
   });
@@ -90,10 +90,10 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
     const row = db.prepare("SELECT data FROM docs WHERE col='accounts' AND id=?").get(OCT); const d = JSON.parse(row.data); delete d.rp; d.finalKeren = 777;
     db.prepare("UPDATE docs SET data=? WHERE col='accounts' AND id=?").run(JSON.stringify(d), OCT); db.close();
     await p.goto(URL + '/#/acc/' + OCT + '?edit=1'); await p.waitForSelector('[data-pmbar] [data-rpunk]');
-    assert.match(await p.innerText('#ed-final'), /הסיכום השמור: קרן סופית 777/);
+    assert.match(await p.innerText('#ed-final'), /הסיכום השמור: קרן הקו בסוף החודש 777/);
     const inp = p.locator('[data-l="rows"][data-k="i"]').first(); await inp.fill('1000'); await inp.dispatchEvent('change'); // שינוי = חישוב חדש
     await p.click('#ed-savestay'); await p.waitForSelector('#ed-err .note.err'); assert.match(await p.innerText('#ed-err'), /בחר יחס/);
-    await p.fill('[data-pmbar] [data-in="l"]', '80'); assert.strictEqual(await p.locator('[data-rpunk]').count(), 0); assert.match(await p.innerText('#ed-final'), /קרן סופית לפי הנתונים/);
+    await p.fill('[data-pmbar] [data-in="l"]', '80'); assert.strictEqual(await p.locator('[data-rpunk]').count(), 0); assert.match(await p.innerText('#ed-final'), /קרן הקו בסוף החודש לפי הנתונים/);
     await p.click('#ed-savestay'); await p.waitForFunction(() => /נשמר בשעה/.test(document.querySelector('[data-savest]')?.textContent || ''), null, { timeout: 10000 });
     const a = await api('GET', '/api/accounts/' + OCT); assert.strictEqual(a.rp, 20); assert.strictEqual(a.finalKeren, 800);
   });

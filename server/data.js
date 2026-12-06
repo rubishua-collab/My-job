@@ -9,6 +9,7 @@ const mine = (u, c) => collKey(cleanColl(c)) === collKey(u.collector_name);
 
 export function headline(a) {
   try {
+    if (a.kind === 'pmonth' && typeof a.finalKeren === 'number') { const c = calcMorning(a); return { label: 'קרן הקו בסוף החודש', value: a.finalKeren, extra: { interest: c.interest, principal: c.principal } }; } // מחושב בשרשרת החודשים של השותף
     if (a.kind === 'morning' || a.kind === 'pmonth') { const c = calcMorning(a); return { label: 'קרן סופית', value: c.final, extra: { interest: c.interest, principal: c.principal } }; }
     if (a.kind === 'collectors') { const c = calcCollectors(a.entries || []); return { label: 'נטו', value: c.totalNet, extra: { debts: c.totalDebts, exp: c.totalExp } }; }
     if (a.kind === 'split') { const c = calcSplit(a.records || []); return { label: 'סה״כ גובים', value: c.grand, extra: { all: c.all, count: (a.records || []).length } }; }

@@ -61,19 +61,19 @@ function plineHTML(acc){
     '<div class="rsub">חודש ההתחשבנות: <b>'+esc(mon)+'</b> · הופק: <span class="num">'+esc(made)+'</span></div></div></header>';
   h+='<div class="pm-hl"><div><span>השותף</span><b>'+esc(acc.partner||'')+'</b></div><div><span>חודש ההתחשבנות</span><b>'+esc(mon)+'</b></div><div class="fin"><span>קרן הקו בסוף החודש</span><b class="num">'+money(c.close)+'</b></div></div>';
   h+='<div class="pl-pays"><div><span>משכורת רובי</span><b class="num">'+money(c.pay.robiPay)+'</b></div><div><span>משכורת '+esc(pn)+'</span><b class="num">'+money(c.pay.partnerPay)+'</b></div></div>'+
-    '<div class="pl-paynote">סה״כ משכורות לשניהם — <b class="num">'+money(c.robi)+'</b>, שהם '+pctS(c.rp)+' מהריבית שנגבתה החודש.</div>';
+    '<div class="pl-paynote">סה״כ משכורות לשניהם — <b class="num">'+money(c.robi)+'</b>, שהם '+pctS(c.rp)+' מהריבית שנגבתה החודש. קרן הקו בסוף החודש: <b class="num">'+money(c.close)+'</b></div>';
   if(L.needOpen) h+='<div class="rnote"><b>קרן הפתיחה של '+esc(monthHeP(L.needOpen.month))+' טרם אושרה.</b> החישוב מוצג לפי ההשקעה המקורית.</div>';
   const R=[['השקעה מקורית',c.invest],['גידול מצטבר עד תחילת החודש',c.accBefore],['קרן הפתיחה של החודש',c.open,'hl'],['ריבית שנגבתה החודש',c.interest],
-    ['הופרש לקו ('+pctS(c.lp)+')',c.line],['יתרת הריבית לחלוקה ('+pctS(c.rp)+')',c.robi],
+    ['חלק הריבית שהופרש לקו ('+pctS(c.lp)+')',c.line],['יתרת הריבית למשכורות ('+pctS(c.rp)+')',c.robi],
     ['↳ משכורת רובי ('+pctS(c.pay.ss)+' מהיתרה)',c.pay.robiPay],['↳ משכורת '+pn+' ('+pctS(c.pay.ps)+' מהיתרה)',c.pay.partnerPay],
-    ['משלוחים — הוצאות העובד, נוכו מחלק הקו',-c.courier],...(c.worker?[c.workerIn?['שכר העובד — כלול בסכום המשלוחים, לא מנוכה שוב',c.worker]:['שכר העובד שנוכה מחלק הקו',-c.worker]]:[]),['גידול נטו בקרן החודש',c.growth,'hl'],
+    ['הוצאות הקו — עובד ומשלוחים, נוכו מחלק הקו בלבד',-c.expenses],['גידול נטו החודש',c.growth,'hl'],
     ['קרן הקו בסוף החודש',c.close,'final'],['גידול מצטבר מאז ההשקעה המקורית',c.accAfter]];
   h+=sec(1,'קרן הקו','<table class="rt slate"><thead><tr><th>פריט</th><th class="a">סכום</th></tr></thead><tbody>'+R.map(r=>'<tr class="'+(r[2]||'')+'"><td>'+esc(r[0])+'</td><td class="a">'+(r[1]==null?'—':money(r[1]))+'</td></tr>').join('')+'</tbody></table>'+
-    '<div class="rnote">הריבית מתחלקת קודם לפי הסרגל. המשלוחים הם הוצאות העובד, והם מנוכים מחלק הקו בלבד, פעם אחת. יתרת הריבית לחלוקה מתחלקת במלואה בין רובי ל'+esc(pn)+'.</div>');
+    '<div class="rnote">הריבית מתחלקת קודם לפי הסרגל. הוצאות העובד והמשלוחים מנוכים מחלק הקו בלבד, פעם אחת. יתרת הריבית לחלוקה מתחלקת במלואה בין רובי ל'+esc(pn)+'.</div>');
   h+=sec(2,'שורות הגבייה ('+rows.length+')','<table class="rt pm-rows"><thead><tr><th class="ix">#</th><th>לקוח</th><th class="a">ריבית</th><th class="a">החזר קרן</th></tr></thead><tbody>'+
     (rows.length?rows.map((r,i)=>'<tr><td class="ix">'+(i+1)+'</td><td>'+esc(r.n||'(ללא שם)')+'</td><td class="a">'+money(+r.i||0)+'</td><td class="a">'+money(+r.p||0)+'</td></tr>').join(''):'<tr class="none"><td colspan="4">אין שורות גבייה</td></tr>')+
     '</tbody><tfoot><tr class="tot"><td></td><td>סה״כ ('+rows.length+' שורות)</td><td class="a">'+money(c.interest)+'</td><td class="a">'+money(c.principal)+'</td></tr></tfoot></table>'+
-    '<div class="rnote">החזרי קרן שנגבו: <b class="num">'+money(c.principal)+'</b> — מוצגים לפירוט בלבד ואינם נוספים לקרן הקו.</div>');
+    '<div class="rnote">החזרי קרן שנגבו מלקוחות: <b class="num">'+money(c.principal)+'</b> — למעקב גבייה בלבד. לא נוספים להשקעה, לגידול, למשכורות או ליתרת הפתיחה של החודש הבא.</div>');
   if(c.loans.length) h+=sec(3,'הלוואות (לפירוט בלבד)','<table class="rt brown"><thead><tr><th class="ix">#</th><th>הלוואה</th><th class="a">סכום</th></tr></thead><tbody>'+
     c.loans.map((l,i)=>'<tr><td class="ix">'+(i+1)+'</td><td>'+esc(l.n||'(ללא שם)')+'</td><td class="a">'+money(l.a)+'</td></tr>').join('')+
     '</tbody><tfoot><tr class="tot"><td></td><td>סה״כ הלוואות</td><td class="a">'+money(c.loansTotal)+'</td></tr></tfoot></table>');
@@ -144,6 +144,7 @@ export function shareText(acc){
   const dl=isoLabel(acc.date);
   if(acc.kind==='work') return workText(acc);
   if(acc.kind==='split'){const sc=calcSplit(acc.records||[]);return 'פיצול '+dl+'\n'+sc.blocks.filter(b=>!b.special).map(b=>b.c+': '+fmt(b.total)+' ₪').join('\n')+'\nסה״כ: '+fmt(sc.grand)+' ₪';}
+  if(acc.kind==='pmonth'&&acc._line){const c=calcPLine(acc,acc._line.open,acc._line.inv,acc._line.ssDef);return 'חשבון חודשי עם '+(acc.partner||'השותף')+' · '+monthHeP(acc.month)+'\nמשכורת רובי: '+fmt(c.pay.robiPay)+' ₪\nמשכורת '+(acc.partner||'השותף')+': '+fmt(c.pay.partnerPay)+' ₪\nקרן הקו בסוף החודש: '+fmt(c.close)+' ₪';}
   if(acc.kind==='pmonth') return 'חשבון חודשי עם '+(acc.partner||'השותף')+' · '+monthHeP(acc.month)+'\nסה״כ סופי: '+fmt(calcMorning(acc).final)+' ₪';
   if(acc.kind==='morning') return 'חשבון בוקר '+dl+'\nסה״כ סופי: '+fmt(calcMorning(acc).final)+' ₪';
   const c=calcCollectors(acc.entries);
