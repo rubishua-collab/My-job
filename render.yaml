@@ -13,21 +13,10 @@ services:
     envVars:
       - key: DATA_DIR
         value: /data
-      - key: PUBLIC_URL
-        sync: false
       - key: OWNER_USERNAME
         sync: false
       - key: OWNER_PASSWORD
         sync: false
-      - key: WA_TOKEN
-        sync: false
-      - key: WA_PHONE_NUMBER_ID
-        sync: false
-      - key: WA_BUSINESS_ACCOUNT_ID
-        sync: false
-      - key: WA_APP_SECRET
-        sync: false
       - key: WA_VERIFY_TOKEN
         generateValue: true
-      - key: ANTHROPIC_API_KEY
-        sync: false
+# כתובת השרת נלקחת אוטומטית מ-Render (RENDER_EXTERNAL_URL). וואטסאפ ומפתח בינה מלאכותית — מוסיפים מאוחר יותר במסך Environment.
