@@ -30,9 +30,14 @@ export async function register(ctx) {
     const per = new Map();
     const add = (c, key, n, text, kind) => { const ck = collKey(c); if (!ck) return; if (!per.has(ck)) per.set(ck, { c, items: [] }); per.get(ck).items.push({ key, n: n || '', kind, text }); };
     const B = new Map((before.entries || []).filter(real).map(e => [e._k, e])), A = new Map((after.entries || []).filter(real).map(e => [e._k, e]));
+    // העברה של לקוח שנגבה חלקית: החלק שנגבה נשאר שורה ״נאסף״ חדשה אצל הגובה הקודם (אותה קבוצת dg) — הודעה אחת ברורה במקום ״הוסר״ + ״נוסף״
+    const newGot = [...A.values()].filter(x => !B.has(x._k) && x.dg && normStatus(x.s) === 'נאסף'), skip = new Set();
     for (const k of new Set([...B.keys(), ...A.keys()])) {
+      if (skip.has(k)) continue;
       const b = B.get(k), a = A.get(k), cb = b ? cleanColl(b.c) : '', ca = a ? cleanColl(a.c) : '', moved = b && a && collKey(cb) !== collKey(ca);
-      if (b && cb && (!a || moved)) add(cb, k, b.n, `האיסוף של ${b.n} הוסר מהדף שלך${moved ? ' (הועבר לגובה אחר)' : ''} — ${F(b.a)}${normTime(b.t) ? ', ' + normTime(b.t) : ''}.`, 'removed');
+      const kept = moved && a.dg ? newGot.find(x => x.dg === a.dg && collKey(cleanColl(x.c)) === collKey(cb)) : null;
+      if (kept) { skip.add(kept._k); add(cb, k, b.n, `היתרה של ${b.n} (${F(a.a)}) הועברה ל${ca}. ${F(gotOf(kept))} שגבית נשארים בחשבון שלך.`, 'removed'); }
+      else if (b && cb && (!a || moved)) add(cb, k, b.n, `האיסוף של ${b.n} הוסר מהדף שלך${moved ? ` (הועבר ל${ca || 'גובה אחר'})` : ''} — ${F(b.a)}${normTime(b.t) ? ', ' + normTime(b.t) : ''}.`, 'removed');
       if (a && ca && (!b || moved)) add(ca, k, a.n, `נוסף לך איסוף: ${a.n} — ${F(a.a)}${normTime(a.t) ? ', ' + normTime(a.t) : ''}.`, 'added');
       if (a && b && !moved && ca) {
         const parts = FIELDS.filter(([f]) => !same(f, b[f], a[f])).map(([f, nm, fmt]) => `${nm} ${['t', 'addr', 'nt', 'cn'].includes(f) ? 'השתנתה' : 'השתנה'} מ־${fmt(b[f])} ל־${fmt(a[f])}`);

@@ -215,6 +215,9 @@ r.post('/api/accounts/:id/assign', (req, res, { user, params, body }) => {
     const e = (d.data.entries || []).find(x => x && x._k === body.key); if (!e) throw err(404, 'השורה לא נמצאה (אולי נמחקה). רענן את המסך.');
     const c = cleanColl(body.c); if (!c || c === 'לשנות' || c === 'ללא גובה') throw err(400, 'בחר גובה מהרשימה');
     const before = cleanColl(e.c) || '';
+    // מהדף הכללי נשלח גם הגובה שהיה במסך (from): אם בינתיים השורה כבר שויכה למישהו אחר — לא מעבירים בשקט
+    if (body.from !== undefined && collKey(cleanColl(body.from)) !== collKey(before)) { const x = err(409, `${e.n} כבר משויך ל${before || 'ללא גובה'} (במסך שלך היה ${cleanColl(body.from) || 'ללא גובה'}). רענן ובדוק.`); x.current = { c: before }; throw x; }
+    if (body.from !== undefined && collKey(before) === collKey(c)) throw err(400, `${e.n} כבר אצל ${c}`);
     let added = null, note = (before || 'ללא גובה') + ' ← ' + c;
     const moving = before && collKey(before) !== collKey(c) && normStatus(e.s) === ST_GOT;
     const paid = moving ? r2(e.ga != null && e.ga !== '' ? num(e.ga) : num(e.a)) : 0, due = r2(num(e.a));

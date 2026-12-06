@@ -118,7 +118,7 @@ function rowHTML(e) {
     ${!e.dreq && e.drej ? `<div class="cp-pl cp-rej" role="status">בקשת המחיקה נדחתה — השורה נשארת פעילה</div>` : ''}
     ${e.areq && !ALL ? `<div class="cp-pl cp-req">בקשה לשינוי סכום ל-${fmt(e.areq.a)} ₪ ממתינה לאישור המשרד</div>` : ''}
     ${ALL ? pendHTML(e) : ''}
-    <div class="cp-acts"><button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eo="${esc(e._k)}">נגבה יותר</button><button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button>${ALL ? `<button type="button" class="btn ghost sm" data-efull="${esc(e._k)}">ערוך גבייה</button>${gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר למחוק מהיום">מחק מהגבייה של היום</button>` : `<button type="button" class="btn ghost sm cp-delb" data-edd="${esc(e._k)}">מחק מהגבייה של היום</button>`}` : gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר לבקש מחיקה">בקש מחיקה מהיום</button>` : e.dreq ? '' : `<button type="button" class="btn ghost sm cp-delb" data-ed="${esc(e._k)}">בקש מחיקה מהיום</button>`}</div>
+    <div class="cp-acts"><button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eo="${esc(e._k)}">נגבה יותר</button><button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button>${ALL ? `<button type="button" class="btn ghost sm" data-efull="${esc(e._k)}">ערוך גבייה</button>${S.mgr && openOf(e) > 0 ? `<button type="button" class="btn ghost sm" data-emv="${esc(e._k)}">העבר לגובה אחר</button>` : ''}${gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר למחוק מהיום">מחק מהגבייה של היום</button>` : `<button type="button" class="btn ghost sm cp-delb" data-edd="${esc(e._k)}">מחק מהגבייה של היום</button>`}` : gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר לבקש מחיקה">בקש מחיקה מהיום</button>` : e.dreq ? '' : `<button type="button" class="btn ghost sm cp-delb" data-ed="${esc(e._k)}">בקש מחיקה מהיום</button>`}</div>
     ${form}${ed && ed.err ? `<div class="cp-err">${esc(ed.err)}</div>` : ''}
     ${H ? `<div class="cp-hist">${H.items ? (H.items.length ? H.items.map(h => `<div><span class="num">${esc(h.hh)}</span> · ${esc(h.text)}${h.status === 'pending' ? ' <b>(ממתין לאישור)</b>' : h.status === 'approved' ? ' (אושר)' : h.status === 'rejected' ? ' (נדחה)' : ''}</div>`).join('') : '<div class="small">אין עדיין שינויים בשורה הזו</div>') : '<div class="small">טוען…</div>'}</div>` : ''}
   </div>`;
@@ -250,6 +250,48 @@ document.addEventListener('click', (ev) => {
   const sr = ev.target.closest('[data-sres]'); if (sr) { const e = ent(sr.dataset.sres); if (!e) return; S.hist = null; S.ssel = e._k; S.edit = { key: e._k, f: 'full', err: '' }; render();
     const row = document.querySelector('.cp-ssel'); if (row) row.scrollIntoView({ block: 'nearest' }); }
 });
+// ---- ״העבר לגובה אחר״ (מנהל, בדף הכללי): חלון קטן באותו דף. נשמר בפעולה אחת בשרת (/assign — אותה פעולה של ״שייך לגובה״ בתוכנה):
+// לקוח פתוח עובר כולו; לקוח שנגבה חלקית — מה שנגבה נשאר ״נאסף״ אצל הגובה הקודם, ורק היתרה עוברת. מזהה פעולה אחד לכל חלון = בלי כפילות.
+const openOf = (e) => Math.max(0, r2(num(e.a) - gotOf(e)));
+function mvHTML() {
+  const M = S.mv, e = M && ent(M.key); if (!e) return '';
+  const cur = cleanColl(e.c) || NOC, got = gotOf(e), left = openOf(e);
+  const L = (S.act || []).filter(c => collKey(c) !== collKey(cleanColl(e.c)));
+  return `<div class="cp-ov" id="cp-mv" role="dialog" aria-modal="true" aria-labelledby="cp-mv-h"><div class="cp-dlg">
+    <h2 id="cp-mv-h">העברה לגובה אחר</h2>
+    <dl class="cp-mvd"><dt>לקוח</dt><dd><b>${esc(e.n)}</b></dd><dt>יתרה לאיסוף</dt><dd><b class="num">${fmt(left)} ₪</b></dd><dt>גובה נוכחי</dt><dd>${esc(cur)}</dd></dl>
+    ${got > 0 ? `<div class="cp-pl">נגבו כבר <b class="num">${fmt(got)} ₪</b> אצל ${esc(cur)} — הם נשארים אצלו. רק היתרה <b class="num">${fmt(left)} ₪</b> עוברת.</div>` : ''}
+    <label class="small">גובה חדש<select class="in" id="cp-mv-c" ${M.busy ? 'disabled' : ''}><option value="">${S.act ? (L.length ? 'בחר גובה' : 'אין גובה פעיל אחר') : 'טוען את רשימת הגובים…'}</option>${L.map(c => `<option${collKey(c) === collKey(M.c) ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+    ${M.err ? `<div class="cp-err" role="alert">${esc(M.err)}</div>` : ''}
+    <div class="row"><button type="button" class="btn" data-mvok ${!M.c || M.busy ? 'disabled' : ''}>${M.busy ? 'מעביר…' : 'אשר העברה'}</button><button type="button" class="btn ghost" data-mvno ${M.busy ? 'disabled' : ''}>ביטול</button></div>
+  </div></div>`;
+}
+function mvOpen(key) {
+  const e = ent(key); if (!e) return;
+  S.edit = null; S.hist = null; S.mv = { key, from: cleanColl(e.c), c: '', op: uid(), busy: false, err: '' }; render();
+  if (!S.act) fetch('/api/collectors/all', { cache: 'no-store', credentials: 'same-origin' }).then(r => r.ok ? r.json() : []).then(L => { S.act = (Array.isArray(L) ? L : []).filter(x => x && x.active).map(x => cleanColl(x.name)).filter(Boolean); if (S.mv) render(); }).catch(() => { if (S.mv) { S.mv.err = 'אין חיבור — לא נטענה רשימת הגובים'; render(); } });
+}
+async function mvOk() {
+  const M = S.mv; if (!M || M.busy || !M.c) return;
+  if (S.q.some(o => o.key === M.key)) { M.err = 'יש פעולה על הלקוח הזה שממתינה לסנכרון — נסה שוב בעוד רגע'; return render(); }
+  M.busy = true; M.err = ''; render();
+  let r, j = {};
+  try { r = await fetch('/api/accounts/' + encodeURIComponent(WID) + '/assign', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: M.key, c: M.c, from: M.from, opId: M.op }) }); j = await r.json().catch(() => ({})); }
+  catch { M.busy = false; M.err = 'אין חיבור — ההעברה לא נשמרה. נסה שוב כשיש קליטה.'; return render(); }
+  if (!r.ok) { M.busy = false; M.err = j.error || 'ההעברה לא נשמרה'; if (r.status === 409) M.op = uid(); return render(); }
+  const n = (ent(M.key) || {}).n || '', from = M.from || NOC, to = M.c;
+  S.mv = null; await loadAll(true);
+  status('ok', `${n ? n + ' — ' : ''}הלקוח הועבר מ${from} ל${to}`); clearTimeout(mvOpen.t); mvOpen.t = setTimeout(() => status('', ''), 4000);
+}
+document.addEventListener('change', (ev) => { if (ev.target.id === 'cp-mv-c' && S.mv) { S.mv.c = ev.target.value; S.mv.err = ''; render(); } });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && S.mv && !S.mv.busy) { S.mv = null; render(); } });
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest && ev.target.closest('[data-emv]'); if (b) { mvOpen(b.dataset.emv); return; }
+  if (!S.mv) return;
+  if (ev.target.closest('[data-mvok]')) { mvOk(); return; }
+  if (ev.target.closest('[data-mvno]') || (ev.target.id === 'cp-mv' && !S.mv.busy)) { S.mv = null; render(); }
+});
+
 function renderAll() {
   const root = $('#cp'), T = totals(), y = window.scrollY;
   if (S.unpub) { root.innerHTML = `${backHTML()}<div class="cp-hd"><div class="cp-my">כל הגובים</div><h1>איסוף כללי</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))}</div></div>${homeHTML()}<div class="empty cp-empty cp-unpub">טרם פורסם דף גבייה להיום<br><span class="small">${esc(wday(S.date))} ${esc(dmy(S.date))}</span></div>`; return; }
@@ -266,7 +308,7 @@ function renderAll() {
     <div class="cp-sum cp-sum2"><div><span>סה״כ הוצאות</span><b id="cp-s-xp">${fmt(T.xp)} ₪</b></div><div class="g"><span>נטו למסירה</span><b id="cp-s-net">${fmt(T.net)} ₪</b></div></div>
     <div id="cp-groups" ${srch ? 'hidden' : ''}>${groups().map(B => `<section class="cp-blk" data-c="${esc(B.c)}"><div class="cp-bh"><h2>${esc(B.c)}</h2><span>${B.es.length} לקוחות · נאסף ${fmt(B.got)} ₪ מתוך ${fmt(B.exp)} ₪ · נשאר ${fmt(B.left)} ₪</span></div>
       <div class="cp-list">${B.es.map(rowHTML).join('') || '<div class="small muted">אין גביות</div>'}</div>${xpHTML(null, B)}</section>`).join('') || '<div class="empty cp-empty">אין עדיין גביות ברשימה של היום</div>'}</div>
-    <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ (לחיצה נוספת מבטלת). לחיצה על השעה — תיקון השעה. לחיצה על הסכום — תיקון הסכום הצפוי או הסכום שנגבה בפועל. כל עריכה נשמרת מיד ומופיעה אצל הגובה.</p>`;
+    <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ (לחיצה נוספת מבטלת). לחיצה על השעה — תיקון השעה. לחיצה על הסכום — תיקון הסכום הצפוי או הסכום שנגבה בפועל. כל עריכה נשמרת מיד ומופיעה אצל הגובה.</p>${mvHTML()}`;
   window.scrollTo(0, y);
   if (fid) { const i = document.getElementById(fid); if (i) { i.focus(); try { i.setSelectionRange(sel[0], sel[1]); } catch { /* */ } } }
   if (S.edit && !fid) { const i = $('#cp-in') || $('#cp-in-a') || $('#cp-in-n'); if (i) { i.focus({ preventScroll: true }); try { i.setSelectionRange(0, i.value.length); } catch { /* */ } } }
@@ -489,6 +531,8 @@ async function loadAll(silent) {
   if (r.status === 401 || r.status === 403) { S.state = 'err'; S.err = 'login'; return render(); }
   if (!r.ok || !a || a.kind !== 'work') { S.state = 'err'; S.err = (a && a.error) || 'רשימת האיסוף לא נמצאה'; return render(); }
   S.state = 'on'; S.c = 'איסוף כללי'; S.date = a.date;
+  // כפתורי מנהל (״העבר לגובה אחר״) — רק למנהל מחובר; השרת בודק שוב בכל פעולה
+  if (S.mgr === undefined) { S.mgr = false; fetch('/api/me', { cache: 'no-store', credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(j => { S.mgr = !!(j && j.can && j.can.finance); if (S.mgr) render(); }).catch(() => { S.mgr = undefined; }); }
   if (!S.colls.length) fetch('/api/collectors', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : []).then(L => { if (Array.isArray(L) && L.length) { S.colls = L.map(cleanColl).filter(Boolean); if (S.add || S.edit) render(); } }).catch(() => {});
   S.es = (a.entries || []).filter(e => e && (e.n || num(e.a))).map(e => ({ ...e, c: cleanColl(e.c), t: normTime(e.t) || '', s: normStatus(e.s) || '' }));
   S.x = (a.expenses || []).filter(x => x && (x.n || num(x.a))).map(x => ({ _k: x._k, n: x.n || '', a: r2(num(x.a)), t: x.t || '', c: cleanColl(x.c) }));
