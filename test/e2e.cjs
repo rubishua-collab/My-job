@@ -96,10 +96,9 @@ const step = async (name, fn) => { try { await fn(); results.push({ name, ok: tr
     await shot('03-iphone-select-filter');
     await p.click('#sendwa'); await p.waitForSelector('#wt');
     await p.selectOption('#wt', 'collection_reminder|he'); await p.waitForTimeout(600);
-    assert.ok(await p.locator('.note.warn', { hasText: 'דולגו' }).count(), 'צריך רשימת מספרים לתיקון');
+    assert.ok(await p.locator('.note.warn', { hasText: 'מספר חסר או לא תקין' }).count(), 'צריך רשימת מספרים לתיקון');
     assert.ok(await p.locator('.note.err', { hasText: 'אותו מספר' }).count(), 'מספר משותף צריך להיעצר');
     assert.ok(await p.locator('.pill', { hasText: '2 שורות אוחדו' }).count(), 'איחוד שורות של אותו לקוח');
-    await p.locator('details summary', { hasText: 'הצג את ההודעה' }).first().click();
     const prev = await p.locator('.preview').first().innerText(); assert.ok(/בדיקה/.test(prev) && /₪/.test(prev), 'תצוגה: ' + prev);
     await shot('04-iphone-preview');
     // הסכמה מתועדת

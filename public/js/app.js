@@ -290,7 +290,7 @@ async function renderClient(view, [key]) {
 const FILE_NAMES = { pdf: 'החוזה החתום (PDF)', sig: 'החתימה', id1: 'ת.ז. צד קדמי', id2: 'ת.ז. צד אחורי' };
 // מי אסף בפועל: שליח (by), הגובה עצמו (@), או — כשסומן ״נאסף״ בלי שליח — הגובה האחראי
 const collectedBy = (r) => r.by === '@' ? '<span>אסף: הגובה עצמו</span>' : r.by ? `<span>אסף בפועל: <b>${esc(r.by)}</b></span>` : (r.s === 'נאסף' && r.c && r.kind === 'work' ? `<span>אסף: ${esc(r.c)}</span>` : '');
-export const STATUS = { queued: ['ממתינה', ''], sending: ['בשליחה', 'acc'], sent: ['נשלחה', 'acc'], delivered: ['נמסרה', 'ok'], read: ['נקראה', 'ok'], failed: ['נכשלה', 'err'], unknown: ['לא ידוע', 'warn'], skipped: ['דולגה', 'warn'] };
+export const STATUS = { queued: ['ממתינה', ''], sending: ['בשליחה', 'acc'], sent: ['נשלחה', 'acc'], delivered: ['נמסרה', 'ok'], read: ['נקראה', 'ok'], failed: ['נכשלה', 'err'], unknown: ['לא ידוע', 'warn'], skipped: ['דולגה', 'warn'], held: ['נעצרה לפני שליחה', 'warn'] };
 export const statusPill = (s) => `<span class="pill ${STATUS[s]?.[1] || ''}">${STATUS[s]?.[0] || esc(s)}</span>`;
 
 // ---- עוד ----

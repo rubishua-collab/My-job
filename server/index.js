@@ -12,7 +12,7 @@ import { importBackup } from './importer.js';
 import { reconcile, metrics, dbCols, dbFiles } from './reconcile.js';
 import * as wa from './wa.js';
 import { calcMorning, prevMorning, normStatus, collKey, cleanColl, ST_GOT, r2, normName, normTime, normHard, num } from '../public/js/calc.js';
-import { normPhone } from '../public/js/phone.js';
+import { normPhone, phoneProblem } from '../public/js/phone.js';
 import { dayInfo } from './features/day-expense.js';
 import { attachNotes } from './split-notes.js';
 import { attachLoanReqs } from './features/loan-flow.js';
@@ -321,7 +321,7 @@ r.patch('/api/users/:id', (req, res, { user, params, body }) => {
 });
 
 // ---- וואטסאפ ----
-r.get('/api/wa/status', async (req, res, { user }) => { need(can.send(user)); return { ...(await wa.waStatus({ live: true })), requireOptIn: kvGet('wa_require_opt_in', true), maps: kvGet('wa_template_maps', {}), vars: wa.VARS }; });
+r.get('/api/wa/status', async (req, res, { user }) => { need(can.send(user)); return { ...(await wa.waStatus({ live: true })), sender: await wa.senderInfo(), requireOptIn: kvGet('wa_require_opt_in', true), maps: kvGet('wa_template_maps', {}), vars: wa.VARS }; });
 r.post('/api/wa/settings', (req, res, { user, body }) => { need(can.waConfig(user)); if (body.requireOptIn !== undefined) { kvSet('wa_require_opt_in', !!body.requireOptIn); logAudit({ user, action: 'הגדרת חובת הסכמה', note: String(!!body.requireOptIn) }); } return { ok: true }; });
 r.post('/api/wa/phone/register', async (req, res, { user, body }) => { need(can.waConfig(user)); const out = await wa.registerPhone(body.pin); logAudit({ user, action: 'רישום המספר העסקי בוואטסאפ' }); return out; });
 r.post('/api/wa/webhooks/subscribe', async (req, res, { user }) => { need(can.waConfig(user)); const out = await wa.subscribeWebhooks(); logAudit({ user, action: 'רישום לדיווחי וואטסאפ', note: out.fields.join(',') }); return out; });
@@ -329,31 +329,58 @@ r.get('/api/wa/webhooks', async (req, res, { user }) => { need(can.send(user)); 
 r.post('/api/wa/templates/sync', async (req, res, { user }) => { need(can.send(user)); return { count: await wa.syncTemplates() }; });
 r.post('/api/wa/templates', async (req, res, { user, body }) => { need(can.waConfig(user)); return wa.submitTemplate({ ...body, user }); });
 r.post('/api/wa/templates/map', (req, res, { user, body }) => { need(can.waConfig(user)); wa.setTemplateOrder(body.name, body.language, body.order || []); return { ok: true }; });
-r.post('/api/wa/prepare', (req, res, { user, body }) => {
+// המספר השולח בפועל (נבדק מול Meta) — מוצג ליד כפתור השליחה
+r.get('/api/wa/sender', async (req, res, { user, q }) => { need(can.send(user)); return wa.senderInfo({ fresh: q.get('fresh') === '1' }); });
+r.post('/api/wa/sender/expected', (req, res, { user, body }) => { need(can.waConfig(user)); return { expected: wa.setExpectedSender(body.phone, user) }; });
+// תיקון מספר ליד שם הלקוח במסך השליחה: נשמר לפי שם הלקוח ומשמש בכל שליחה הבאה (לא משנה שום שורה כספית)
+r.post('/api/wa/phone-fix', (req, res, { user, body }) => {
   need(can.send(user));
+  const name = normName(body.name); if (!name) throw err(400, 'חסר שם לקוח');
+  const raw = String(body.phone || '').trim(); const prob = phoneProblem(raw); if (prob) throw err(400, prob + ' — כתוב נייד, למשל 054-1234567 או ‎+972541234567');
+  const map = kvGet('wa_phone_fix', {}); map[name] = normPhone(raw); kvSet('wa_phone_fix', map);
+  logAudit({ user, action: 'תיקון טלפון לשליחת וואטסאפ', item: body.name, note: normPhone(raw) });
+  return { ok: true, phone: normPhone(raw) };
+});
+// נמענים: נוסח חופשי (text) — רק ללקוחות שחלון השירות שלהם פתוח; השאר מסומנים מראש ״דורש תבנית מאושרת״
+function recipientsFor(body) {
   const out = wa.buildRecipients({ items: resolvePhones(body.items), merge: body.merge !== false, phoneIndex: phoneNames() });
-  const t = body.template ? db.prepare('SELECT * FROM wa_templates WHERE name=? AND language=?').get(body.template, body.language || 'he') : null;
+  if (body.text != null) { const win = wa.openWindows(); out.recipients.forEach(x => { x.window = win.has(x.phone); x.preview = wa.renderText(body.text, x.vars); }); }
+  return out;
+}
+r.post('/api/wa/prepare', async (req, res, { user, body }) => {
+  need(can.send(user));
+  const out = recipientsFor(body);
+  const t = body.text == null && body.template ? db.prepare('SELECT * FROM wa_templates WHERE name=? AND language=?').get(body.template, body.language || 'he') : null;
   if (t) { const order = wa.templateOrder(t.name, t.language); out.recipients.forEach(x => { x.preview = wa.renderBody(t.body, order, x.vars); }); out.template = { ...t, order }; }
+  if (body.sender) out.sender = await wa.senderInfo();
   return out;
 });
 function phoneNames() { const I = clientIndex(); return I.byPhone; }
 // שורות בלי טלפון (חשבון בוקר / חשבון גובים): המספר נלקח מהיסטוריית הלקוח רק אם יש לו מספר אחד בלבד
 function resolvePhones(items) {
   const I = clientIndex();
+  const fix = kvGet('wa_phone_fix', {});
   return (items || []).slice(0, 2000).map(it => {
+    const f = fix[normName(it.name)];
+    if (f && phoneProblem(it.phone)) return { ...it, phone: f, fixed: true }; // מספר שתוקן במסך השליחה
     if (String(it.phone || '').trim()) return it;
     const c = I.byName.get(normName(it.name));
     if (c && c.phones.size === 1) return { ...it, phone: [...c.phones][0], resolved: true };
     return { ...it, phone: '', reasonHint: c && c.phones.size > 1 ? 'ללקוח יש כמה מספרים בהיסטוריה' : '' };
   });
 }
-r.post('/api/wa/batches', (req, res, { user, body }) => {
+r.post('/api/wa/batches', async (req, res, { user, body }) => {
   need(can.send(user));
-  const prep = wa.buildRecipients({ items: resolvePhones(body.items), merge: body.merge !== false, phoneIndex: phoneNames() });
+  if (body.batchId && db.prepare('SELECT 1 FROM wa_batches WHERE id=?').get(String(body.batchId))) return { id: body.batchId, existing: true }; // לחיצה כפולה / ניסיון חוזר
+  // בדיקה מראש — לפני שנוצר משלוח: אם המספר השולח הוא מספר בדיקה / לא מחובר / שונה מהמוגדר, עוצרים עם הסבר אחד
+  const sender = await wa.senderInfo({ fresh: true });
+  if (!sender.ok) { const e = err(409, sender.problems[0]?.text || 'המספר השולח לא מוכן'); e.sender = sender; throw e; }
+  const prep = recipientsFor(body);
   const excluded = new Set(body.exclude || []);
-  const recips = prep.recipients.filter(x => !x.optOut && !excluded.has(x.phone) && !x.needsOptIn);
-  if (!recips.length) throw err(400, 'אין נמענים שאפשר לשלוח אליהם');
-  return wa.createBatch({ batchId: body.batchId, template: body.template, language: body.language || 'he', recipients: recips, source: body.source, user });
+  let recips = prep.recipients.filter(x => !x.optOut && !excluded.has(x.phone) && !x.needsOptIn);
+  if (body.text != null) recips = recips.filter(x => x.window);
+  if (!recips.length) throw err(400, body.text != null ? 'לאף אחד מהלקוחות שנבחרו אין שיחה פתוחה מ-24 השעות האחרונות — שלח בתבנית מאושרת' : 'אין נמענים שאפשר לשלוח אליהם');
+  return wa.createBatch({ batchId: body.batchId, template: body.template, language: body.language || 'he', recipients: recips, source: body.source, user, text: body.text != null ? String(body.text) : undefined, sender });
 });
 r.get('/api/wa/batches', (req, res, { user }) => { need(can.send(user)); return db.prepare('SELECT id FROM wa_batches ORDER BY created_at DESC LIMIT 100').all().map(b => wa.batchSummary(b.id)); });
 r.get('/api/wa/batches/:id', (req, res, { user, params }) => {
@@ -361,7 +388,11 @@ r.get('/api/wa/batches/:id', (req, res, { user, params }) => {
   b.messages = db.prepare('SELECT id,phone,client_name,preview,status,error_code,error_text,attempts,updated_at FROM wa_messages WHERE batch_id=? ORDER BY client_name').all(params.id);
   return b;
 });
-r.post('/api/wa/batches/:id/retry', (req, res, { user, params, body }) => { need(can.send(user)); return once(body.opId, user, () => ({ requeued: wa.retryFailed(params.id, user) })); });
+r.post('/api/wa/batches/:id/retry', async (req, res, { user, params, body }) => {
+  need(can.send(user));
+  const sender = await wa.senderInfo({ fresh: true }); if (!sender.ok) { const e = err(409, sender.problems[0]?.text || 'המספר השולח לא מוכן'); e.sender = sender; throw e; }
+  return once(body.opId, user, () => ({ requeued: wa.retryFailed(params.id, user, { unknown: !!body.unknown }) }));
+});
 r.get('/api/wa/consent', (req, res, { user }) => { need(can.send(user)); return db.prepare('SELECT * FROM wa_consent ORDER BY at DESC').all(); });
 r.post('/api/wa/consent', (req, res, { user, body }) => {
   need(can.send(user));

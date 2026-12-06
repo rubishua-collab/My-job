@@ -243,12 +243,13 @@ async function exactCount(ctx) {
   if (!chosen.length) { if (btn) { btn.textContent = 'שלח בוואטסאפ ל־0 לקוחות'; btn.disabled = true; } if (info) info.textContent = ''; return; }
   if (btn) { btn.disabled = true; btn.textContent = 'סופר נמענים…'; }
   try {
-    const r = await save('POST', '/api/wa/prepare', { items: chosen.map(i => ({ ref: i.ref, name: i.name, phone: i.phone, amount: i.amount, time: i.time, collector: i.collector, date: i.date })), merge: true }, { queue: false });
+    const r = await save('POST', '/api/wa/prepare', { items: chosen.map(i => ({ ref: i.ref, name: i.name, phone: i.phone, amount: i.amount, time: i.time, collector: i.collector, date: i.date })), merge: true, sender: true }, { queue: false });
     if (my !== countSeq) return;
     const n = r.recipients.filter(x => !x.optOut).length;
-    if (btn) { btn.textContent = `שלח בוואטסאפ ל־${n} לקוחות`; btn.disabled = !n; }
+    if (btn) { btn.textContent = `שלח ל־${n} לקוחות`; btn.disabled = !n && !r.skipped.length; } // גם בלי נמענים תקינים — אפשר לפתוח ולתקן מספרים במקום
     const extra = [r.skipped.length && `${r.skipped.length} בלי מספר תקין`, r.blocked.length && `${r.blocked.length} מספרים משותפים לבדיקה`, r.recipients.filter(x => x.optOut).length && `${r.recipients.filter(x => x.optOut).length} ביקשו הסרה`].filter(Boolean);
-    if (info) info.textContent = extra.length ? 'לא כולל: ' + extra.join(' · ') : '';
+    const sd = r.sender; const from = !sd ? '' : sd.ok ? `שולח מ־${sd.display}${sd.name ? ' · ' + sd.name : ''}` : '⚠️ ' + ((sd.problems[0] || {}).text || 'המספר השולח לא מוכן');
+    if (info) { info.textContent = [from, extra.length && 'לא כולל: ' + extra.join(' · ')].filter(Boolean).join(' — '); info.classList.toggle('neg', !!sd && !sd.ok); }
   } catch (e) { if (btn) { btn.textContent = 'שלח בוואטסאפ'; btn.disabled = false; } }
 }
 function actionBar(ctx, vis) {

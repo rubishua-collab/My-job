@@ -14,6 +14,56 @@ const cfg = () => ({
   rate: Math.max(1, +process.env.WA_RATE_PER_SEC || 10),
 });
 
+// עמודות נוספות למשלוחים: סוג (תבנית / נוסח חופשי), המספר השולח בזמן היצירה, ומפתח למניעת משלוח כפול
+for (const sql of ["ALTER TABLE wa_batches ADD COLUMN kind TEXT DEFAULT 'template'", 'ALTER TABLE wa_batches ADD COLUMN sender TEXT', 'ALTER TABLE wa_batches ADD COLUMN sender_id TEXT', 'ALTER TABLE wa_batches ADD COLUMN dedupe TEXT']) { try { db.exec(sql); } catch { /* קיימת */ } }
+
+// ---- המספר השולח בפועל ----
+// התקלה של 28 כישלונות (קוד 131030) נגרמה כי המזהה WA_PHONE_NUMBER_ID בשרת הוא מספר הבדיקה של Meta,
+// שמותר לו לשלוח רק לרשימה קצרה של נמענים מאושרים. מעכשיו: לפני כל משלוח בודקים מול Meta מאיזה מספר ישלחו,
+// מציגים אותו (״שולח מ־״) ועוצרים מראש אם זה מספר בדיקה, מספר לא רשום, או מספר שונה מהמספר שבעל התוכנה הגדיר.
+const PH_FIELDS = 'display_phone_number,verified_name,code_verification_status,name_status,quality_rating,messaging_limit_tier,platform_type';
+let SENDER = { at: 0, v: null };
+const digits = (s) => String(s || '').replace(/\D/g, '');
+export const isTestDisplay = (disp) => /^1555\d{7}$/.test(digits(disp)); // מספרי הבדיקה של Meta הם ‎+1 555-XXX-XXXX
+const sandboxHit = () => { const h = kvGet('wa_sandbox_hit', null); return h && h.phoneId === cfg().phoneId ? h : null; };
+export async function senderInfo({ fresh = false } = {}) {
+  const c = cfg();
+  if (!fresh && SENDER.v && SENDER.v.phoneId === c.phoneId && now() - SENDER.at < 120e3) return SENDER.v;
+  const out = { phoneId: c.phoneId || '', connected: false, ok: false, display: '', e164: '', name: '', mode: '', test: false, platform: '', expected: kvGet('wa_sender_expected', '') || '', problems: [] };
+  const P = (code, text, action) => out.problems.push({ code, text, action: action || 'wa' });
+  if (!c.token || !c.phoneId) P('not_connected', 'הוואטסאפ העסקי לא מחובר לשרת — אין מספר שולח. ההודעות לא יישלחו עד שהמספר שלך יחובר.');
+  else {
+    let r = null;
+    try { r = await graph('GET', `/${c.phoneId}?fields=${PH_FIELDS},account_mode`); }
+    catch (e) {
+      if (e.code === '100') { try { r = await graph('GET', `/${c.phoneId}?fields=${PH_FIELDS}`); } catch (e2) { P('graph', 'בדיקת המספר השולח מול Meta נכשלה: ' + e2.message); } }
+      else P('graph', 'בדיקת המספר השולח מול Meta נכשלה: ' + e.message);
+    }
+    if (r) {
+      out.connected = true; out.display = r.display_phone_number || ''; out.e164 = digits(out.display); out.name = r.verified_name || '';
+      out.mode = r.account_mode || ''; out.platform = r.platform_type || ''; out.quality = r.quality_rating || ''; out.tier = r.messaging_limit_tier || '';
+      let hit = sandboxHit();
+      // החיבור הוחלף (מספר אחר) או ש-Meta מדווחת במפורש LIVE — הסימון הישן של 131030 כבר לא רלוונטי
+      if (hit && (out.mode === 'LIVE' || (hit.display && hit.display !== out.display))) { kvSet('wa_sandbox_hit', null); hit = null; }
+      out.test = out.mode === 'SANDBOX' || isTestDisplay(out.display) || !!hit;
+      if (out.test) P('test_number', `המספר המחובר כרגע (${out.display || 'לא ידוע'}) הוא מספר בדיקה של Meta. ממנו אפשר לשלוח רק לרשימת נמענים מאושרת, ולכן כל ההודעות ללקוחות נכשלות (קוד 131030). צריך לחבר את המספר שלך במקומו.`);
+      else if (out.platform === 'NOT_APPLICABLE') P('not_registered', `המספר ${out.display} עוד לא רשום לשליחה בפלטפורמה (צריך להשלים רישום עם קוד PIN).`);
+      if (out.expected && out.e164 && digits(out.expected) !== out.e164) P('mismatch', `המספר המחובר (${out.display}) שונה מהמספר שהגדרת לשליחה (${fmtIntl(out.expected)}). ההודעות לא יישלחו עד שהחיבור יתוקן.`);
+    }
+  }
+  out.ok = out.connected && !out.problems.length;
+  SENDER = { at: now(), v: out };
+  return out;
+}
+const fmtIntl = (d) => { d = digits(d); return d.startsWith('972') && d.length === 12 ? '+972 ' + d.slice(3, 5) + '-' + d.slice(5, 8) + '-' + d.slice(8) : '+' + d; };
+export function setExpectedSender(phone, user) {
+  const p = phone ? normPhone(phone) : '';
+  if (phone && !p) throw Object.assign(new Error('המספר לא תקין'), { status: 400 });
+  kvSet('wa_sender_expected', p); SENDER = { at: 0, v: null };
+  logAudit({ user, action: 'הגדרת המספר השולח בוואטסאפ', note: p || 'בוטל' });
+  return p;
+}
+
 // מה חסר כדי להפעיל שליחה אמיתית — מוצג במסך ״חיבור וואטסאפ״
 export async function waStatus({ live = true } = {}) {
   const c = cfg();
@@ -214,28 +264,55 @@ export function renderBody(body, order, vars) {
   return String(body || '').replace(/\{\{(\d+)\}\}/g, (m, i) => { const k = order[+i - 1]; return k ? (vars[k] || '—') : m; });
 }
 
+// ---- נוסח חופשי: מותר רק כשחלון השירות של 24 שעות פתוח (הלקוח כתב לעסק ב-24 השעות האחרונות) ----
+export function renderText(text, vars) {
+  return String(text || '').replace(/\{([^{}]+)\}/g, (m, k) => { const key = VARS[k.trim()]; return key ? (vars[key] || (key === 'time' ? 'במהלך היום' : '—')) : m; }).trim();
+}
+export function openWindows() {
+  const since = now() - 24 * 3600e3, set = new Set();
+  for (const r of db.prepare("SELECT raw FROM wa_events WHERE kind='inbound' AND at>?").all(since)) { try { const p = normPhone(JSON.parse(r.raw).from); if (p) set.add(p); } catch { /* */ } }
+  return set;
+}
+
 // ---- יצירת משלוח: מזהה המשלוח נוצר במכשיר, ולכן לחיצה כפולה או ניסיון חוזר לא יוצרים משלוח נוסף ----
-export function createBatch({ batchId, template, language, recipients, source, user }) {
+// בנוסף: אותו תוכן לאותם נמענים בשש השעות האחרונות (למשל אחרי רענון המסך) מחזיר את המשלוח הקיים,
+// ולקוח שכבר קיבל ממש את אותה הודעה (נשלחה/נמסרה/נקראה) ב-12 השעות האחרונות — לא מקבל אותה שוב.
+const DEDUPE_MS = 6 * 3600e3, SAME_MSG_MS = 12 * 3600e3;
+export function createBatch({ batchId, template, language, recipients, source, user, text, sender }) {
   if (!batchId || !/^[\w-]{8,64}$/.test(batchId)) throw Object.assign(new Error('מזהה משלוח חסר'), { status: 400 });
   const ex = db.prepare('SELECT id FROM wa_batches WHERE id=?').get(batchId);
   if (ex) return { id: batchId, existing: true };
-  const t = db.prepare('SELECT * FROM wa_templates WHERE name=? AND language=?').get(template, language);
-  if (!t) throw Object.assign(new Error('התבנית לא נמצאה. סנכרן תבניות ממסך החיבור'), { status: 400 });
-  if (t.status !== 'APPROVED') throw Object.assign(new Error('אפשר לשלוח רק בתבנית שאושרה על ידי Meta (מצב נוכחי: ' + t.status + ')'), { status: 400 });
-  const order = templateOrder(template, language);
+  const kind = text != null ? 'text' : 'template';
+  let rows;
+  if (kind === 'text') {
+    const body = String(text || '').trim(); if (!body) throw Object.assign(new Error('כתוב את נוסח ההודעה'), { status: 400 });
+    if (body.length > 4000) throw Object.assign(new Error('הנוסח ארוך מדי (עד 4,000 תווים)'), { status: 400 });
+    rows = recipients.map(r => ({ r, params: [], preview: renderText(body, r.vars) }));
+    template = ''; language = language || 'he';
+  } else {
+    const t = db.prepare('SELECT * FROM wa_templates WHERE name=? AND language=?').get(template, language);
+    if (!t) throw Object.assign(new Error('התבנית לא נמצאה. סנכרן תבניות ממסך החיבור'), { status: 400 });
+    if (t.status !== 'APPROVED') throw Object.assign(new Error('אפשר לשלוח רק בתבנית שאושרה על ידי Meta (מצב נוכחי: ' + t.status + ')'), { status: 400 });
+    const order = templateOrder(template, language);
+    rows = recipients.map(r => ({ r, params: order.map(k => r.vars[k] || '—'), preview: renderBody(t.body, order, r.vars) }));
+  }
+  const dedupe = crypto.createHash('sha256').update(JSON.stringify([kind, template, language, rows.map(x => x.r.phone + '|' + x.preview).sort()])).digest('hex');
+  const dup = db.prepare('SELECT id FROM wa_batches WHERE dedupe=? AND created_at>? ORDER BY created_at DESC LIMIT 1').get(dedupe, now() - DEDUPE_MS);
+  if (dup) return { id: dup.id, existing: true, dedupe: true };
   const tm = now();
+  const already = db.prepare("SELECT 1 FROM wa_messages WHERE phone=? AND preview=? AND status IN ('sent','delivered','read') AND updated_at>? LIMIT 1");
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare('INSERT INTO wa_batches(id,created_at,created_by,template_name,language,source_col,source_id,source_title,total) VALUES(?,?,?,?,?,?,?,?,?)')
-      .run(batchId, tm, user?.name || '', template, language, source?.col || null, source?.id || null, source?.title || null, recipients.length);
-    const ins = db.prepare('INSERT OR IGNORE INTO wa_messages(id,batch_id,phone,client_name,params,preview,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)');
-    for (const r of recipients) {
-      const params = order.map(k => r.vars[k] || '—');
-      ins.run(newId('m_'), batchId, r.phone, r.name, JSON.stringify(params), renderBody(t.body, order, r.vars), 'queued', tm, tm);
+    db.prepare('INSERT INTO wa_batches(id,created_at,created_by,template_name,language,source_col,source_id,source_title,total,kind,sender,sender_id,dedupe) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(batchId, tm, user?.name || '', template, language, source?.col || null, source?.id || null, source?.title || null, rows.length, kind, sender?.display || '', sender?.phoneId || cfg().phoneId || '', dedupe);
+    const ins = db.prepare('INSERT OR IGNORE INTO wa_messages(id,batch_id,phone,client_name,params,preview,status,error_code,error_text,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
+    for (const { r, params, preview } of rows) {
+      const twice = already.get(r.phone, preview, tm - SAME_MSG_MS);
+      ins.run(newId('m_'), batchId, r.phone, r.name, JSON.stringify(params), preview, twice ? 'skipped' : 'queued', twice ? 'dup' : null, twice ? 'הלקוח כבר קיבל את אותה הודעה ב-12 השעות האחרונות — לא נשלחה שוב' : null, tm, tm);
     }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
-  logAudit({ user, action: 'משלוח וואטסאפ', note: `${recipients.length} נמענים · תבנית ${template}` + (source?.title ? ' · ' + source.title : '') });
+  logAudit({ user, action: 'משלוח וואטסאפ', note: `${rows.length} נמענים · ${kind === 'text' ? 'נוסח חופשי' : 'תבנית ' + template} · שולח מ־${sender?.display || '?'}` + (source?.title ? ' · ' + source.title : '') });
   kick();
   return { id: batchId, existing: false };
 }
@@ -245,9 +322,12 @@ export function batchSummary(id) {
   const counts = Object.fromEntries(db.prepare('SELECT status, COUNT(*) n FROM wa_messages WHERE batch_id=? GROUP BY status').all(id).map(r => [r.status, r.n]));
   return { ...b, counts };
 }
-export function retryFailed(id, user) {
-  const r = db.prepare("UPDATE wa_messages SET status='queued', error_code=NULL, error_text=NULL, updated_at=? WHERE batch_id=? AND status IN ('failed','unknown')").run(now(), id);
-  logAudit({ user, action: 'ניסיון חוזר להודעות שנכשלו', note: `${r.changes} הודעות` });
+// ״נסה שוב לנכשלים בלבד״: רק הודעות שנכשלו (Meta דחתה או דיווחה שלא נמסרה) או שנעצרו לפני השליחה. הודעה שנשלחה/נמסרה/נקראה לא נשלחת שוב,
+// והודעה במצב ״לא ידוע״ (אין תשובה מהשירות) לא נשלחת שוב אוטומטית — כדי שלקוח לא יקבל אותה פעמיים.
+export function retryFailed(id, user, { unknown = false } = {}) {
+  const st = unknown ? "('failed','held','unknown')" : "('failed','held')";
+  const r = db.prepare(`UPDATE wa_messages SET status='queued', error_code=NULL, error_text=NULL, updated_at=? WHERE batch_id=? AND status IN ${st}`).run(now(), id);
+  logAudit({ user, action: 'ניסיון חוזר להודעות שנכשלו', note: `${r.changes} הודעות` + (unknown ? ' (כולל ״לא ידוע״)' : '') });
   kick(); return r.changes;
 }
 
@@ -259,7 +339,9 @@ async function pump() {
   try {
     const c = cfg();
     if (!c.token || !c.phoneId) return;
-    const batch = db.prepare("SELECT m.*, b.template_name, b.language FROM wa_messages m JOIN wa_batches b ON b.id=m.batch_id WHERE m.status='queued' AND (m.updated_at<=? OR m.attempts=0) ORDER BY m.created_at LIMIT ?").all(now(), c.rate);
+    if (sandboxHit()) { holdQueued(); return; } // מספר בדיקה: לא ממשיכים לשלוח הודעות שייכשלו
+    const batch = db.prepare("SELECT m.*, b.template_name, b.language, COALESCE(b.kind,'template') AS kind FROM wa_messages m JOIN wa_batches b ON b.id=m.batch_id WHERE m.status='queued' AND (m.updated_at<=? OR m.attempts=0) ORDER BY m.created_at LIMIT ?").all(now(), kvGet('wa_live_ok', '') === c.phoneId ? c.rate : 1);
+    // מספר שעוד לא אושר בשליחה אמיתית: הודעה ראשונה נשלחת לבד (בדיקה), והשאר רק אחרי ש-Meta קיבלה אותה
     await Promise.all(batch.map(sendOne));
     if (batch.length) timer = setTimeout(pump, 1000);
   } finally { running = false; }
@@ -272,14 +354,16 @@ async function sendOne(m) {
   if (!upd.changes) return; // הודעה שכבר נלקחה לשליחה לא נשלחת שוב
   try {
     const params = JSON.parse(m.params || '[]');
-    const j = await graph('POST', `/${cfg().phoneId}/messages`, {
-      messaging_product: 'whatsapp', recipient_type: 'individual', to: m.phone, type: 'template',
-      template: { name: m.template_name, language: { code: m.language }, components: params.length ? [{ type: 'body', parameters: params.map(t => ({ type: 'text', text: t })) }] : [] },
-    });
+    const j = await graph('POST', `/${cfg().phoneId}/messages`, m.kind === 'text'
+      ? { messaging_product: 'whatsapp', recipient_type: 'individual', to: m.phone, type: 'text', text: { body: m.preview, preview_url: false } }
+      : { messaging_product: 'whatsapp', recipient_type: 'individual', to: m.phone, type: 'template',
+        template: { name: m.template_name, language: { code: m.language }, components: params.length ? [{ type: 'body', parameters: params.map(t => ({ type: 'text', text: t })) }] : [] } });
     const wamid = j && j.messages && j.messages[0] && j.messages[0].id;
     if (!wamid) throw Object.assign(new Error('השירות לא החזיר מזהה הודעה'), { code: 'noid' });
     // ״נשלח״ רק לפי תשובת השירות. נמסר/נקרא/נכשל — רק לפי דיווח ה-Webhook
     db.prepare("UPDATE wa_messages SET status=CASE WHEN status='sending' THEN 'sent' ELSE status END, wamid=?, updated_at=? WHERE id=?").run(wamid, now(), m.id);
+    if (kvGet('wa_sandbox_hit', null)) kvSet('wa_sandbox_hit', null); // הודעה התקבלה — המספר לא במצב בדיקה
+    if (kvGet('wa_live_ok', '') !== cfg().phoneId) kvSet('wa_live_ok', cfg().phoneId);
     applyPendingEvents(wamid);
   } catch (e) {
     const code = String(e.code || (e.name === 'TimeoutError' ? 'timeout' : 'net'));
@@ -289,8 +373,15 @@ async function sendOne(m) {
     } else if (RETRYABLE.has(code) && m.attempts < 4) {
       db.prepare("UPDATE wa_messages SET status='queued', error_code=?, error_text=?, updated_at=? WHERE id=?").run(code, e.message, now() + 5000 * (m.attempts + 1), m.id);
       kick();
-    } else setMsg(m.id, 'failed', null, code, e.message);
+    } else {
+      setMsg(m.id, 'failed', null, code, e.message);
+      if (code === '131030') { kvSet('wa_live_ok', ''); kvSet('wa_sandbox_hit', { phoneId: cfg().phoneId, display: SENDER.v?.display || '', at: now() }); SENDER = { at: 0, v: null }; holdQueued(); }
+    }
   }
+}
+// כל ההודעות שעוד ממתינות נעצרות פעם אחת עם הסבר, במקום להיכשל אחת-אחת
+function holdQueued() {
+  db.prepare("UPDATE wa_messages SET status='held', error_code='sender', error_text='נעצרה לפני שליחה: המספר השולח הוא מספר בדיקה של Meta. אחרי חיבור המספר שלך — ״נסה שוב לנכשלים בלבד״', updated_at=? WHERE status='queued'").run(now());
 }
 function setMsg(id, status, wamid, code, text) {
   db.prepare('UPDATE wa_messages SET status=?, wamid=COALESCE(?,wamid), error_code=?, error_text=?, updated_at=? WHERE id=?').run(status, wamid, code, text, now(), id);
@@ -310,7 +401,7 @@ export function verifySignature(rawBody, header) {
 }
 export const verifyChallenge = (q) => (q.get('hub.mode') === 'subscribe' && cfg().verifyToken && q.get('hub.verify_token') === cfg().verifyToken) ? q.get('hub.challenge') : null;
 
-const RANK = { queued: 0, sending: 1, unknown: 1, sent: 2, delivered: 3, read: 4, failed: 5 };
+const RANK = { queued: 0, held: 0, sending: 1, unknown: 1, sent: 2, delivered: 3, read: 4, failed: 5 };
 const OPT_OUT = /^\s*(הסר|הסרה|להסיר|הסירו|stop|unsubscribe|עצור|די)\s*[.!]*\s*$/i;
 const OPT_IN = /^\s*(הרשמה|אני מסכים|מסכים|מסכימה|start)\s*[.!]*\s*$/i;
 
