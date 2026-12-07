@@ -34,7 +34,6 @@ async function renderDaily(view, args, q) {
       <div class="k"><div class="l">הוצאות מאושרות</div><div class="v">${money(T.exp)}</div>${T.xpend ? `<div class="small">+ ${money(T.xpend)} ממתינות</div>` : ''}</div>
       <div class="k"><div class="l">כסף שקיבלתי מהגובים</div><div class="v">${money(T.hand)}</div>${T.hpend ? `<div class="small">+ ${money(T.hpend)} ממתינות לאישור</div>` : ''}</div>
       <div class="k hl"><div class="l">יתרה למסירה (סוף היום)</div><div class="v">${money(T.bal)}</div></div></div>
-    ${specialSectionHTML(SP, date)}
     <div class="card" id="dc-pend"><div class="row sp"><h2>ממתין לפעולה שלי (${nP})</h2><a class="btn ghost sm" href="#/todo">לטיפול</a></div>
       ${!nP ? '<div class="small muted">אין כרגע דיווחים שממתינים לך.</div>' : ''}
       ${P.handovers.map(h => `<div class="dc-p" data-h="${esc(h.id)}"><div><b>${esc(h.c)}</b> דיווח מסירת כסף · ${dmy(h.date)} ${when(h.at).split(' ').pop()}${h.note ? ' · ' + esc(h.note) : ''}</div><div>${money(h.a)}</div>
@@ -47,11 +46,13 @@ async function renderDaily(view, args, q) {
         <div class="dc-x"><a class="btn sm" href="#/between/${encodeURIComponent(x.c)}?from=${esc(x.date)}&to=${esc(x.date)}">פתח את החשבון לטיפול</a></div></div>`).join('')}
       ${PD.map(d => `<div class="dc-p" data-dv="${esc(d.id)}"><div><b>${esc(d.c)}</b> · מכשיר חדש ממתין לאישור: ${esc(d.label || '')} · משתמש ${esc(d.username || '')} · ${when(d.created)}</div><div></div>
         <div class="dc-x"><button class="btn sm" data-dc-dv="${esc(d.id)}">אשר מכשיר</button><button class="btn sm ghost" data-dc-dvno="${esc(d.id)}">חסום</button><a class="btn sm ghost" href="#/devices">מכשירים וכניסות</a></div></div>`).join('')}</div>
+    ${D.rows.length ? `<div class="dc-hd" id="dc-hd-daily"><h2>איסוף יומי</h2><span><b>${D.rows.reduce((s, r) => s + (r.n || 0), 0)}</b> לקוחות · מתוכנן <b>${money(T.due)}</b></span></div>` : ''}
     ${D.rows.map(r => `<div class="card dc-c" data-dc-c="${esc(r.c)}"><h2>${esc(r.c)}</h2><div class="bal" title="נותר למסור עכשיו">${money(r.toHand)}</div>
       <div class="m"><span>מתוכנן <b>${money(r.due)}</b> · ${r.n} לקוחות</span><span>נאסף <b>${money(r.got)}</b></span><span>נותר לאסוף <b>${money(r.left)}</b></span><span>הוצאות <b>${money(r.exp)}</b>${r.xpend ? ` (+${money(r.xpend)} ממתינות)` : ''}</span><span>קיבלתי <b>${money(r.hand)}</b>${r.hpend ? ` (+${money(r.hpend)} ממתינות)` : ''}</span><span>יתרה בסוף ${dmy(date)} <b>${money(r.bal)}</b></span>${r.corr ? `<span style="color:var(--neg,#B42318)">${r.corr} בקשות תיקון פתוחות</span>` : ''}</div>
       ${r.close && r.close.status === 'closed' ? `<div class="dc-cl ${r.close.changes.length ? 'w' : ''}" data-dc-closed="${esc(r.c)}">✓ היום נסגר · ${esc(r.close.by || '')} ${when(r.close.at).split(' ').pop()}${r.close.changes.length ? ` · <b>שונה אחרי הסגירה:</b> ${r.close.changes.map(c => esc(c.l)).join(', ')}` : ''}</div>`
         : r.blockers.length ? `<div class="dc-cl b small">לפני סגירת היום: ${r.blockers.map(esc).join(' · ')}</div>` : ''}
       <div class="acts">${D.work ? `<a class="btn ghost" href="#/acc/${esc(D.work)}?c=${encodeURIComponent(r.c)}">פתח דף גבייה</a>` : '<button class="btn ghost" disabled>אין דף גבייה לתאריך</button>'}<a class="btn" href="#/between/${encodeURIComponent(r.c)}?from=${esc(date)}&to=${esc(date)}">החשבון בינינו</a>${!(r.close && r.close.status === 'closed') ? `<button class="btn ghost" data-dc-close="${esc(r.c)}" ${r.blockers.length ? 'disabled title="יש דברים שממתינים לאישור"' : ''}>סגירת היום</button>` : ''}</div></div>`).join('') || '<div class="empty">אין גובים עם פעילות בתאריך הזה</div>'}
+    ${specialSectionHTML(SP, date)}
     ${D.rows.length ? `<div class="card" id="dc-closeall"><div class="row sp"><div><b>סגירת היום ${dmy(date)}</b><div class="small muted">${openRows.length ? `${D.rows.length - openRows.length} מתוך ${D.rows.length} גובים נסגרו.${openRows.length - readyRows.length ? ` ${openRows.length - readyRows.length} עוד לא מוכנים — יש דברים שממתינים לאישור.` : ''}` : 'כל הגובים נסגרו ✓'}</div></div>
       ${readyRows.length ? `<button class="btn" id="dc-close-all">סגור את היום ל-${readyRows.length} גובים</button>` : ''}</div></div>` : ''}
     <div class="card"><details><summary>הגדרות החשבון: תאריך התחלה ויתרות פתיחה</summary>

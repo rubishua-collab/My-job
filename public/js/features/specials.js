@@ -22,6 +22,8 @@ const CSS = `.sp-ups{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-
 .spx td{border:0;padding:3px 0}.spx td.nm{font-size:17px;font-weight:700}.spx td[data-l]::before{content:attr(data-l) ': ';color:var(--muted);font-weight:400}}
 .spx-empty{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;border-inline-start:6px solid #f3c98b}.spx-empty .t{color:#92400e;font-weight:700}
 .spm{display:grid;gap:6px;margin:8px 0}.spm .r{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:10px}
+.ed-sprec{border-inline-start:6px solid #d97706}.ed-sprec h2{color:#92400e}
+.spx td .sub{display:block;font-size:13px;color:var(--muted);font-weight:400}.dc-hd{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:14px 2px 6px}.dc-hd h2{margin:0;font-size:19px}.dc-hd span{color:var(--muted)}
 .spm .r.u{border-color:#e8a23a;background:#fff7e6}.spm .r .h{font-weight:600;word-break:break-word}.spm .r .h small{display:block;color:var(--muted);font-weight:400}`;
 let styled = false; const style = () => { if (styled) return; styled = true; const s = document.createElement('style'); s.textContent = CSS; document.head.appendChild(s); };
 
@@ -124,7 +126,7 @@ R.splitUploads = {
         <button class="btn ghost" type="button" data-spu-special>העלאת קובץ גביות מיוחדות</button>
         <div class="small muted">נשמר מיד, בנפרד מהפיצול. לא משנה את סכום האיסוף או את חשבון הגובים.</div></div></div>`;
   },
-  bind(view, a, runDaily) {
+  bind(view, a, runDaily, onSaved) {
     let cur = null;
     const paint = (S) => { cur = S; const el = $('[data-spu-sinfo]', view), b = $('[data-spu-special]', view); if (!el || !b) return;
       el.innerHTML = S && S.file ? `קובץ: <b data-spu-sfile>${esc(S.file)}</b> · נקלטו <b data-spu-scount>${S.count}</b> רשומות · יתרות ידועות <b>${money(S.total)}</b>` : '<span class="muted">לא הועלה קובץ לתאריך הזה</span>';
@@ -134,7 +136,7 @@ R.splitUploads = {
     const d = $('[data-spu-daily]', view); if (d) d.onclick = runDaily;
     const sp = $('[data-spu-special]', view); if (sp) sp.onclick = () => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date || '')) return toast('בחר קודם תאריך לפיצול');
-      openSpecialUpload({ date: a.date, splitId: a.id || null, prev: cur, onDone: paint });
+      openSpecialUpload({ date: a.date, splitId: a.id || null, prev: cur, onDone: (S) => { paint(S); if (onSaved) onSaved(S); } });
     };
   },
 };
@@ -145,8 +147,14 @@ export function specialSectionHTML(S, date) {
   style();
   if (!S || !S.count) return `<div class="card spx-empty" id="spx"><span class="t">גביות מיוחדות בכרטיס</span><span class="small muted">אין קובץ ל־${esc(dmy(date))}</span><button class="btn sm ghost" type="button" data-spx-up>העלאת קובץ גביות מיוחדות</button></div>`;
   const open = openSt.has(date) ? openSt.get(date) : true;
+  // ״איחוד שורות״ שנעשה בעריכת הפיצול: חובות של אותו לקוח (mg) מוצגים כשורה אחת — סכום היתרות וכל ההערות
+  const G = []; const at = new Map();
+  for (const x of S.rows) { if (x.mg && at.has(x.mg)) { G[at.get(x.mg)].push(x); continue; } if (x.mg) at.set(x.mg, G.length); G.push([x]); }
+  const rows = G.map(g => { const k = g.filter(x => x.bal != null), notes = [...new Set(g.map(x => String(x.note || '').trim()).filter(Boolean))];
+    return { n: g[0].n, ph: (g.find(x => x.ph) || {}).ph || '', bal: k.length ? r2(k.reduce((s, x) => s + x.bal, 0)) : null, note: notes.join(' · '), n2: g.length,
+      sub: [...new Set(g.map(x => String(x.c || '').trim()).filter(Boolean))].join(', '), t: (g.find(x => x.t) || {}).t || '', h: g.some(x => x.h === 'קשה') ? 'קשה' : (g.find(x => x.h) || {}).h || '' }; });
   return `<details class="card spx" id="spx" ${open ? 'open' : ''}><summary><span class="spx-t">גביות מיוחדות בכרטיס</span><span class="spx-n"><b data-spx-count>${S.count}</b> לקוחות · יתרות ידועות <b data-spx-total>${money(S.total)}</b>${S.unknown ? ` · ${S.unknown} בלי יתרה` : ''}</span></summary>
-    <div class="spx-b"><table><thead><tr><th>שם</th><th>טלפון</th><th>יתרת חוב</th><th>הערה</th></tr></thead><tbody>${S.rows.map(x => `<tr><td class="nm">${esc(x.n)}</td>
+    <div class="spx-b"><table><thead><tr><th>שם</th><th>טלפון</th><th>יתרת חוב</th><th>הערה</th></tr></thead><tbody>${rows.map(x => `<tr><td class="nm">${esc(x.n)}${x.n2 > 1 ? ` <span class="pill acc">${x.n2} חובות</span>` : ''}${x.sub || x.t || x.h ? `<span class="sub">${[x.sub && 'גובה: ' + esc(x.sub), x.t && 'שעה ' + esc(x.t), x.h && esc(x.h)].filter(Boolean).join(' · ')}</span>` : ''}</td>
       <td data-l="טלפון">${x.ph ? `<a class="ph" href="tel:${esc(String(x.ph).replace(/[^\d+]/g, ''))}">${esc(phShow(x.ph) || x.ph)}</a>` : '<span class="muted">—</span>'}</td>
       <td class="a ${x.bal == null ? 'u' : ''}" data-l="יתרת חוב">${x.bal == null ? 'לא צוין' : money(x.bal)}</td><td data-l="הערה">${x.note ? esc(x.note) : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table>
     <div class="spx-ft"><span>קובץ: ${esc(S.file || '')} · הועלה ${esc(when(S.at))}${S.by ? ' · ' + esc(S.by) : ''}</span><span>לא נכלל בסכום האיסוף ובחשבון הגובים</span><button class="btn sm ghost" type="button" data-spx-up>החלפת קובץ</button></div></div></details>`;

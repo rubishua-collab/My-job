@@ -1040,12 +1040,32 @@ const COLS = {
   morning: { rows: [['n', 'לקוח'], ['i', 'ריבית', 'n'], ['p', 'קרן', 'n']], loans: [['n', 'הלוואה'], ['a', 'סכום', 'n']] },
   pmonth: { rows: [['n', 'לקוח'], ['i', 'ריבית', 'n'], ['p', 'קרן', 'n']], loans: [['n', 'הלוואה'], ['a', 'סכום', 'n']] },
   collectors: { entries: [['n', 'שם'], ['a', 'סכום', 'n'], ['c', 'גובה'], ['k', 'סוג', 'k'], ['t', 'שעה']] },
-  split: { records: [['n', 'שם'], ['ph', 'טלפון'], ['a', 'יתרה', 'n'], ['c', 'גובה'], ['t', 'שעה'], ['h', 'קושי', 'h'], ['note', 'הערה', 'ta'], ['side', 'לא היום', 'b']] },
+  // sprec = ״גביות מיוחדות בכרטיס״: אותה טבלת עריכה, אבל נשמרת ברשימה הנפרדת של התאריך (specials) — לא בפיצול, לא בסכומי האיסוף ולא בחשבון הגובים
+  split: { records: [['n', 'שם'], ['ph', 'טלפון'], ['a', 'יתרה', 'n'], ['c', 'גובה'], ['t', 'שעה'], ['h', 'קושי', 'h'], ['note', 'הערה', 'ta'], ['side', 'לא היום', 'b']],
+    sprec: [['n', 'שם'], ['ph', 'טלפון'], ['a', 'יתרה', 'n'], ['c', 'גובה'], ['t', 'שעה'], ['h', 'קושי', 'h'], ['note', 'הערה', 'ta']] },
   work: { entries: [['n', 'שם'], ['p', 'טלפון'], ['a', 'סכום', 'n'], ['c', 'גובה'], ['t', 'שעה'], ['h', 'קושי', 'h']], expenses: [['n', 'הוצאה'], ['a', 'סכום', 'n'], ['c', 'גובה']] },
 };
-const LIST_NAMES = { rows: 'שורות גבייה (ריבית/קרן)', loans: 'הלוואות שיצאו', entries: 'שורות', records: 'לקוחות', expenses: 'הוצאות' };
-function renderEditor(ctx) {
-  const a = structuredClone(ctx.a); const { view } = ctx; const spec = COLS[a.kind];
+const LIST_NAMES = { rows: 'שורות גבייה (ריבית/קרן)', loans: 'הלוואות שיצאו', entries: 'שורות', records: 'איסוף יומי', expenses: 'הוצאות', sprec: 'גביות מיוחדות בכרטיס' };
+// גביות מיוחדות: יתרה ריקה = ״לא צוין״ (לא 0)
+const spBal = (v) => v === '' || v == null ? null : r2(num(v));
+const spFromSrv = (x) => { const o = { n: x.n || '', ph: x.ph || '', a: x.bal == null ? '' : x.bal, c: x.c || '', t: x.t || '', h: x.h || '', note: x.note || '' }; if (x.mg) o.mg = x.mg; if (x.cnt > 1) o.cnt = x.cnt; return o; };
+const spToSrv = (list) => (list || []).filter(r => r && String(r.n || '').trim()).map(r => { const o = { n: String(r.n).trim(), ph: r.ph || '', bal: spBal(r.a), note: String(r.note || '').trim(), c: String(r.c || '').trim(), t: r.t || '', h: r.h || '' }; if (r.mg) o.mg = r.mg; if (r.cnt > 1) o.cnt = r.cnt; return o; });
+const spSum = (list) => r2(sum((list || []).map(r => spBal(r.a) || 0)));
+async function renderEditor(ctx) {
+  const a = structuredClone(ctx.a); const { view } = ctx; let spec = COLS[a.kind];
+  // פיצול: טוענים את הגביות המיוחדות שכבר נשמרו לתאריך (בלי להעלות שוב את הקובץ)
+  let SPX = null, spSnap = '', spSame = [], spDiff = [];
+  const spLoad = (S) => { SPX = S && S.file != null ? S : null; a.sprec = SPX ? (S.rows || []).map(spFromSrv) : []; spSnap = JSON.stringify(spToSrv(a.sprec)); };
+  if (a.kind === 'split') {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(a.date || '')) { try { spLoad(await get('/api/specials?date=' + encodeURIComponent(a.date))); } catch { spLoad(null); } } else spLoad(null);
+    if (ctx.nav && ctx.nav !== App.nav) return;
+  }
+  const lists = () => Object.entries(spec).filter(([li]) => li !== 'sprec' || SPX);
+  const headOf = (li) => {
+    if (a.kind === 'split' && li === 'records') return `${LIST_NAMES.records} (${customerCount(a.records)}) · סה״כ ${fmt(calcSplit(a.records || []).all)} ₪`;
+    if (li === 'sprec') { const k = (a.sprec || []).filter(r => String(r.n || '').trim()); return `${LIST_NAMES.sprec} (${customerCount(k)}) · יתרות ידועות ${fmt(spSum(k))} ₪`; }
+    return `${LIST_NAMES[li]} (${(a[li] || []).length})`;
+  };
   const openMg = new Set(); let edCgOpen = true;
   // חיפוש לפי שם הלקוח ברשימת ״איסוף יום״: מסתיר שורות שלא מתאימות (בלי לצייר מחדש — המקלדת לא נסגרת).
   // השורות עצמן לא משתנות: עריכה בתוצאה מעדכנת את השורה המקורית, ו״שמור״ שומר את כל הרשימה.
@@ -1066,15 +1086,18 @@ function renderEditor(ctx) {
   timesHooks(ctx);
   const saveE = async () => {
     if (a.kind === 'split') (a.records || []).forEach(r => { if (r.n && !r.fn) { const p = String(r.n).trim().split(' '); r.fn = p[0]; r.ln = p.slice(1).join(' '); } });
-    const data = { ...a }; ['prev', '_line', '_version', '_updatedAt', '_updatedBy', '_times', 'id'].forEach(k => delete data[k]);
+    const data = { ...a }; ['prev', '_line', '_version', '_updatedAt', '_updatedBy', '_times', 'id', 'sprec'].forEach(k => delete data[k]);
     if (editedAt) data._editedAt = editedAt;
     const errEl = () => $('#ed-err', view);
     if (a.kind === 'pmonth' && ctx.a._line && ctx.a._line.needOpen) { if (errEl()) errEl().innerHTML = '<div class="note err" role="alert">אשר קודם את קרן הפתיחה של החודש (למעלה), ואז שמור.</div>'; toast('אשר קודם את קרן הפתיחה של החודש', 6000); return false; }
     if (a.kind === 'pmonth' && a.rp == null) { if (errEl()) errEl().innerHTML = '<div class="note err" role="alert">בחר יחס בסרגל ״חלוקת הריבית״ לפני שמירת חישוב חדש.</div>'; toast('בחר יחס בסרגל ״חלוקת הריבית״ לפני השמירה', 6000); return false; }
     try {
       const out = await save('PUT', '/api/accounts/' + a.id, { data, baseVersion: ctx.a._version, opId: opIdE }, { label: 'שמירת ' + a.title, queue: false });
-      ctx.a._version = out.version; a._version = out.version; opIdE = uid(); dirty = false; editedAt = 0; if (errEl()) errEl().innerHTML = '';
-      if (out.times) { ctx.a._times = out.times; paintTimes(out.times); }
+      ctx.a._version = out.version; a._version = out.version; opIdE = uid(); if (out.times) { ctx.a._times = out.times; paintTimes(out.times); }
+      // גביות מיוחדות: נשמרות לרשימה של התאריך רק אם השתנו (הערות, איחודים, גובה, שעה, קושי)
+      if (SPX) { const rows = spToSrv(a.sprec), js = JSON.stringify(rows);
+        if (js !== spSnap) { const S = await save('POST', '/api/specials', { date: SPX.date, edit: 1, rows, baseVersion: SPX.version, opId: uid() }, { label: 'שמירת גביות מיוחדות', queue: false }); SPX = S; spSnap = js; } }
+      dirty = false; editedAt = 0; if (errEl()) errEl().innerHTML = '';
       return true;
     } catch (e) {
       if (errEl()) errEl().innerHTML = `<div class="note err">השמירה נכשלה — נסה שוב. ${esc(e.network ? 'אין קליטה. הערכים שהקלדת נשארו במסך.' : e.message)}${e.status === 409 ? ' <a href="#/acc/' + a.id + '">פתח את הגרסה העדכנית</a>' : ''}</div>`;
@@ -1106,7 +1129,7 @@ function renderEditor(ctx) {
           : `<div class="note info" id="ed-final">קרן סופית לפי הנתונים: <b>${money(c.final)}</b> (ריבית ${fmt(c.interest)}, קרן ${fmt(c.principal)}${a.kind === 'pmonth' ? `, לקרן הקו ${fmt(c.line)} (${fmt(c.lp)}%), יתרת הריבית ${fmt(c.robi)} (${fmt(c.rp)}%)` : ''}, משלוחים ${fmt(c.courier)}, הלוואות ${fmt(c.loansTotal)})</div>`);
       const cy = $('#ed-carry', view); if (cy) cy.onclick = () => { a.keren = pv.final; $('#ed-keren', view).value = pv.final; summary(); };
     } else if (a.kind === 'work') { const c = calcWork((a.entries || []).filter(e => e && (e.n || e.a))); el.innerHTML = `<div class="note info">צפוי ${money(c.total)} · נגבה ${money(c.gotTotal)} · הוצאות ${money(sum(wExpList(a).map(x => x.a)))}</div>`; }
-    else if (a.kind === 'split') { const c = calcSplit(a.records || []); el.innerHTML = `<div class="note info">${customerCount(a.records)} לקוחות · סה״כ גובים ${money(c.grand)} · סה״כ הכול ${money(c.all)}</div>`; const h = $('#ed-h-records', view); if (h) h.textContent = `${LIST_NAMES.records} (${customerCount(a.records)})`; $$('tr.mghead', view).forEach(tr => { const g = mgGroups(a.records).get(tr.dataset.mg); const s = tr.querySelector('.mgsum'); if (g && s) s.innerHTML = money(mgTotal(g)); }); }
+    else if (a.kind === 'split') { const c = calcSplit(a.records || []); el.innerHTML = `<div class="note info">${customerCount(a.records)} לקוחות · סה״כ גובים ${money(c.grand)} · סה״כ הכול ${money(c.all)}</div>`; ['records', 'sprec'].forEach(li => { const h = $('#ed-h-' + li, view); if (h) h.textContent = headOf(li); }); const G2 = new Map([...mgGroups(a.records), ...mgGroups(a.sprec)]); $$('tr.mghead', view).forEach(tr => { const g = G2.get(tr.dataset.mg); const s = tr.querySelector('.mgsum'); if (g && s) s.innerHTML = money(mgTotal(g)); }); }
     else if (a.kind === 'collectors') {
       const c = calcCollectors((a.entries || []).filter(e => e && (e.n || num(e.a) || e.k === 'e')));
       el.innerHTML = `<div class="note info" id="ed-ctot">חובות ${money(c.totalDebts)} · הוצאות ${money(c.totalExp)} · נטו ${money(c.totalNet)}</div>
@@ -1118,7 +1141,7 @@ function renderEditor(ctx) {
   const rowTr = (r, ri, li, cols, cls = '') => `<tr class="${cls}${a.kind === 'collectors' && r.k === 'e' ? ' exp-row' : ''}"><td>${ri + 1}${a.kind === 'collectors' && r.k === 'e' ? '<div class="pill warn exp-tag">הוצאה</div>' : ''}${r.pp ? `<div class="pill acc" title="חלק של חוב שפוצל">חלק ${esc(r.pp)}</div>` : ''}</td>${cols.map(c => `<td>${cell(r, c, li, ri)}</td>`).join('')}<td class="rowacts">${a.kind === 'split' && li === 'records' ? `<button type="button" class="btn ghost sm" data-spl="${ri}">פצל חוב</button>` : ''}<button class="x" data-del="${li}|${ri}" aria-label="מחק">×</button></td></tr>`;
   const tbody = (li, cols) => {
     const list = a[li] || [];
-    if (!(a.kind === 'split' && li === 'records')) return list.map((r, ri) => rowTr(r, ri, li, cols)).join('');
+    if (!(a.kind === 'split' && (li === 'records' || li === 'sprec'))) return list.map((r, ri) => rowTr(r, ri, li, cols)).join('');
     const G = mgGroups(list), shown = new Set(); let out = '';
     list.forEach((r, ri) => {
       const g = r && r.mg && G.get(r.mg);
@@ -1139,9 +1162,9 @@ function renderEditor(ctx) {
     ${isM(a.kind) ? `${a.kind === 'pmonth' && ctx.a._line ? `<div class="f"><span>קרן הפתיחה של החודש</span><b class="num">${money(ctx.a._line.open)}</b></div>` : `<label class="f">קרן קיימת<input class="in n" id="ed-keren" inputmode="decimal" value="${esc(a.keren ?? '')}"></label>`}<label class="f">${a.kind === 'pmonth' && ctx.a._line ? 'משלוחים (מנוכים מחלק הקו)' : 'משלוחים'}<input class="in n" id="ed-courier" inputmode="decimal" value="${esc(a.courier ?? '')}"></label>${a.kind === 'pmonth' && ctx.a._line ? `${true ? `<label class="f">הוצאות העובד (מנוכות מחלק הקו)<input class="in n" id="ed-worker" inputmode="decimal" value="${esc(a.worker ?? '')}"></label><label class="f chk"><input type="checkbox" id="ed-workerin" ${a.workerIn ? 'checked' : ''}> שכר העובד כבר כלול בסכום המשלוחים</label>` : ''}<label class="f">משכורת רובי (% מיתרת הריבית)<input class="in n" id="ed-ss" inputmode="decimal" value="${esc(a.ss ?? ctx.a._line.ssDef ?? 50)}"></label>` : ''}` : ''}</div>
     <div id="ed-sum"></div>${a.kind === 'pmonth' ? pmBarHTML(a.rp ?? null, { unknown: a.rp == null }) : ''}</div>
     ${a.kind === 'split' && R.splitUploads ? R.splitUploads.html(a) : ''}
-    ${Object.entries(spec).map(([li, cols]) => `<div class="card"><div class="row sp"><h2 id="ed-h-${li}">${LIST_NAMES[li]} (${a.kind === 'split' && li === 'records' ? customerCount(a[li]) : (a[li] || []).length})</h2><div class="row" style="flex-wrap:wrap;gap:6px"><button class="btn ghost sm" data-paste="${li}">הדבקה מאקסל</button><button class="btn sm" data-add="${li}">+ שורה</button>${a.kind === 'collectors' && li === 'entries' ? `<button class="btn sm exp-add" data-addx="${li}">+ הוצאה</button>` : ''}</div></div>
+    ${lists().map(([li, cols]) => `<div class="card${li === 'sprec' ? ' ed-sprec' : ''}" ${li === 'sprec' ? 'id="ed-sprec"' : ''}><div class="row sp"><h2 id="ed-h-${li}">${headOf(li)}</h2><div class="row" style="flex-wrap:wrap;gap:6px">${li === 'sprec' ? '<button class="btn ghost sm" data-spm="rows">איחוד שורות</button><button class="btn ghost sm" data-spm="debts">איחוד חובות כפולים</button>' : ''}<button class="btn ghost sm" data-paste="${li}">הדבקה מאקסל</button><button class="btn sm" data-add="${li}">+ שורה</button>${a.kind === 'collectors' && li === 'entries' ? `<button class="btn sm exp-add" data-addx="${li}">+ הוצאה</button>` : ''}</div></div>
       ${searchable(li) ? `<div class="edsearch" role="search"><input class="in" type="search" data-edq="${li}" value="${esc(edQ[li] || '')}" placeholder="חיפוש לפי שם הלקוח" aria-label="חיפוש לפי שם הלקוח" dir="rtl" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><button type="button" class="edq-x" data-edqx="${li}" aria-label="נקה חיפוש" ${edQ[li] ? '' : 'hidden'}>נקה חיפוש</button></div>` : ''}
-      <div class="tbl-wrap"><table data-tl="${li}"><thead><tr><th>#</th>${cols.map(c => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${tbody(li, cols)}</tbody></table></div>${searchable(li) ? `<div class="empty edq-empty" data-edqe="${li}" hidden>לא נמצאו שורות בשם הזה</div>` : ''}</div>`).join('')}
+      ${li === 'sprec' ? `<div class="small muted" style="margin:2px 0 6px">מהקובץ ${esc(SPX.file || '')} · נשמר בנפרד: לא נכלל בסכום האיסוף ובחשבון הגובים</div>` : ''}<div class="tbl-wrap"><table data-tl="${li}"><thead><tr><th>#</th>${cols.map(c => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${tbody(li, cols)}</tbody></table></div>${searchable(li) ? `<div class="empty edq-empty" data-edqe="${li}" hidden>לא נמצאו שורות בשם הזה</div>` : ''}</div>`).join('')}
     ${(R.editorActions[a.kind] || []).length ? `<div class="card row">${R.editorActions[a.kind].map((x, i) => `<button class="btn ghost" data-eact="${i}">${esc(x.label)}</button>`).join('')}</div>` : ''}
     <div class="actionbar edbar${edMin() ? ' is-min' : ''}" id="edbar">
       <button type="button" class="ed-tab" id="edtab" aria-expanded="false" aria-controls="edbody">פעולות <span class="ed-dot" data-dirtydot hidden aria-label="יש שינויים שטרם נשמרו"></span> <span aria-hidden="true">⌃</span></button>
@@ -1159,14 +1182,14 @@ function renderEditor(ctx) {
       const ins = $$(`[data-l="${li}"][data-k="n"]`, view); const last = ins[ins.length - 1]; if (last) { last.scrollIntoView({ block: 'center' }); last.focus(); }
     });
     // הסכום והגובה מתעדכנים בסיכום כבר בזמן ההקלדה (בלי לצייר את הטבלה מחדש)
-    $$('[data-l][data-k="a"], [data-l][data-k="c"]', view).forEach(inp => inp.addEventListener('input', () => { const r = a[inp.dataset.l][+inp.dataset.r]; if (!r) return; r[inp.dataset.k] = inp.dataset.k === 'a' ? (inp.value === '' ? 0 : num(inp.value)) : inp.value; summary(); }));
+    $$('[data-l][data-k="a"], [data-l][data-k="c"]', view).forEach(inp => inp.addEventListener('input', () => { const r = a[inp.dataset.l][+inp.dataset.r]; if (!r) return; r[inp.dataset.k] = inp.dataset.k === 'a' ? (inp.value === '' ? (inp.dataset.l === 'sprec' ? '' : 0) : num(inp.value)) : inp.value; summary(); }));
     $$('select[data-l][data-k="k"]', view).forEach(sel => sel.addEventListener('change', () => { setTimeout(() => { const y = window.scrollY; drawE(); window.scrollTo(0, y); }, 0); }));
     if (!$('#ed-colls', view)) view.insertAdjacentHTML('beforeend', '<datalist id="ed-colls"></datalist>');
     import('./expense-form.js').then(m => m.collectorsList()).then(list => { const dl = $('#ed-colls', view); if (dl && !dl.children.length) dl.innerHTML = list.map(c => `<option value="${esc(c)}"></option>`).join(''); }).catch(() => {});
     $$('[data-l]', view).forEach(inp => inp.onchange = () => { touch(inp.tagName === 'INPUT' && inp.type !== 'checkbox');
       const r = a[inp.dataset.l][+inp.dataset.r]; const k = inp.dataset.k; const col = spec[inp.dataset.l].find(c => c[0] === k);
       let v = inp.type === 'checkbox' ? inp.checked : inp.value;
-      if (col[2] === 'n') v = v === '' ? 0 : num(v);
+      if (col[2] === 'n') v = v === '' ? (inp.dataset.l === 'sprec' ? '' : 0) : num(v);
       if (col[2] === 'b' && !v) delete r[k]; else r[k] = v;
       summary();
     });
@@ -1175,7 +1198,7 @@ function renderEditor(ctx) {
       if (wi) wi.onchange = () => { touch(); a.workerIn = wi.checked; summary(); };
       if (ss) { ss.addEventListener('input', () => { const n = ssOk(ss.value); if (n != null) { touch(); a.ss = n; summary(); } }); } }
     ['date', 'title', 'keren', 'courier'].forEach(k => { const el = $('#ed-' + k, view); if (el) el.onchange = () => { touch(true); a[k] = ['keren', 'courier'].includes(k) ? num(el.value) : el.value; summary(); }; });
-    $$('[data-add]', view).forEach(b => b.onclick = () => { touch(); const li = b.dataset.add; const r = {}; spec[li].forEach(([k, , t]) => { if (t === 'n') r[k] = 0; else if (t === 'k') r[k] = 'd'; else if (t !== 'b') r[k] = ''; }); if (a.kind === 'split') Object.assign(r, { fn: '', ln: '', cnt: 1, side: false, man: 1 }); if (a.kind === 'work' && li === 'entries') r.s = ''; (a[li] ||= []).push(r); drawE(); const ins = $$(`[data-l="${li}"][data-k="n"]`, view); ins[ins.length - 1]?.focus(); });
+    $$('[data-add]', view).forEach(b => b.onclick = () => { touch(); const li = b.dataset.add; const r = {}; spec[li].forEach(([k, , t]) => { if (t === 'n') r[k] = li === 'sprec' ? '' : 0; else if (t === 'k') r[k] = 'd'; else if (t !== 'b') r[k] = ''; }); if (a.kind === 'split') Object.assign(r, { fn: '', ln: '', cnt: 1, side: false, man: 1 }); if (a.kind === 'work' && li === 'entries') r.s = ''; (a[li] ||= []).push(r); drawE(); const ins = $$(`[data-l="${li}"][data-k="n"]`, view); ins[ins.length - 1]?.focus(); });
     $$('[data-del]', view).forEach(b => b.onclick = () => { const [li, ri] = b.dataset.del.split('|'); const r = a[li][+ri]; if (confirm(`למחוק את השורה ״${r.n || ''}״?`)) { a[li].splice(+ri, 1); touch(); drawE(); } });
     $$('[data-paste]', view).forEach(b => b.onclick = () => {
       const li = b.dataset.paste; const cols = spec[li];
@@ -1184,11 +1207,21 @@ function renderEditor(ctx) {
     });
     $$('[data-eact]', view).forEach(b => b.onclick = () => R.editorActions[a.kind][+b.dataset.eact].run(a, () => { touch(); drawE(); }, ctx));
     // פיצול: כרטיס ״איסוף יומי״ מפעיל את ״קליטה מקובץ אקסל״ הקיים; ״גביות מיוחדות בכרטיס״ — קובץ רשות נפרד (features/specials.js)
-    if (a.kind === 'split' && R.splitUploads) R.splitUploads.bind(view, a, () => { const x = (R.editorActions.split || []).find(y => y.label === 'קליטה מקובץ אקסל'); if (x) x.run(a, () => { touch(); drawE(); }, ctx); });
-    $$('[data-mgsep]', view).forEach(b => b.onclick = () => { const g = (a.records || []).filter(x => x && x.mg === b.dataset.mgsep); touch(); unmerge(a, b.dataset.mgsep); openMg.delete(b.dataset.mgsep); drawE(); toast(`החובות של ${String((g[0] || {}).n || '').trim()} מוצגים כ-${g.length} שורות נפרדות (סה״כ ${fmt(mgTotal(g))} ₪). לחץ ״שמור שינויים״ כדי לשמור.`); });
+    if (a.kind === 'split' && R.splitUploads) R.splitUploads.bind(view, a, () => { const x = (R.editorActions.split || []).find(y => y.label === 'קליטה מקובץ אקסל'); if (x) x.run(a, () => { touch(); drawE(); }, ctx); },
+      // קובץ מיוחד חדש נשמר מיד בשרת — הטבלה מתחת לאיסוף היומי מתעדכנת לרשימה החדשה
+      (S) => { const y = window.scrollY; spLoad(S); drawE(); window.scrollTo(0, y); });
+    // ״איחוד שורות״ / ״איחוד חובות כפולים״ של הגביות המיוחדות: אותן פעולות קיימות, רק על הקבוצה הזו (האיסוף היומי לא משתנה)
+    $$('[data-spm]', view).forEach(b => b.onclick = async () => {
+      const act = (R.editorActions.split || []).find(y => y.label === (b.dataset.spm === 'rows' ? 'איחוד שורות' : 'איחוד חובות כפולים')); if (!act) return;
+      const nul = new Set((a.sprec || []).filter(r => spBal(r.a) == null)), st = { records: a.sprec || [], mgSame: spSame, mgDiff: spDiff };
+      const y = window.scrollY;
+      await act.run(st, () => { st.records.forEach(r => { if (nul.has(r) && !num(r.a)) r.a = ''; delete r.done; }); a.sprec = st.records; spSame = st.mgSame || spSame; spDiff = st.mgDiff || spDiff; touch(); drawE(); window.scrollTo(0, y); }, ctx);
+      const m = $('#mgmsg', view), c = $('#ed-sprec', view); if (m && c) { c.insertAdjacentElement('beforebegin', m); m.textContent = m.textContent.replace(/הסכום של כל גובה וסך הפיצול לא השתנו\./, 'סך הגביות המיוחדות לא השתנה, והאיסוף היומי לא השתנה.'); }
+    });
+    $$('[data-mgsep]', view).forEach(b => b.onclick = () => { const g = [...(a.records || []), ...(a.sprec || [])].filter(x => x && x.mg === b.dataset.mgsep); touch(); unmerge(a, b.dataset.mgsep); unmerge({ records: a.sprec }, b.dataset.mgsep); openMg.delete(b.dataset.mgsep); drawE(); toast(`החובות של ${String((g[0] || {}).n || '').trim()} מוצגים כ-${g.length} שורות נפרדות (סה״כ ${fmt(mgTotal(g))} ₪). לחץ ״שמור שינויים״ כדי לשמור.`); });
     $$('[data-spl]', view).forEach(b => b.onclick = () => splitDebtSheet(a.records[+b.dataset.spl], (news) => { const i = a.records.indexOf(a.records[+b.dataset.spl]); a.records.splice(i, 1, ...news); touch(); drawE(); }));
     $$('[data-mgd]', view).forEach(b => b.onclick = () => { const k = b.dataset.mgd; openMg.has(k) ? openMg.delete(k) : openMg.add(k); drawE(); });
-    $$('[data-mgu]', view).forEach(b => b.onclick = () => { touch(); unmerge(a, b.dataset.mgu); openMg.delete(b.dataset.mgu); drawE(); toast('האיחוד בוטל — החובות חזרו להיות שורות נפרדות. לחץ ״שמור״ כדי לשמור.'); });
+    $$('[data-mgu]', view).forEach(b => b.onclick = () => { touch(); unmerge(a, b.dataset.mgu); unmerge({ records: a.sprec }, b.dataset.mgu); openMg.delete(b.dataset.mgu); drawE(); toast('האיחוד בוטל — החובות חזרו להיות שורות נפרדות. לחץ ״שמור״ כדי לשמור.'); });
     $('#ed-save', view).onclick = async (ev) => {
       ev.target.disabled = true;
       dirty = true; // ״שמור וסיים״ שומר תמיד, גם בלי שינוי

@@ -79,8 +79,11 @@ const BAD = [['עמודה א', 'עמודה ב'], ['1', '2']];
     await p.goto(URL + '/#/daily-coll'); await p.waitForSelector('.dc-sum'); await p.reload(); await p.waitForSelector('#spx');
     assert.strictEqual(numOf(await p.locator('.dc-sum .k').first().locator('.v').innerText()), 5000);
     assert.strictEqual(await p.evaluate(() => document.getElementById('spx').open), true);
-    const pos = await p.evaluate(() => { const s = document.querySelector('.dc-sum'), x = document.getElementById('spx'), c = document.querySelector('.dc-c'); return { after: !!(s.compareDocumentPosition(x) & 4), before: !!(x.compareDocumentPosition(c) & 4) }; });
-    assert.deepStrictEqual(pos, { after: true, before: true });
+    // הסדר: קודם ״איסוף יומי״ (כותרת + הגובים), ומיד אחרי הגובה האחרון — ״גביות מיוחדות בכרטיס״
+    const pos = await p.evaluate(() => { const h = document.getElementById('dc-hd-daily'), x = document.getElementById('spx'), cs = document.querySelectorAll('.dc-c'), last = cs[cs.length - 1];
+      return { hdFirst: !!(h.compareDocumentPosition(cs[0]) & 4), afterLast: !!(last.compareDocumentPosition(x) & 4), next: x.previousElementSibling === last }; });
+    assert.deepStrictEqual(pos, { hdFirst: true, afterLast: true, next: true });
+    assert.match(await p.innerText('#dc-hd-daily'), /איסוף יומי\s*3 לקוחות · מתוכנן 5,000/);
     assert.strictEqual(numOf(await p.innerText('[data-spx-count]')), 4); assert.strictEqual(numOf(await p.innerText('[data-spx-total]')), 12000);
     assert.strictEqual(await p.evaluate(() => getComputedStyle(document.getElementById('spx')).borderInlineStartColor), 'rgb(217, 119, 6)');
     const T = await p.innerText('#spx'); for (const t of ['דליה מנותקת', '050-0000501', 'לא עונה חודשיים', 'לא צוין', 'אבי דמה']) assert.ok(T.includes(t), t);
@@ -118,7 +121,7 @@ const BAD = [['עמודה א', 'עמודה ב'], ['1', '2']];
     const D = await api('GET', '/api/between/summary?date=' + TODAY); assert.strictEqual(D.T.due, 5000); assert.strictEqual(D.T.got, 2000);
   });
 
-  await step('טלפון: המקטע מעל רשימת הגובים, כרטיס לקוח קריא (בלי כותרות טבלה); הכרטיסים במסך הפיצול אחד מתחת לשני', async () => {
+  await step('טלפון: המקטע אחרי רשימת הגובים, כרטיס לקוח קריא (בלי כותרות טבלה); הכרטיסים במסך הפיצול אחד מתחת לשני', async () => {
     const m = await login({ ...devices['iPhone 13'] }); const q = m.p;
     await q.goto(URL + '/#/daily-coll'); await q.waitForSelector('#spx[open]');
     assert.strictEqual(await q.evaluate(() => getComputedStyle(document.querySelector('#spx thead')).display), 'none');
@@ -136,6 +139,61 @@ const BAD = [['עמודה א', 'עמודה ב'], ['1', '2']];
     assert.match(await p.innerText('#spx'), /אין קובץ/); assert.ok(await p.isVisible('#spx [data-spx-up]'));
     const anon = await b.newContext(); const r = await anon.request.get(URL + '/api/specials?date=' + TODAY); assert.strictEqual(r.status(), 401);
     const w = await anon.request.post(URL + '/api/specials', { data: { date: TODAY, rows: [{ n: 'x' }] }, headers: { Origin: URL } }); assert.strictEqual(w.status(), 401); await anon.close();
+  });
+
+  // ---- עריכת הגביות המיוחדות באותו דף, מתחת לאיסוף היומי ----
+  const SPECIAL3 = [['שם הלקוח', 'נייד', 'יתרת חוב', 'הערות'], ['דליה מנותקת', '0500000501', 3000, 'לא עונה'], ['אבי דמה', '0500000401', 3000, 'חוב ישן בכרטיס'],
+    ['דליה מנותקת', '0500000501', 2000, 'חוב שני מהכרטיס'], ['ורד בלי יתרה', '0500000504', '', '']];
+  const spRow = (name) => p.evaluate((nm) => [...document.querySelectorAll('[data-l="sprec"][data-k="n"]')].filter(i => i.value === nm).map(i => +i.dataset.r), name);
+  // פיצול שני (יום קודם) שעוד לא הועבר לאיסוף — כמו בפיצול האמיתי: 47 רגילות + 194 מיוחדות
+  const D2 = new Date(Date.parse(TODAY + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10); let S2;
+  await step('הקובץ שכבר נשמר נטען לבד: ״איסוף יומי״ (3) ומיד אחריו ״גביות מיוחדות בכרטיס״ (4) עם כל השדות — בלי להעלות שוב', async () => {
+    await p.goto(URL + '/#/accounts'); await p.click('#newacc'); await p.fill('#nd', D2); await p.click('[data-nk=split]'); await p.waitForSelector('#sp-ups');
+    S2 = p.url().split('/acc/')[1].split('?')[0];
+    await p.click('[data-spu-daily]'); await p.setInputFiles('#imp-file', await xlsx('daily-5000.xlsx', DAILY)); await p.waitForSelector('#sp-imp-ok'); await p.click('#sp-imp-ok');
+    await p.click('#ed-save'); await p.waitForURL(/#\/acc\/[^?]+$/);
+    await p.goto(URL + '/#/acc/' + S2 + '?edit=1'); await p.waitForSelector('[data-spu-special]');
+    await p.click('[data-spu-special]'); await p.setInputFiles('#spx-f', await xlsx('special-dup.xlsx', SPECIAL3)); await p.click('#spx-save'); await p.waitForSelector('#ed-sprec [data-k="n"]');
+    await p.reload(); await p.waitForSelector('#ed-sprec');
+    assert.match(await p.innerText('#ed-h-records'), /איסוף יומי \(3\) · סה״כ 5,000/); assert.match(await p.innerText('#ed-h-sprec'), /גביות מיוחדות בכרטיס \(4\) · יתרות ידועות 8,000/);
+    const ord = await p.evaluate(() => { const r = document.querySelector('table[data-tl="records"]').closest('.card'); return r.nextElementSibling && r.nextElementSibling.id; }); assert.strictEqual(ord, 'ed-sprec');
+    assert.deepStrictEqual(await p.$$eval('#ed-sprec thead th', t => t.map(x => x.textContent)), ['#', 'שם', 'טלפון', 'יתרה', 'גובה', 'שעה', 'קושי', 'הערה', '']);
+    assert.strictEqual(await p.$$eval('[data-l="sprec"][data-k="n"]', x => x.length), 4); assert.strictEqual(await p.$$eval('[data-l="records"][data-k="n"]', x => x.length), 3);
+    assert.strictEqual(await p.inputValue(`[data-l="sprec"][data-r="${(await spRow('ורד בלי יתרה'))[0]}"][data-k="a"]`), '', 'יתרה חסרה נשארת ריקה');
+  });
+  await step('״איחוד שורות״ בקבוצה המיוחדת: דליה — 2 חובות בשורה אחת (4→3), הסכום לא משתנה; האיסוף היומי לא נגע; ״הפרד לשורות״ מחזיר', async () => {
+    await p.click('[data-spm="rows"]'); await p.waitForSelector('#ed-sprec tr.mghead');
+    assert.match(await p.innerText('#ed-sprec tr.mghead'), /דליה מנותקת[\s\S]*2 חובות[\s\S]*5,000/); assert.match(await p.innerText('#ed-h-sprec'), /\(3\) · יתרות ידועות 8,000/);
+    assert.match(await p.innerText('#ed-h-records'), /\(3\) · סה״כ 5,000/); assert.strictEqual(await p.$$eval('#ed-sprec', x => x.length), 1);
+    await p.click('#ed-sprec [data-mgsep]'); await p.waitForFunction(() => !document.querySelector('#ed-sprec tr.mghead')); assert.match(await p.innerText('#ed-h-sprec'), /\(4\)/);
+  });
+  await step('הערה בשורה + ״איחוד חובות כפולים״ בקבוצה המיוחדת בלבד; ״אבי דמה״ נשאר בשתי הקבוצות; שמירה', async () => {
+    const v = (await spRow('ורד בלי יתרה'))[0]; await p.fill(`[data-l="sprec"][data-r="${v}"][data-k="note"]`, 'התקשרתי — מבקשת הסדר');
+    await p.locator(`[data-l="sprec"][data-r="${v}"][data-k="note"]`).dispatchEvent('change');
+    await p.click('[data-spm="debts"]'); await p.waitForFunction(() => /\(3\)/.test(document.getElementById('ed-h-sprec').textContent));
+    assert.match(await p.innerText('#ed-h-sprec'), /\(3\) · יתרות ידועות 8,000/); const d = await spRow('דליה מנותקת'); assert.strictEqual(d.length, 1);
+    assert.strictEqual(await p.inputValue(`[data-l="sprec"][data-r="${d[0]}"][data-k="a"]`), '5000'); assert.strictEqual(await p.inputValue(`[data-l="sprec"][data-r="${d[0]}"][data-k="note"]`), 'לא עונה · חוב שני מהכרטיס');
+    assert.strictEqual(await p.inputValue(`[data-l="sprec"][data-r="${(await spRow('ורד בלי יתרה'))[0]}"][data-k="note"]`), 'התקשרתי — מבקשת הסדר');
+    assert.strictEqual((await spRow('אבי דמה')).length, 1); assert.ok(await p.$$eval('[data-l="records"][data-k="n"]', x => x.some(i => i.value === 'אבי דמה')), 'אבי דמה נשאר באיסוף היומי');
+    await p.screenshot({ path: path.join(DATA, 'split-edit.png'), fullPage: true });
+    await p.click('#ed-save'); await p.waitForURL(/#\/acc\/[^?]+$/);
+  });
+  await step('אחרי רענון: ההערה ותוצאת האיחוד בדף הפיצול ובאיסוף היומי של המנהל; האיסוף הרגיל נשמר כפי שהיה', async () => {
+    const a = await api('GET', '/api/accounts/' + S2); assert.strictEqual(a.records.length, 3); assert.strictEqual(a.records.reduce((s, r) => s + r.a, 0), 5000); assert.strictEqual(a.sprec, undefined);
+    await p.goto(URL + '/#/acc/' + S2 + '?edit=1'); await p.reload(); await p.waitForSelector('#ed-sprec');
+    assert.match(await p.innerText('#ed-h-sprec'), /\(3\) · יתרות ידועות 8,000/); assert.match(await p.innerText('#ed-h-records'), /\(3\) · סה״כ 5,000/);
+    assert.strictEqual(await p.inputValue(`[data-l="sprec"][data-r="${(await spRow('ורד בלי יתרה'))[0]}"][data-k="note"]`), 'התקשרתי — מבקשת הסדר');
+    // העברה לאיסוף היומי של D2 (המנגנון הקיים) ואז מסך המנהל
+    await api('POST', '/api/split-tools/xfer', { splitId: S2, baseVersion: a._version, date: D2, workId: null, names: ['טל', 'רובי'], opId: 'xf2',
+      entries: a.records.map((r, i) => ({ sid: r._k, id: r._k, man: false, n: r.n, a: r.a, t: '1' + i + ':00', s: '', p: r.ph || '', c: r.c, h: '' })) });
+    await p.goto(URL + '/#/daily-coll?date=' + D2); await p.reload(); await p.waitForSelector('#spx[open]');
+    assert.strictEqual(numOf(await p.innerText('[data-spx-count]')), 3); assert.strictEqual(numOf(await p.innerText('[data-spx-total]')), 8000);
+    const T = await p.innerText('#spx'); for (const t of ['התקשרתי — מבקשת הסדר', 'לא עונה · חוב שני מהכרטיס', '5,000', 'אבי דמה']) assert.ok(T.includes(t), t);
+    assert.strictEqual(numOf(await p.locator('.dc-sum .k').first().locator('.v').innerText()), 5000);
+    const D = await api('GET', '/api/between/summary?date=' + D2); assert.strictEqual(D.T.due, 5000);
+    const D1 = await api('GET', '/api/between/summary?date=' + TODAY); assert.strictEqual(D1.T.due, 5000); assert.strictEqual(D1.T.got, 2000);
+    const w = await api('GET', '/api/accounts/' + WID); assert.strictEqual(w.entries[0].s, 'נאסף');
+    await p.screenshot({ path: path.join(DATA, 'daily-after-edit.png'), fullPage: true });
   });
 
   assert.deepStrictEqual(errs, []);
