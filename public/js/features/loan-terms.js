@@ -29,7 +29,8 @@ export function summaryHTML(L, s) {
   const unit = L.type === 'month' ? 'חודשי' : 'שבועי', last = s.rows[s.rows.length - 1];
   const it = (l, v) => '<div><span>' + l + '</span><b class="num">' + v + '</b></div>';
   let h = it('תשלום ' + unit + ' קבוע', lnFmt(s.pay)) + it('מספר תשלומים', s.rows.length) + it('סה״כ ריבית', lnFmt(s.totalInt)) + it('סה״כ להחזר', lnFmt(s.totalPay)) + it('תשלום ראשון', lnD(s.rows[0].date)) + it('תאריך התשלום האחרון', lnD(last.date));
-  if (L.mode === 'pay') h += it('תשלום אחרון (סוגר)', lnFmt(last.payment));
+  if (L.auto) h = it('ריבית מחושבת ל' + (L.type === 'month' ? 'חודש' : 'שבוע'), rateFmt(L.rate)) + h;
+  else if (L.mode === 'pay') h += it('תשלום אחרון (סוגר)', lnFmt(last.payment));
   return h;
 }
 export function tableHTML(L, s) {
@@ -38,27 +39,41 @@ export function tableHTML(L, s) {
     '</tbody><tfoot><tr><td colspan="3">סה״כ</td><td>' + lnMoney(s.totalPay) + '</td><td>' + lnMoney(s.totalInt) + '</td><td>' + lnMoney(L.amount) + '</td><td></td></tr></tfoot></table>';
 }
 export const loanFrom = loanFromTerms;
+const rateFmt = (r) => (Math.round((+r || 0) * 1000) / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 }) + '%';
 
 // חיבור הרכיב: ctx.base() → {amount, name, phone, date}; ctx.onChange(terms, L, s) אחרי כל שינוי
+// ctx.autoPay — ״החזר קבוע״ בלי ריבית: מזינים החזר ומספר תשלומים, והריבית מחושבת. ctx.nDefault() — מספר תשלומים כשהשדה ריק (למשל מספר השיקים)
 export function mountTerms(root, px, ctx = {}) {
   const I = idOf(px), q = (k) => root.querySelector('#' + I(k)) || $('#' + I(k));
-  const T = { type: 'month', mode: 'n' };
-  const get = () => ({ type: T.type, mode: T.mode, rate: q('rate').value, n: q('n').value, payAmt: q('pay').value, first: q('first').value });
+  const T = { type: 'month', mode: 'n' }, AP = !!ctx.autoPay;
+  const auto = () => AP && T.mode === 'pay';
+  const nDef = () => { const v = ctx.nDefault ? parseInt(ctx.nDefault(), 10) : NaN; return v >= 1 ? v : ''; };
+  const get = () => {
+    if (!auto()) return { type: T.type, mode: T.mode, rate: q('rate').value, n: q('n').value, payAmt: q('pay').value, first: q('first').value };
+    const nIn = q('n').value.trim(), t = { type: T.type, mode: 'pay', auto: 1, nIn, n: nIn || String(nDef()), payAmt: q('pay').value, first: q('first').value, rate: '' };
+    const L = loanFrom(t, ctx.base ? ctx.base() : {}); if (!isNaN(L.rate)) t.rate = String(L.rate);
+    return t;
+  };
   const loan = () => loanFrom(get(), ctx.base ? ctx.base() : {});
   const render = () => {
     const L = loan(), s = isNaN(L.rate) ? null : lnSchedule(L), box = q('prev');
+    if (AP) { const d = nDef(); q('n').placeholder = auto() && d ? 'לפי מספר השיקים: ' + d : ''; }
     if (!s) {
       let m = L.mode === 'pay' ? 'מלא סכום, ריבית והחזר קבוע כדי לראות את החישוב' : 'מלא סכום, ריבית ומספר תשלומים כדי לראות את החישוב', bad = false;
-      if (L.mode === 'pay' && L.amount > 0 && !isNaN(L.rate) && L.payAmt > 0 && L.payAmt <= lnR2(L.amount * L.rate / 100)) { m = 'ההחזר נמוך מדי: הריבית הראשונה היא ' + lnFmt(lnR2(L.amount * L.rate / 100)) + ', ההחזר חייב להיות גבוה ממנה כדי שהקרן תרד'; bad = true; }
+      if (L.auto) {
+        if (!(L.amount > 0) || !(L.payAmt > 0)) m = 'מלא סכום והחזר קבוע כדי לראות את החישוב';
+        else if (!(L.n >= 1)) m = 'הזן מספר תשלומים כדי לחשב את הריבית ולהציג את לוח הסילוקין';
+        else if (lnR2(L.payAmt * L.n) < lnR2(L.amount)) { m = 'סך התשלומים נמוך מסכום ההלוואה. הגדל את ההחזר או את מספר התשלומים'; bad = true; }
+      } else if (L.mode === 'pay' && L.amount > 0 && !isNaN(L.rate) && L.payAmt > 0 && L.payAmt <= lnR2(L.amount * L.rate / 100)) { m = 'ההחזר נמוך מדי: הריבית הראשונה היא ' + lnFmt(lnR2(L.amount * L.rate / 100)) + ', ההחזר חייב להיות גבוה ממנה כדי שהקרן תרד'; bad = true; }
       box.innerHTML = '<div class="msg' + (bad ? ' bad' : '') + '">' + esc(m) + '</div>'; q('schedW').hidden = true; q('sched').innerHTML = '';
     } else { box.innerHTML = summaryHTML(L, s); q('schedW').hidden = false; q('sched').innerHTML = tableHTML(L, s); }
     if (ctx.onChange) ctx.onChange(get(), L, s);
   };
   const setType = (t) => { T.type = t; q('segM').setAttribute('aria-pressed', String(t === 'month')); q('segW').setAttribute('aria-pressed', String(t === 'week')); q('rateL').textContent = t === 'month' ? 'ריבית לחודש (%)' : 'ריבית לשבוע (%)'; q('payL').textContent = t === 'month' ? 'החזר חודשי קבוע (₪)' : 'החזר שבועי קבוע (₪)'; render(); };
-  const setMode = (m) => { T.mode = m; q('segN').setAttribute('aria-pressed', String(m === 'n')); q('segP').setAttribute('aria-pressed', String(m === 'pay')); q('lN').hidden = m !== 'n'; q('lP').hidden = m !== 'pay'; render(); };
-  const set = (t = {}) => { q('rate').value = t.rate ?? ''; q('n').value = t.n ?? ''; q('pay').value = t.payAmt ?? ''; q('first').value = t.first || ''; T.type = t.type || 'month'; T.mode = t.mode || 'n'; setType(T.type); setMode(T.mode); };
+  const setMode = (m) => { T.mode = m; q('segN').setAttribute('aria-pressed', String(m === 'n')); q('segP').setAttribute('aria-pressed', String(m === 'pay')); q('lN').hidden = m !== 'n' && !AP; q('lP').hidden = m !== 'pay'; q('rate').closest('label').hidden = AP && m === 'pay'; render(); };
+  const set = (t = {}) => { q('rate').value = t.auto ? '' : (t.rate ?? ''); q('n').value = t.auto ? (t.nIn ?? t.n ?? '') : (t.n ?? ''); q('pay').value = t.payAmt ?? ''; q('first').value = t.first || ''; T.type = t.type || 'month'; T.mode = t.mode || 'n'; setType(T.type); setMode(T.mode); };
   q('segM').onclick = () => setType('month'); q('segW').onclick = () => setType('week');
   q('segN').onclick = () => setMode('n'); q('segP').onclick = () => setMode('pay');
   ['rate', 'n', 'pay', 'first'].forEach(k => q(k).addEventListener('input', render));
-  return { get, set, render, loan, setType, setMode, state: T };
+  return { get, set, render, loan, setType, setMode, state: T, auto };
 }

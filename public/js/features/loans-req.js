@@ -139,7 +139,7 @@ function schedHTML(r) {
   if (!r.sched || !r.terms) return '';
   const S = r.sched, unit = r.terms.type === 'week' ? 'שבועי' : 'חודשי';
   return '<details class="rq-sch" data-rq-sch="' + esc(r.id) + '"><summary>' + (r.given ? 'לוח התשלומים' : 'הצעת לוח תשלומים') + ': ' + S.n + ' תשלומים · ' + unit + ' ' + esc(lnFmt(S.pay)) + ' · סה״כ להחזר ' + esc(lnFmt(S.totalPay)) + ' · ראשון ' + esc(lnD(S.rows[0].date)) + '</summary>' +
-    '<div class="small muted" style="margin:4px 0">ריבית ' + esc(r.terms.rate) + '% ל' + (r.terms.type === 'week' ? 'שבוע' : 'חודש') + ' · סה״כ ריבית ' + esc(lnFmt(S.totalInt)) + '</div><div class="tbl-wrap ln-sched">' + tableHTML({ amount: r.given && r.given.loanA != null ? r.given.loanA : r.amount }, S) + '</div></details>';
+    '<div class="small muted" style="margin:4px 0">ריבית ' + (r.terms.auto ? 'מחושבת ' + esc(String(Math.round(+r.terms.rate * 1000) / 1000)) : esc(r.terms.rate)) + '% ל' + (r.terms.type === 'week' ? 'שבוע' : 'חודש') + ' · סה״כ ריבית ' + esc(lnFmt(S.totalInt)) + '</div><div class="tbl-wrap ln-sched">' + tableHTML({ amount: r.given && r.given.loanA != null ? r.given.loanA : r.amount }, S) + '</div></details>';
 }
 // ״שלח ללקוח PDF״: מהלוח השמור — צפייה, הורדה ושיתוף הקובץ עצמו (וואטסאפ בטלפון)
 async function rqPdf(id) {
@@ -259,11 +259,14 @@ async function rqSave() {
   doc.chk = chkRaw ? +chkRaw : '';
   if (old && old.given) { if (old.terms) doc.terms = old.terms; if (old.sched) doc.sched = old.sched; } // אחרי המסירה הלוח נעול — ההלוואה כבר נפתחה לפיו
   else {
-    const t = RQ.LT.get(), any = String(t.rate).trim() || String(t.mode === 'pay' ? t.payAmt : t.n).trim();
+    const t = RQ.LT.get(), any = t.auto ? String(t.payAmt).trim() || t.nIn : String(t.rate).trim() || String(t.mode === 'pay' ? t.payAmt : t.n).trim();
     if (any) {
       const L = loanFromTerms(t, { amount, name, date }), sn = !isNaN(L.rate) ? schedSnap(L) : null;
-      if (!sn) { rqFormMsg('תנאי ההלוואה לא שלמים: ' + (t.mode === 'pay' ? 'ריבית והחזר קבוע (ההחזר גבוה מהריבית הראשונה).' : 'ריבית ומספר תשלומים.') + ' מלא אותם, או נקה אותם כדי לשמור בלי לוח.'); return; }
-      doc.terms = { ...t, date }; doc.sched = sn;
+      // החזר קבוע בלי מספר תשלומים — שומרים כטיוטה (בלי לוח), ומשלימים בהמשך
+      if (!sn && t.auto && !(L.n >= 1)) doc.terms = { ...t, date };
+      else if (!sn && t.auto) { rqFormMsg(L.payAmt > 0 ? 'סך התשלומים נמוך מסכום ההלוואה. הגדל את ההחזר או את מספר התשלומים.' : 'מלא את ההחזר הקבוע, או נקה את תנאי ההלוואה כדי לשמור בלי לוח.'); return; }
+      else if (!sn) { rqFormMsg('תנאי ההלוואה לא שלמים: ' + (t.mode === 'pay' ? 'ריבית והחזר קבוע (ההחזר גבוה מהריבית הראשונה).' : 'ריבית ומספר תשלומים.') + ' מלא אותם, או נקה אותם כדי לשמור בלי לוח.'); return; }
+      else { doc.terms = { ...t, date }; doc.sched = sn; }
     }
   }
   const lk = ($('input[name="rq-f-lk"]:checked') || {}).value || 'new';
@@ -338,7 +341,8 @@ async function renderRequestsPage(view) {
   $('#rq-f-amount').addEventListener('blur', e => { const v = e.target.value.trim(), a = r2(num(v)); if (v && a > 0) { const f = fmt(a); if (f !== v) e.target.value = f; } });
   $('#rq-f-name').addEventListener('input', () => { rqFormMsg(''); rqLoanForm(); });
   $('#rq-f-amount').addEventListener('input', () => { rqLoanForm(); RQ.LT.render(); });
-  RQ.LT = mountTerms(view, 'rq-t', { base: () => ({ amount: r2(num($('#rq-f-amount').value)), name: $('#rq-f-name').value.trim(), phone: $('#rq-f-phone').value.trim(), date: $('#rq-f-date').value || todayISO() }) });
+  RQ.LT = mountTerms(view, 'rq-t', { base: () => ({ amount: r2(num($('#rq-f-amount').value)), name: $('#rq-f-name').value.trim(), phone: $('#rq-f-phone').value.trim(), date: $('#rq-f-date').value || todayISO() }), autoPay: true, nDefault: () => { const v = $('#rq-f-chk').value.trim(); return chkOk(v) ? v : ''; } });
+  $('#rq-f-chk').addEventListener('input', () => RQ.LT.render());
   ['#rq-f-name', '#rq-f-date'].forEach(k => $(k).addEventListener('input', () => RQ.LT.render()));
   $$('input[name="rq-f-lk"]').forEach(i => i.addEventListener('change', () => rqLoanForm()));
   $('#rq-f-prev').addEventListener('change', () => { RQ.fPrev = $('#rq-f-prev').value; rqLoanForm(); });

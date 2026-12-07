@@ -221,6 +221,20 @@ export function lnSchedule(L){
 export function lnSchedulePay(L){
   const P=+L.amount, r=(+L.rate)/100, pay=lnR2(+L.payAmt);
   if(!(P>0)||!(pay>0)||r<0) return null;
+  // החזר קבוע עם מספר תשלומים ידוע (payN) — הריבית חושבה מהסכום, ההחזר ומספר התשלומים: בדיוק payN תשלומים של pay, האחרון סוגר ליתרה 0 (הפרש עיגול נספג בריבית שלו)
+  const pn=Math.round(+L.payN||0);
+  if(pn>=1){
+    if(lnR2(pay*pn)<lnR2(P)) return null;
+    const rows=[];let bal=lnR2(P);
+    for(let i=1;i<=pn;i++){
+      let interest=lnR2(bal*r), principal=lnR2(pay-interest);
+      if(i===pn||principal>bal){principal=bal;interest=lnR2(pay-bal)}
+      const close=lnR2(bal-principal);
+      rows.push({i,date:L.first?lnAddPeriod(L.first,L.type,i-1):lnAddPeriod(L.date,L.type,i),open:bal,payment:pay,interest,principal,close:Math.max(0,close)});
+      bal=close;
+    }
+    return {pay,rows,totalPay:lnR2(pay*pn),totalInt:lnR2(pay*pn-lnR2(P))};
+  }
   if(pay<=lnR2(P*r)) return null;
   const rows=[];let bal=lnR2(P);
   for(let i=1;bal>0.004&&i<=2000;i++){

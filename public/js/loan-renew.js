@@ -1,13 +1,18 @@
 // חידוש הלוואה: יתרת החוב של ההלוואה הקודמת (לפי התשלומים ששולמו בפועל) מקוזזת מההלוואה החדשה; ללקוח נמסר ההפרש.
 // משותף לשרת (אישור המסירה, הרישום הכספי) ולמסכים (הכרטיס והטופס) — אותו חישוב בכל מקום.
 // דוגמה: 5,000 ב-10 תשלומים של 750, שולמו 5 → יתרה 3,750. חידוש על 5,000 → ללקוח 1,250.
-import { lnSchedule, lnPart, r2, num } from './calc.js';
+import { lnSchedule, lnPart, lnR2, r2, num } from './calc.js';
 
 // תנאי הלוואה (מהרכיב המשותף) + סכום/שם/תאריך → אובייקט הלוואה, כמו שנשמר ב״הלוואות״. משמש גם את השרת באישור המסירה
 export function loanFromTerms(t, { amount, name = '', phone = '', date } = {}) {
   t = t || {};
   const L = { name, phone, amount: +amount, rate: parseFloat(t.rate), type: t.type === 'week' ? 'week' : 'month', date: date || t.date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }), mode: t.mode === 'pay' ? 'pay' : 'n', ...(t.first ? { first: t.first } : {}) };
-  if (L.mode === 'pay') { L.payAmt = parseFloat(t.payAmt); const s = isNaN(L.rate) ? null : lnSchedule(L); L.n = s ? s.rows.length : 0; }
+  if (L.mode === 'pay' && t.auto) { // החזר קבוע + מספר תשלומים → הריבית מחושבת (ריבית שהוקלדה לא נלקחת בחשבון)
+    L.payAmt = parseFloat(t.payAmt); L.n = parseInt(t.n, 10) || 0; L.auto = 1;
+    if (L.n >= 1) L.payN = L.n;
+    const rr = L.n >= 1 ? solveRate(L.amount, L.payAmt, L.n) : null;
+    L.rate = rr == null || lnR2(L.payAmt * L.n) < lnR2(L.amount) ? NaN : rr;
+  } else if (L.mode === 'pay') { L.payAmt = parseFloat(t.payAmt); const s = isNaN(L.rate) ? null : lnSchedule(L); L.n = s ? s.rows.length : 0; }
   else L.n = parseInt(t.n, 10);
   return L;
 }
