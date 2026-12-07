@@ -4,7 +4,7 @@ import { checkPhone } from '../phone-check.js';
 import { get, save, uid } from '../api.js';
 import { $, $$, esc, money, dmy, toast, openSheet } from '../ui.js';
 import { App } from '../app.js';
-import { num, normName, phShow, cleanPh, normHard, cleanColl } from '../calc.js';
+import { num, normName, phShow, cleanPh, normHard, cleanColl, normTime } from '../calc.js';
 import { BOOK, setBook, knownCollectors, nmTokens, nmKey, isRealColl } from './work-tools-lib.js';
 import { ensureStyle } from './work-tools-pdf.js';
 
@@ -256,4 +256,76 @@ export async function renderClientsDb(view, args, query) {
   const a0 = args && args[0];
   if (a0 === 'new') openClientForm({ pre: { name: query.get('name') || '', ph: query.get('ph') || '' }, onSaved: async () => { toast('הלקוח נשמר במאגר'); await reopen(); } });
   else if (a0) { const c = BOOK.clients.find(x => x.id === a0); if (c) openClientForm({ client: c, onSaved: async (d) => { toast(d ? 'הכרטיס עודכן' : 'הכרטיס נמחק'); await reopen(); } }); else toast('הכרטיס לא נמצא'); }
+}
+
+// ״＋ הוספת לקוח לפיצול היומי״: לקוח שכבר קיים בתוכנה → שורה חדשה בפיצול של התאריך הפתוח (בלי לפתוח כרטיס נוסף).
+// השורה זהה לשורת פיצול רגילה (ידנית): אפשר לערוך, להחליף גובה, לאחד חובות לפי לווה ולהעביר ב״העברה לאיסוף יומי״.
+// כשיש כרטיס לקוח — השורה מקושרת אליו במזהה הלקוח (cid). שמירה עם opId אחד לכל טופס: לחיצה כפולה = הוספה אחת.
+export async function splitAddExisting(ctx) {
+  ensureStyle();
+  const s0 = openSheet('<div class="hd"><h2>הוספת לקוח לפיצול היומי</h2><button class="x" data-close>×</button></div><div class="empty">טוען לקוחות…</div>');
+  try { await loadBook(true); } catch (e) { s0.el.innerHTML = `<div class="note err">${esc(e.message)}</div>`; return; }
+  const a0 = ctx.a, inSplit = (e) => (a0.records || []).some(r => r && ((e.id && r.cid === e.id) || normName(r.n) === normName(e.n)));
+  const s = openSheet(`<div class="hd"><h2>הוספת לקוח לפיצול היומי</h2><button class="x" data-close>×</button></div>
+    <p class="small muted">פיצול ${esc(dmy(a0.date))} · בחר לקוח קיים לפי שם או טלפון</p>
+    <input class="in" type="search" id="sxq" placeholder="שם או טלפון של הלקוח" autocomplete="off" enterkeyhint="search">
+    <div id="sxres" style="margin-top:8px"></div>`);
+  const el = s.el; let hits = [];
+  const idx = ncIndex(null);
+  const search = (q) => {
+    const toks = normName(q).split(' ').filter(Boolean), dg = q.replace(/\D/g, ''), dq = dg.length >= 3 ? sgNormPhone(dg) : '', letters = /[^\d\s\-+().]/.test(q);
+    return idx.filter(e => letters ? toks.every(t => normName(e.n).includes(t)) : !!(dq && e.d && e.d.includes(dq)))
+      .sort((x, y) => (y.reg ? 1 : 0) - (x.reg ? 1 : 0) || x.n.localeCompare(y.n, 'he')).slice(0, 12);
+  };
+  const render = () => {
+    const q = $('#sxq', el).value.trim(), box = $('#sxres', el);
+    if (!q) { box.innerHTML = '<p class="small muted">הקלד לפחות שתי אותיות של השם, או 3 ספרות של הטלפון.</p>'; return; }
+    hits = search(q);
+    box.innerHTML = hits.length ? `<div class="list">${hits.map((e, i) => `<div class="li noc sx-hit"><div class="t">${esc(e.n)}${e.reg ? ' <span class="pill ok">כרטיס לקוח</span>' : ''}${inSplit(e) ? ' <span class="pill warn">כבר בפיצול היום</span>' : ''}</div>
+      <div class="a"><button class="btn sm" type="button" data-sx="${i}">בחר</button></div><div class="m"><span class="num">${esc(e.ph || 'אין טלפון')}</span>${e.c ? `<span>גובה בכרטיס: ${esc(e.c)}</span>` : ''}<span class="small">${esc([...e.src].join(', '))}</span></div></div>`).join('')}</div>`
+      : '<div class="empty">לא נמצא לקוח קיים. לקוח חדש מקימים ב״הקמת לקוח חדש״.</div>';
+  };
+  let t; $('#sxq', el).addEventListener('input', () => { clearTimeout(t); t = setTimeout(render, 140); });
+  $('#sxres', el).addEventListener('click', (ev) => { const b = ev.target.closest('[data-sx]'); if (b && hits[+b.dataset.sx]) form(hits[+b.dataset.sx]); });
+  render(); setTimeout(() => $('#sxq', el)?.focus(), 60);
+
+  // שלב 2: סכום, גובה (הלשונית הפתוחה נבחרת מראש), שעה והערה
+  const form = (e) => {
+    const colls = [...new Set([...knownCollectors(), ...(a0.records || []).map(r => cleanColl(r && r.c)).filter(Boolean)].filter(Boolean))].sort((x, y) => x.localeCompare(y, 'he'));
+    const pre = ctx.coll || '';
+    if (pre && !colls.includes(pre)) colls.unshift(pre);
+    const opId = uid(); let busy = false;
+    const f = openSheet(`<div class="hd"><h2>הוספה לפיצול ${esc(dmy(a0.date))}</h2><button class="x" data-close>×</button></div>
+      <div class="card" style="margin:0 0 10px;padding:10px"><b id="sxf-n">${esc(e.n)}</b> <span class="num muted">${esc(e.ph || 'אין טלפון')}</span>${e.reg ? ' <span class="pill ok">כרטיס לקוח</span>' : ' <span class="pill">אין כרטיס לקוח</span>'}${inSplit(e) ? '<div class="note warn small" style="margin-top:6px">הלקוח כבר מופיע בפיצול של היום. ההוספה תיצור לו חוב נוסף.</div>' : ''}</div>
+      <div class="grid">
+        <label class="f">סכום לאיסוף (₪)<input class="in n" id="sxf-a" inputmode="decimal" autocomplete="off"></label>
+        <label class="f">גובה<select class="in" id="sxf-c"><option value="">— בחר גובה —</option>${colls.map(c => `<option ${c === pre ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+        <label class="f">שעה (רשות)<input class="in" id="sxf-t" inputmode="numeric" placeholder="למשל 10:30"></label>
+        <label class="f">הערה (רשות)<input class="in" id="sxf-note"></label></div>
+      <div id="sxf-err"></div>
+      <div class="row" style="margin-top:10px"><button class="btn xl" id="sxf-ok" style="flex:2">הוסף לפיצול</button><button class="btn ghost" type="button" data-close style="flex:1">ביטול</button></div>`);
+    const fe = f.el, err = (m) => { $('#sxf-err', fe).innerHTML = m ? `<div class="note err" role="alert">${esc(m)}</div>` : ''; };
+    setTimeout(() => $('#sxf-a', fe)?.focus(), 60);
+    $('#sxf-ok', fe).onclick = async (ev) => {
+      if (busy) return;
+      const amt = num($('#sxf-a', fe).value), c = cleanColl($('#sxf-c', fe).value), tRaw = $('#sxf-t', fe).value.trim(), tm = tRaw ? normTime(tRaw) : '';
+      if (!(amt > 0)) return err('הזן סכום לאיסוף גדול מ־0');
+      if (!c) return err('בחר גובה');
+      if (tRaw && !tm) return err('השעה לא תקינה. כתוב למשל 10:30');
+      busy = true; ev.target.disabled = true; ev.target.textContent = 'מוסיף…'; err('');
+      const parts = ncName(e.n).split(' ');
+      const row = { n: ncName(e.n), ph: e.ph || '', a: Math.round(amt * 100) / 100, c, t: tm, h: e.h || '', note: $('#sxf-note', fe).value.trim(), fn: parts[0] || '', ln: parts.slice(1).join(' '), cnt: 1, side: false, man: 1, ...(e.id ? { cid: e.id } : {}) };
+      try {
+        for (let attempt = 0; ; attempt++) {
+          const a = await get('/api/accounts/' + a0.id);
+          const data = { ...a }; ['prev', '_version', '_updatedAt', '_updatedBy', '_times', 'id'].forEach(k => delete data[k]);
+          data.records = [...(data.records || []), row];
+          try { await save('PUT', '/api/accounts/' + a.id, { data, baseVersion: a._version, opId: opId + ':' + attempt, note: 'הוספת לקוח קיים: ' + row.n }, { label: 'הוספת לקוח לפיצול', queue: false }); break; }
+          catch (x) { if (x.status !== 409 || attempt) throw x; }
+        }
+      } catch (x) { busy = false; ev.target.disabled = false; ev.target.textContent = 'הוסף לפיצול'; return err('ההוספה לא נשמרה — ' + (x.network ? 'אין קליטה.' : x.message) + ' נסה שוב.'); }
+      f.close(); await ctx.reload();
+      toast(`${row.n} נוסף לפיצול ${dmy(a0.date)} אצל ${c}: ${money(row.a).replace(/<[^>]+>/g, '')}`, 6000);
+    };
+  };
 }

@@ -11,7 +11,7 @@ import { BOOK, bookSize, knownCollectors, fillFromBook, workText, wCollText, wCo
 import { ensureStyle, sharePdf, resave } from './work-tools-pdf.js';
 import { dayReportHTML, dayReportText, DR_CSS } from './work-day-pdf.js';
 let drS = false; const drStyle = () => { if (drS) return; drS = true; const st = document.createElement('style'); st.textContent = DR_CSS; document.head.appendChild(st); };
-import { loadBook, splitClientSheet, renderClientsDb } from './work-tools-clients.js';
+import { loadBook, splitClientSheet, splitAddExisting, renderClientsDb } from './work-tools-clients.js';
 import { App } from '../app.js';
 
 const fin = (App) => !!(App.can && App.can.finance);
@@ -307,5 +307,6 @@ editorAction('work', {
 
 // ===================== 6. מאגר לקוחות והקמת לקוח מתוך פיצול =====================
 accountAction('split', { label: 'הקמת לקוח חדש', can: (App) => fin(App), run: (ctx) => splitClientSheet(ctx) });
+accountAction('split', { label: '＋ הוספת לקוח לפיצול היומי', can: (App) => fin(App), run: (ctx) => splitAddExisting(ctx) });
 route('clients-db', async (view, args, q) => { await renderClientsDb(view, args, q); });
 more({ href: '#/clients-db', label: 'מאגר לקוחות (כרטיסי לקוח)', can: (App) => fin(App), order: 20 });
