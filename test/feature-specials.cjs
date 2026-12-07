@@ -162,7 +162,7 @@ const BAD = [['עמודה א', 'עמודה ב'], ['1', '2']];
     assert.strictEqual(await p.inputValue(`[data-l="sprec"][data-r="${(await spRow('ורד בלי יתרה'))[0]}"][data-k="a"]`), '', 'יתרה חסרה נשארת ריקה');
   });
   await step('״איחוד שורות״ בקבוצה המיוחדת: דליה — 2 חובות בשורה אחת (4→3), הסכום לא משתנה; האיסוף היומי לא נגע; ״הפרד לשורות״ מחזיר', async () => {
-    await p.click('[data-spm="rows"]'); await p.waitForSelector('#ed-sprec tr.mghead');
+    await p.click('[data-lm="sprec|rows"]'); await p.waitForSelector('#ed-sprec tr.mghead');
     assert.match(await p.innerText('#ed-sprec tr.mghead'), /דליה מנותקת[\s\S]*2 חובות[\s\S]*5,000/); assert.match(await p.innerText('#ed-h-sprec'), /\(3\) · יתרות ידועות 8,000/);
     assert.match(await p.innerText('#ed-h-records'), /\(3\) · סה״כ 5,000/); assert.strictEqual(await p.$$eval('#ed-sprec', x => x.length), 1);
     await p.click('#ed-sprec [data-mgsep]'); await p.waitForFunction(() => !document.querySelector('#ed-sprec tr.mghead')); assert.match(await p.innerText('#ed-h-sprec'), /\(4\)/);
@@ -170,7 +170,7 @@ const BAD = [['עמודה א', 'עמודה ב'], ['1', '2']];
   await step('הערה בשורה + ״איחוד חובות כפולים״ בקבוצה המיוחדת בלבד; ״אבי דמה״ נשאר בשתי הקבוצות; שמירה', async () => {
     const v = (await spRow('ורד בלי יתרה'))[0]; await p.fill(`[data-l="sprec"][data-r="${v}"][data-k="note"]`, 'התקשרתי — מבקשת הסדר');
     await p.locator(`[data-l="sprec"][data-r="${v}"][data-k="note"]`).dispatchEvent('change');
-    await p.click('[data-spm="debts"]'); await p.waitForFunction(() => /\(3\)/.test(document.getElementById('ed-h-sprec').textContent));
+    await p.click('[data-lm="sprec|debts"]'); await p.waitForFunction(() => /\(3\)/.test(document.getElementById('ed-h-sprec').textContent));
     assert.match(await p.innerText('#ed-h-sprec'), /\(3\) · יתרות ידועות 8,000/); const d = await spRow('דליה מנותקת'); assert.strictEqual(d.length, 1);
     assert.strictEqual(await p.inputValue(`[data-l="sprec"][data-r="${d[0]}"][data-k="a"]`), '5000'); assert.strictEqual(await p.inputValue(`[data-l="sprec"][data-r="${d[0]}"][data-k="note"]`), 'לא עונה · חוב שני מהכרטיס');
     assert.strictEqual(await p.inputValue(`[data-l="sprec"][data-r="${(await spRow('ורד בלי יתרה'))[0]}"][data-k="note"]`), 'התקשרתי — מבקשת הסדר');

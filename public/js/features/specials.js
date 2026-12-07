@@ -22,6 +22,9 @@ const CSS = `.sp-ups{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-
 .spx td{border:0;padding:3px 0}.spx td.nm{font-size:17px;font-weight:700}.spx td[data-l]::before{content:attr(data-l) ': ';color:var(--muted);font-weight:400}}
 .spx-empty{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;border-inline-start:6px solid #f3c98b}.spx-empty .t{color:#92400e;font-weight:700}
 .spm{display:grid;gap:6px;margin:8px 0}.spm .r{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:10px}
+.mgnotes{display:grid;gap:6px;margin-top:8px;max-width:min(78vw,640px)}.mgn{display:grid;grid-template-columns:minmax(90px,auto) 1fr;gap:8px;align-items:center}.mgn span{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:14px}
+.clr-opts{display:grid;gap:8px;margin:10px 0}.clr-o{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;cursor:pointer}.clr-o:has(input:checked){border-color:#b91c1c;background:#fef2f2}
+.clr-o input{margin-top:4px;width:20px;height:20px}.clr-o small{display:block;color:var(--muted);font-size:14px}.clr-snaps{display:grid;gap:8px}.clr-snap{margin:0;display:grid;gap:4px}.clr-snap .btn{justify-self:start}
 .ed-sprec{border-inline-start:6px solid #d97706}.ed-sprec h2{color:#92400e}
 .spx td .sub{display:block;font-size:13px;color:var(--muted);font-weight:400}.dc-hd{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:14px 2px 6px}.dc-hd h2{margin:0;font-size:19px}.dc-hd span{color:var(--muted)}
 .spm .r.u{border-color:#e8a23a;background:#fff7e6}.spm .r .h{font-weight:600;word-break:break-word}.spm .r .h small{display:block;color:var(--muted);font-weight:400}`;
@@ -59,7 +62,7 @@ export function rowsOf(P) {
   const [N, FN, LN, PH, BAL, NOTE] = ['n', 'fn', 'ln', 'ph', 'bal', 'note'].map(by);
   const out = [];
   for (const row of P.raw.slice(P.hdr + 1)) {
-    const v = (i) => cell((row || [])[i]);
+    const v = (i) => fixIsoDate(cell(dateCell((row || [])[i])));
     let n = N.map(v).filter(Boolean).join(' '); if (!n) n = [...FN, ...LN].map(v).filter(Boolean).join(' ');
     if (!n || TOTAL_RE.test(n)) continue;
     const bs = BAL.map(v).find(Boolean) || '';
@@ -67,6 +70,11 @@ export function rowsOf(P) {
   }
   return out;
 }
+// תאריך בקובץ: אובייקט Date או מחרוזת ISO (״2026-12-06T00:00:00.000״) — נשמר כתאריך רגיל 06.12.2026
+const dateCell = (x) => x instanceof Date && !isNaN(x) ? x.toISOString() : x;
+const ISO_T = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
+export const fixIsoDate = (t) => { const m = String(t).trim().match(ISO_T); if (!m) return t; if (!m[6]) return `${m[3]}.${m[2]}.${m[1]}`;
+  const d = new Date(String(t).trim()); if (isNaN(d)) return t; const [y, mo, da] = d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }).split('-'); return `${da}.${mo}.${y}`; };
 const totals = (rows) => { const k = rows.filter(x => x.bal != null); return { count: rows.length, known: k.length, total: r2(k.reduce((s, x) => s + x.bal, 0)) }; };
 
 // ---- חלון ההעלאה (מסך הפיצול וגם ״ניהול גבייה יומית״) ----
