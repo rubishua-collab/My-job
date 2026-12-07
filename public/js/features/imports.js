@@ -220,6 +220,7 @@ editorAction('split', {
           r.imp = impId; return r;
         });
         state.records = fresh.concat(manual);
+        state.impFile = { name: P.fileName || '', n: fresh.length, at: Date.now() }; // מוצג בכרטיס ״איסוף יומי״ במסך הפיצול
         s.close(); redraw(); toast(`נקראו ${fresh.length} שורות מהקובץ${manual.length ? ` · נשמרו ${manual.length} שורות ידניות` : ''}. לחץ ״שמור״ כדי לשמור את הפיצול.`);
       };
     };

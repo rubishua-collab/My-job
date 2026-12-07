@@ -5,6 +5,7 @@ import { $, $$, esc, money, dmy, weekday, todayISO, when, toast } from '../ui.js
 import { route, more, todayPanel } from '../registry.js';
 import { App, onLive } from '../app.js';
 import { betweenHTML, bindBetween, bwStyle } from '../between-view.js';
+import { specialSectionHTML, bindSpecialSection } from './specials.js';
 
 const CSS = `.dc-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.dc-sum .k{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px}
 .dc-sum .k .l{font-size:13px;color:var(--muted)}.dc-sum .k .v{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}.dc-sum .k.hl{background:var(--band);color:var(--band-fg)}.dc-sum .k.hl .l{color:var(--band-muted)}
@@ -21,7 +22,7 @@ async function renderDaily(view, args, q) {
   let date = (q && q.get('date')) || todayISO();
   let off = null, timer = null;
   const draw = async () => {
-    let D; try { D = await get('/api/between/summary?date=' + encodeURIComponent(date)); } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    let D, SP = null; try { [D, SP] = await Promise.all([get('/api/between/summary?date=' + encodeURIComponent(date)), get('/api/specials?date=' + encodeURIComponent(date)).catch(() => null)]); } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     const y = window.scrollY, T = D.T, P = D.pending, PD = P.devices || [], PC = P.corrections || [], UB = P.unknownBy || 0, nP = P.handovers.length + P.expenses.length + P.requests.length + PD.length + PC.length + (UB ? 1 : 0);
     const openRows = D.rows.filter(r => !(r.close && r.close.status === 'closed')), readyRows = openRows.filter(r => !r.blockers.length);
     view.innerHTML = `<div class="band"><div class="grow"><div class="eyebrow">ניהול</div><h1>ניהול גבייה יומית</h1><div class="small" style="color:var(--band-muted)">${esc(weekday(date))} ${dmy(date)}</div></div>
@@ -33,6 +34,7 @@ async function renderDaily(view, args, q) {
       <div class="k"><div class="l">הוצאות מאושרות</div><div class="v">${money(T.exp)}</div>${T.xpend ? `<div class="small">+ ${money(T.xpend)} ממתינות</div>` : ''}</div>
       <div class="k"><div class="l">כסף שקיבלתי מהגובים</div><div class="v">${money(T.hand)}</div>${T.hpend ? `<div class="small">+ ${money(T.hpend)} ממתינות לאישור</div>` : ''}</div>
       <div class="k hl"><div class="l">יתרה למסירה (סוף היום)</div><div class="v">${money(T.bal)}</div></div></div>
+    ${specialSectionHTML(SP, date)}
     <div class="card" id="dc-pend"><div class="row sp"><h2>ממתין לפעולה שלי (${nP})</h2><a class="btn ghost sm" href="#/todo">לטיפול</a></div>
       ${!nP ? '<div class="small muted">אין כרגע דיווחים שממתינים לך.</div>' : ''}
       ${P.handovers.map(h => `<div class="dc-p" data-h="${esc(h.id)}"><div><b>${esc(h.c)}</b> דיווח מסירת כסף · ${dmy(h.date)} ${when(h.at).split(' ').pop()}${h.note ? ' · ' + esc(h.note) : ''}</div><div>${money(h.a)}</div>
@@ -58,6 +60,7 @@ async function renderDaily(view, args, q) {
       ${D.rows.map(r => `<div class="row" style="margin-top:6px"><span style="min-width:110px;font-weight:600">${esc(r.c)}</span><input class="in num" data-open="${esc(r.c)}" inputmode="decimal" value="${r.openSet ? esc(r.open) : ''}" placeholder="0" style="max-width:140px"><button class="btn sm ghost" data-open-s="${esc(r.c)}">שמור יתרת פתיחה</button></div>`).join('')}
     </details></div>`;
     window.scrollTo(0, y);
+    bindSpecialSection(view, SP, date, draw);
     $('#dc-d', view).onchange = (e) => { date = e.target.value || todayISO(); history.replaceState(null, '', '#/daily-coll?date=' + date); draw(); };
     const act = async (b, url, body, msg) => { b.disabled = true; try { await save('POST', url, { opId: uid(), ...body }, { queue: false }); toast(msg); draw(); } catch (e) { b.disabled = false; toast(e.message); } };
     $$('[data-dc-ok]', view).forEach(b => b.onclick = () => act(b, `/api/between/handover/${encodeURIComponent(b.dataset.dcOk)}/decide`, { approve: true }, 'אושר — היתרה עודכנה'));
