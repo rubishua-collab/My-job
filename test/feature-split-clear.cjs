@@ -137,7 +137,7 @@ const SPECIAL = [['שם הלקוח', 'נייד', 'יתרת חוב', 'הערות'
     assert.match(await p.innerText('#sheet'), /הערה א · הערה ב — עודכנה בשורה המאוחדת/); await p.click('#sheet .x');
     // לא נגעו: פיצול אחר, דף הגבייה וסימון ״נאסף״
     assert.strictEqual((await api('GET', '/api/accounts/' + OTHER)).records.length, 1);
-    const w = await api('GET', '/api/accounts/' + WID); assert.strictEqual(w.entries.length, 1); assert.strictEqual(w.entries[0].s, 'נאסף'); assert.strictEqual(w.entries[0].a, 900);
+    const w0 = await api('GET', '/api/accounts/' + WID), w = { ...w0, entries: w0.entries.filter(e => !e.sp) }; assert.strictEqual(w.entries.length, 1); assert.strictEqual(w.entries[0].s, 'נאסף'); assert.strictEqual(w.entries[0].a, 900); // ״גבייה מיוחדת״ שסומנה נשארת ברשימה (רישום של מה שנגבה)
     // קבצים חדשים באותו תאריך
     await p.click('[data-spu-daily]'); await p.setInputFiles('#imp-file', await xlsx('daily2.xlsx', DAILY)); await p.waitForSelector('#sp-imp-ok'); await p.click('#sp-imp-ok');
     await p.waitForFunction(() => document.querySelectorAll('[data-l="records"][data-k="n"]').length > 0);

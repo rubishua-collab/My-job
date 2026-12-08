@@ -115,7 +115,8 @@ const BAD = [['עמודה א', 'עמודה ב'], ['1', '2']];
     await p.click('[data-spu-special]'); await p.setInputFiles('#spx-f', await xlsx('special-new.xlsx', SPECIAL2)); await p.click('#spx-save');
     await p.waitForFunction(() => /special-new\.xlsx/.test(document.querySelector('[data-spu-sinfo]')?.textContent || ''));
     const after = await api('GET', '/api/accounts/' + WID), sp1 = await api('GET', '/api/accounts/' + SID);
-    assert.deepStrictEqual(after.entries.map(e => [e.n, e.a, e.c, e.s]), before.entries.map(e => [e.n, e.a, e.c, e.s])); assert.strictEqual(after._version, before._version);
+    const reg = (w) => w.entries.filter(e => !e.sp).map(e => [e.n, e.a, e.c, e.s]); assert.deepStrictEqual(reg(after), reg(before)); // השורות הרגילות לא השתנו; הגבייה המיוחדת מתעדכנת מהקובץ החדש (sp-work.js)
+    assert.deepStrictEqual(after.entries.filter(e => e.sp).map(e => e.n).sort(), ['זיו חדש', 'חן חדשה'].sort(), 'הגבייה המיוחדת באיסוף = הקובץ החדש');
     assert.strictEqual(after.entries[0].s, 'נאסף'); assert.strictEqual(sp1._version, sp0._version, 'הפיצול לא נשמר מחדש');
     const S = await api('GET', '/api/specials?date=' + TODAY); assert.strictEqual(S.count, 2); assert.strictEqual(S.total, 7000);
     const D = await api('GET', '/api/between/summary?date=' + TODAY); assert.strictEqual(D.T.due, 5000); assert.strictEqual(D.T.got, 2000);
