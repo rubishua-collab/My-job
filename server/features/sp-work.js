@@ -31,10 +31,16 @@ export function spEntries(date, rows) {
 export async function register(ctx) {
   const { listDocs, getDoc, putDoc, now } = ctx;
   // מסנכרן את רשימת האיסוף הראשית של התאריך עם הגביות המיוחדות. מחזיר true אם משהו השתנה
-  const spSync = (date, user) => {
+  // hint = מסמך רשימת האיסוף שכבר נטען (GET): בלי רשימה מיוחדת לתאריך ובלי שורות מיוחדות — אין מה לעשות (בלי לסרוק את כל החשבונות).
+  // אחרי בדיקה שלא שינתה כלום — אותה גרסה של הרשימה ושל האיסוף לא נבדקת שוב
+  const seen = new Map();
+  const spSync = (date, user, hint) => {
     if (!ISO.test(String(date || ''))) return false;
-    const W = mainWork(listDocs, date); if (!W || W.deleted) return false;
     const S = getDoc('specials', 'sp-' + date), rows = S && !S.deleted && S.data ? S.data.rows || [] : [];
+    if (hint && !rows.length && !(hint.data.entries || []).some(e => e && e.sp)) return false;
+    const memo = hint ? `${S ? S.version : 0}|${hint.id}|${hint.version}` : '';
+    if (memo && seen.get(date) === memo) return false;
+    const W = mainWork(listDocs, date); if (!W || W.deleted) return false;
     const want = new Map(spEntries(date, rows).map(e => [e._k, e]));
     const old = W.data.entries || [], out = [];
     // תשלום חלקי / פיצול (״/part״) יוצר שורות נוספות באותה קבוצת חוב (dg) — הסכום שלהן יורד מהיתרה של השורה הראשית
@@ -52,10 +58,10 @@ export async function register(ctx) {
       out.push(x);
     }
     for (const w of want.values()) { const x = { ...w }; if (!x.p) delete x.p; if (!x.t) delete x.t; out.push(x); changed = true; }
-    if (!changed) return false;
+    if (!changed) { if (memo && W.id === hint.id) seen.set(date, memo); return false; }
     const nS = out.filter(e => e && e.sp).length;
     putDoc('accounts', W.id, { ...W.data, entries: out, updatedAt: now() }, { user: user || SYS, action: 'גבייה מיוחדת — עדכון מהפיצול', note: `${date} · ${nS} שורות גבייה מיוחדת` });
     return true;
   };
-  ctx.spSync = (date, user) => { try { return spSync(date, user); } catch (e) { console.error('spSync', e); return false; } };
+  ctx.spSync = (date, user, hint) => { try { return spSync(date, user, hint); } catch (e) { console.error('spSync', e); return false; } };
 }

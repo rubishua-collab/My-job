@@ -70,7 +70,7 @@ export async function register(ctx) {
   const myExp = (date, k) => listDocs('accounts').filter(d => d.data.kind === 'work' && d.data.date === date)
     .flatMap(d => (d.data.expenses || []).filter(x => x && (x.n || x.a) && collKey(cleanColl(x.c)) === k)).map(pubX).sort((x, y) => String(x.t).localeCompare(String(y.t)));
   r.get('/api/public/coll/:token', (req, res, { params }) => {
-    const B0 = byTok(params.token); if (ctx.spSync) ctx.spSync(B0.date); // ״גבייה מיוחדת״ מהפיצול של התאריך (sp-work.js)
+    const B0 = byTok(params.token); if (ctx.spSync && B0.W) ctx.spSync(B0.date, null, B0.W); // ״גבייה מיוחדת״ מהפיצול של התאריך (sp-work.js)
     const { L, W, k, date, perm } = byTok(params.token);
     return { ro: pastRO(perm, date), mev: mevFor(k, date), c: L.data.c, date, perm: !!perm, published: !!W, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(e => collLocked(W.id, e) ? { ...pub(e), chk: 1 } : pub(e)) : [], exp: myExp(date, k) };
   });

@@ -50,7 +50,7 @@ r.get('/api/accounts', (req, res, { user, q }) => listAccounts(user, q.get('kind
 r.get('/api/accounts/:id', (req, res, { user, params }) => {
   let d = getDoc('accounts', params.id); if (!d || d.deleted) throw err(404, 'החשבון לא נמצא');
   // איסוף יום: ״גבייה מיוחדת״ מהפיצול של אותו תאריך (גם לחובות שנשמרו לפני התיקון) — server/features/sp-work.js
-  if (d.data.kind === 'work' && featureCtx.spSync && featureCtx.spSync(d.data.date)) d = getDoc('accounts', params.id);
+  if (d.data.kind === 'work' && featureCtx.spSync && featureCtx.spSync(d.data.date, null, d)) d = getDoc('accounts', params.id);
   const a = filterForUser(user, { id: d.id, ...d.data }); if (!a) throw err(403, 'אין לך הרשאה לחשבון הזה');
   const extra = {};
   if (a.kind === 'morning') { const p = prevMorning(listDocs('accounts').map(x => ({ id: x.id, ...x.data })), a.date, a.id); extra.prev = p; }
