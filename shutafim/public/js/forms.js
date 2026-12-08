@@ -116,23 +116,28 @@ export async function saleForm({ customerId, onDone } = {}) {
 export async function receiptForm({ customerId, onDone } = {}) {
   const customers = await get('/api/customers');
   const withDebt = customers.filter(c => c.open > 0);
+  const now = new Date().toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', hour12: false });
   const s = sheet('קבלת תשלום', h`
-    ${field('לקוח', raw(`<select id="cu">${(customerId ? customers.filter(c => c.id === customerId) : withDebt).map(c => `<option value="${c.id}">${c.name.replace(/</g, '')} · חוב ${ilsT(c.open)}</option>`).join('') || '<option value="">אין לקוחות עם חוב פתוח</option>'}</select>`))}
-    <div class="grid2">${field('סכום שהתקבל', money('am'))}${field('תאריך', dateIn('dt'))}
-    ${field('אמצעי תשלום', methodSel('mt'))}${field('מי מהשותפים קיבל', raw(`<select id="rb">${partnerOptions(myPid()).join('')}</select>`))}</div>
-    ${field('איפה הכסף עכשיו', destSel('ds'), 'אם הכסף אצל השותף — הוא יופיע ככספי העסק המוחזקים אצלו. העברה לקופה תירשם בנפרד כהעברה פנימית.')}
+    <p class="tiny muted">קבלה מופקת רק על כסף שהתקבל בפועל. תשלום מתוכנן נשאר ממתין בלוח התשלומים.</p>
+    ${field('לקוח', raw(`<select id="cu">${(customerId ? customers.filter(c => c.id === Number(customerId)) : withDebt).map(c => `<option value="${c.id}">${c.name.replace(/</g, '')} · חוב ${ilsT(c.open)}</option>`).join('') || '<option value="">אין לקוחות עם חוב פתוח</option>'}</select>`))}
+    <div id="pend"></div>
+    <div class="grid2">${field('סכום שהתקבל', money('am'))}${field('תאריך התשלום', dateIn('dt'))}
+    ${field('שעה', raw(`<input id="tm" type="time" value="${now}">`))}${field('אמצעי תשלום', methodSel('mt'))}
+    ${field('מי מהשותפים קיבל', raw(`<select id="rb">${partnerOptions(myPid()).join('')}</select>`))}${field('איפה הכסף עכשיו', destSel('ds'))}</div>
     <h3>איזה חוב התשלום מכסה</h3>
     <div class="seg wide" id="am2" style="margin:8px 0"><button class="on" data-v="auto">אוטומטי — מהמוקדם למאוחר</button><button data-v="manual">בחירה ידנית</button></div>
     <div id="inst"></div>
+    <div id="exps"></div>
     ${fileField('att')}
     ${field('הערה', raw('<input id="nt">'))}
-    <button class="btn block" id="sv">שמירת התקבול</button>`);
-  const R = s.el; let alloc = 'auto', open = [];
+    <button class="btn block" id="sv">שמירה והפקת קבלה</button>`);
+  const R = s.el; let alloc = 'auto', open = [], cu = null;
   const load = async () => {
     const id = v(R, 'cu'); if (!id) return;
-    const cu = await get('/api/customers/' + id);
+    cu = await get('/api/customers/' + id);
     open = cu.sales.flatMap(sl => sl.installments.filter(i => i.open > 0).map(i => ({ ...i, saleDate: sl.date, qty: sl.units })));
-    drawInst();
+    $('#pend', R).innerHTML = cu.pending?.collect ? h`<div class="note-box small">חוב רשום ${ils(cu.open)} · גבייה ממתינה לאישור ${ils(cu.pending.collect)}</div>`.s : '';
+    drawInst(); drawExp();
   };
   const drawInst = () => {
     $('#inst', R).innerHTML = h`<table class="t"><thead><tr><th>עסקה</th><th>מועד</th><th>יתרה</th><th>${alloc === 'manual' ? 'סכום לכיסוי' : 'מצב'}</th></tr></thead><tbody>
@@ -140,16 +145,28 @@ export async function receiptForm({ customerId, onDone } = {}) {
       <td>${alloc === 'manual' ? raw(`<input inputmode="decimal" data-inst="${i.id}" placeholder="0">`) : h`<span class="chip ${i.status}">${STATUS[i.status]}</span>`}</td></tr>`)}</tbody></table>
       <div class="hint">סה״כ חוב פתוח: ${ils(open.reduce((a, i) => a + i.open, 0))}</div>`;
   };
+  // הוצאות העסקה (שליח וכו׳) — נרשמות פעם אחת לעסקה, לא לכל תשלום
+  const drawExp = () => {
+    const sales = cu.sales.filter(sl => sl.open > 0 || sl.directExpenses.length);
+    $('#exps', R).innerHTML = sales.length ? h`<details class="card" style="margin-top:8px"><summary class="small">הוצאות העסקה (פנימי · לא מופיע בקבלה)</summary>
+      ${sales.map(sl => h`<div style="margin:6px 0"><b class="small">${dmy(sl.date)} · ${sl.units} יח׳</b>
+        ${sl.directExpenses.map(e => h`<div class="tiny">${expLine(e)}</div>`)}
+        <button class="btn ghost sm" data-xs="${sl.id}">＋ הוצאה לעסקה</button></div>`)}</details>`.s : '';
+    $$('[data-xs]', R).forEach(b => b.onclick = () => { const sl = cu.sales.find(x => x.id === Number(b.dataset.xs)); expenseForm({ sale: { id: sl.id, customerId: cu.id, label: `${cu.name} (${dmy(sl.date)})` }, onDone: load }); });
+  };
   $('#cu', R).onchange = load;
   $$('#am2 button', R).forEach(b => b.onclick = () => { alloc = b.dataset.v; $$('#am2 button', R).forEach(x => x.classList.toggle('on', x === b)); drawInst(); });
   load();
   bindSubmit(R, '#sv', async (key) => {
     const allocations = alloc === 'manual' ? $$('[data-inst]', R).filter(i => toAg(i.value) > 0).map(i => ({ installmentId: i.dataset.inst, amount: i.value })) : undefined;
     const attachment = await uploadFrom(R, 'att');
-    await api('POST', '/api/receipts', { customerId: v(R, 'cu'), amount: v(R, 'am'), date: v(R, 'dt'), method: v(R, 'mt'), receivedBy: v(R, 'rb'), dest: v(R, 'ds'), allocations, note: v(R, 'nt'), attachment }, { idem: key });
-    s.close(true); toast('התשלום נרשם'); onDone && onDone();
+    const out = await api('POST', '/api/receipts', { customerId: v(R, 'cu'), amount: v(R, 'am'), date: v(R, 'dt'), time: v(R, 'tm') || null, method: v(R, 'mt'), receivedBy: v(R, 'rb'), dest: v(R, 'ds'), allocations, note: v(R, 'nt'), attachment }, { idem: key });
+    s.close(true); onDone && onDone();
+    if (out.doc) { const { receiptDone } = await import('./receipt.js'); receiptDone(out.doc); } else toast('התשלום נרשם');
   });
 }
+// שורת הוצאה בעסקה: "שליח · 75 ₪ · שולם מקופת העסק"
+export const expLine = (e) => `${e.category}${e.description ? ' (' + e.description + ')' : ''} · ${ilsT(e.amount)} · ${e.source === 'pocket' ? `שולם מכיסו של ${e.paidByName}` : 'שולם מ' + e.sourceName}${e.charge ? ' · חויב ללקוח' : ''}`;
 
 // ---------- השקעה ----------
 export function investmentForm({ onDone, edit } = {}) {
@@ -168,38 +185,72 @@ export function investmentForm({ onDone, edit } = {}) {
 
 // ---------- הוצאה ----------
 export async function expenseForm({ onDone, edit, sale } = {}) {
-  const cats = S.meta.categories || [];
-  const sales = sale ? [] : await get('/api/sales').catch(() => []);
-  const linked = sale || (edit?.sale_id ? { id: edit.sale_id, label: edit.customerName } : null);
-  const s = sheet(edit ? 'עריכת הוצאה' : 'הוספת הוצאה', h`
+  const types = S.meta.expenseTypes || ['שליח', 'הובלה', 'אריזה', 'אחר'];
+  const cats = [...new Set([...types, ...(S.meta.categories || [])])];
+  // שיוך: כללית / ללקוח (עסקה מסוימת או ללקוח בלבד)
+  let link = sale ? { customerId: sale.customerId || null, saleId: sale.id, label: sale.label }
+    : edit?.customer_id ? { customerId: edit.customer_id, saleId: edit.sale_id || null, label: edit.customerName } : null;
+  const orig = edit ? { customerId: edit.customer_id || null, saleId: edit.sale_id || null } : null;
+  const s = sheet(edit ? 'עריכת הוצאה' : sale ? 'הוצאה לעסקה' : 'הוספת הוצאה', h`
+    ${sale ? h`<div class="note-box small">ההוצאה תקושר לעסקה של <b>${sale.label}</b> ותקטין את הרווח שלה. חוב הלקוח לא משתנה.</div>` : h`
+      <div class="seg wide" id="mode" style="margin-bottom:10px"><button data-v="general" class="${link ? '' : 'on'}">הוצאה כללית</button><button data-v="customer" class="${link ? 'on' : ''}">הוצאה ללקוח</button></div>
+      <div id="cuw" class="${link ? '' : 'hidden'}">
+        ${field('לקוח', raw('<input id="cq" placeholder="חיפוש לפי שם או טלפון" autocomplete="off">'))}<div id="cr"></div>
+        <div id="sw"></div>
+      </div>`}
+    ${field('סוג הוצאה', raw(`<div class="chips" id="ty">${types.map(t => `<button type="button" class="chip" data-t="${t}">${t}</button>`).join('')}</div>`))}
     <div class="grid2">${field('סכום', money('am', edit ? edit.amount / 100 : ''))}${field('תאריך', dateIn('dt', edit?.date))}</div>
     ${field('קטגוריה', raw(`<input id="ct" list="cats" value="${(edit?.category || '').replace(/"/g, '&quot;')}"><datalist id="cats">${cats.map(c => `<option value="${c.replace(/"/g, '&quot;')}">`).join('')}</datalist>`))}
     ${field('תיאור', raw(`<input id="de" value="${(edit?.description || '').replace(/"/g, '&quot;')}">`))}
     ${field('מאיזה מקור שולם', raw(`<select id="sr"><option value="cash">קופת העסק</option><option value="pocket" ${edit?.source === 'pocket' ? 'selected' : ''}>מכיסו של שותף (מגיע לו החזר)</option><option value="held" ${edit?.source === 'held' ? 'selected' : ''}>מכספי העסק שאצל שותף</option></select>`))}
     <div id="pbw">${field('מי שילם', raw(`<select id="pb">${partnerOptions(edit?.paid_by ?? myPid()).join('')}</select>`))}</div>
     <div class="note-box small" id="pk"></div>
-    ${sale ? h`<div class="note-box small">ההוצאה תקושר לעסקה של <b>${sale.label}</b> ותופיע ברווח של העסקה.</div>`
-      : field('שיוך לעסקה וללקוח (לא חובה)', raw(`<select id="sa"><option value="">ללא שיוך</option>${sales.map(x => `<option value="${x.id}" ${linked && linked.id === x.id ? 'selected' : ''}>${dmy(x.date)} · ${x.customer.replace(/</g, '')} · ${x.qty} יח׳</option>`).join('')}</select>`), 'הוצאה ישירה (למשל שליח ללקוח) תופיע בכרטיס העסקה ותקטין את הרווח שלה')}
-    ${edit?.charge ? h`<div class="note-box small">הלקוח חויב בהוצאה הזו.</div>` : edit ? '' : h`<label class="f row" id="chw" style="gap:8px"><input type="checkbox" id="chg"><span style="margin:0">להוסיף את הסכום לחוב הלקוח</span></label>`}
+    ${edit?.charge ? h`<div class="note-box small">הלקוח חויב בהוצאה הזו.</div>` : edit ? '' : h`<label class="f row" id="chw" style="gap:8px"><input type="checkbox" id="chg"><span style="margin:0">לחייב את הלקוח בסכום (מוסיף לחוב שלו)</span></label>`}
     ${fileField('att')}
-    ${edit ? field('סיבת העריכה', raw('<input id="rs">')) : ''}
+    ${edit ? field('סיבת העריכה', raw('<input id="rs">'), 'נדרש רק כשמשנים סכום, תאריך, קטגוריה או מקור') : ''}
     <button class="btn block" id="sv">שמירה</button>`);
   const R = s.el;
   const upd = () => {
     const src = v(R, 'sr');
     $('#pbw', R).classList.toggle('hidden', src === 'cash');
-    $('#pk', R).textContent = src === 'pocket' ? `לאחר השמירה יופיע ש־${ilsT(toAg(v(R, 'am')))} מגיעים ל${pname(v(R, 'pb'))} כהחזר הוצאה. ההחזר עצמו לא ייספר כהוצאה נוספת.` : 'ההוצאה תשויך לתקופה לפי תאריך ההוצאה.';
+    $('#pk', R).textContent = src === 'pocket' ? `לאחר השמירה יופיע ש־${ilsT(toAg(v(R, 'am')))} מגיעים ל${pname(v(R, 'pb'))} כהחזר הוצאה. ההחזר עצמו לא ייספר כהוצאה נוספת.` : 'ההוצאה על חשבון העסק ומקטינה את הרווח. חוב הלקוח משתנה רק בחיוב מפורש.';
   };
   ['sr', 'pb', 'am'].forEach(id => $('#' + id, R).oninput = upd); upd();
-  const saleId = () => sale ? sale.id : (v(R, 'sa') || (edit ? '' : undefined));
-  const chw = $('#chw', R); const syncCh = () => { if (chw) chw.classList.toggle('hidden', !saleId()); };
-  if ($('#sa', R)) $('#sa', R).onchange = syncCh; syncCh();
+  $$('#ty [data-t]', R).forEach(b => b.onclick = () => { $('#ct', R).value = b.dataset.t; $$('#ty [data-t]', R).forEach(x => x.classList.toggle('on', x === b)); });
+  const chw = $('#chw', R); const syncCh = () => { if (chw) chw.classList.toggle('hidden', !link?.saleId); };
+  // בחירת לקוח ועסקה
+  const pickCustomer = async (cid, name) => {
+    link = { customerId: cid, saleId: link?.customerId === cid ? link.saleId : null, label: name };
+    $('#cq', R).value = name; $('#cr', R).innerHTML = '';
+    const c = await get('/api/customers/' + cid);
+    $('#sw', R).innerHTML = h`${field('לאיזו עסקה', raw(`<select id="sa"><option value="">ללקוח בלבד (בלי עסקה)</option>${c.sales.slice().reverse().map(x => `<option value="${x.id}" ${link.saleId === x.id ? 'selected' : ''}>${dmy(x.date)} · ${x.units} יח׳ · ${ilsT(x.value)}</option>`).join('')}</select>`), 'הוצאה לעסקה מופיעה ב״הרווח שלנו״ של העסקה; ללקוח בלבד — ברווח הכולל מהלקוח')}`.s;
+    $('#sa', R).onchange = () => { link.saleId = Number($('#sa', R).value) || null; syncCh(); };
+    syncCh();
+  };
+  if (!sale) {
+    $$('#mode button', R).forEach(b => b.onclick = () => { $$('#mode button', R).forEach(x => x.classList.toggle('on', x === b)); $('#cuw', R).classList.toggle('hidden', b.dataset.v !== 'customer'); if (b.dataset.v === 'general') link = null; syncCh(); });
+    let t; $('#cq', R).oninput = () => { clearTimeout(t); t = setTimeout(async () => {
+      const q = $('#cq', R).value.trim(); if (q.length < 2) { $('#cr', R).innerHTML = ''; return; }
+      const list = await get('/api/customers?q=' + encodeURIComponent(q));
+      $('#cr', R).innerHTML = h`<ul class="list pick">${list.slice(0, 8).map(c => h`<li class="click" data-c="${c.id}" data-n="${c.name}"><b>${c.name}</b><span class="tiny muted num">${c.phone || ''}</span></li>`)}</ul>`.s;
+      $$('[data-c]', R).forEach(li => li.onclick = () => pickCustomer(Number(li.dataset.c), li.dataset.n));
+    }, 200); };
+    if (link?.customerId) pickCustomer(link.customerId, link.label || '');
+  }
+  syncCh();
   bindSubmit(R, '#sv', async (key) => {
     const attachment = await uploadFrom(R, 'att');
+    const L = link || { customerId: null, saleId: null };
     const b = { amount: v(R, 'am'), date: v(R, 'dt'), category: v(R, 'ct'), description: v(R, 'de'), source: v(R, 'sr'), paidBy: v(R, 'sr') === 'cash' ? (edit?.paid_by ?? myPid()) : v(R, 'pb'), reason: v(R, 'rs'), version: edit?.version,
-      saleId: saleId() || null, chargeCustomer: !!$('#chg', R)?.checked && !!saleId() };
+      saleId: L.saleId || null, customerId: L.customerId || null, chargeCustomer: !!$('#chg', R)?.checked && !!L.saleId };
     if (attachment) b.attachment = attachment;
-    await api('POST', edit ? `/api/expenses/${edit.id}/edit` : '/api/expenses', b, { idem: key });
+    if (edit) {
+      // שינוי שיוך בלבד: לא נוגע בסכום, במקור או בקופה
+      const relink = (orig.customerId || null) !== (b.customerId || null) || (orig.saleId || null) !== (b.saleId || null);
+      const money = toAg(b.amount) !== edit.amount || b.date !== edit.date || b.category !== edit.category || (b.description || '') !== (edit.description || '') || b.source !== edit.source || (b.source !== 'cash' && Number(b.paidBy) !== edit.paid_by) || !!attachment;
+      if (relink) await api('POST', `/api/expenses/${edit.id}/link`, { customerId: b.customerId, saleId: b.saleId }, { idem: key + '-l' });
+      if (money) await api('POST', `/api/expenses/${edit.id}/edit`, b, { idem: key });
+    } else await api('POST', '/api/expenses', b, { idem: key });
     s.close(true); toast('ההוצאה נשמרה'); onDone && onDone();
   });
 }

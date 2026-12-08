@@ -11,12 +11,15 @@ const O = () => S.me?.isOwner;
 export function moreView(main) {
   const item = (href, icon, label, sub = '') => h`<li class="click" data-go="${href}"><span style="font-size:1.3rem">${icon}</span><div class="main"><b>${label}</b>${sub ? h`<span class="tiny muted">${sub}</span>` : ''}</div><span class="muted">‹</span></li>`;
   main.innerHTML = h`<h1 style="margin-bottom:10px">עוד</h1><div class="card"><ul class="list">
+    ${S.me?.isOwner || S.me?.canWrite ? item('#/requests', '✅', O() ? 'בקשות לאישור' : 'הבקשות שלי', O() ? 'אישור, החזרה לתיקון או דחייה של שינויי השותף' : 'מה ממתין לאישור, מה אושר ומה הוחזר') : ''}
+    ${O() ? item('#/online', '🟢', 'מחוברים עכשיו', 'מכשירים, פעילות אחרונה, ניתוק והשהיית גישה') : ''}
+    ${O() ? item('#/users', '👤', 'ניהול משתמשים והזמנות', 'הזמנה אישית, הרשאות, איפוס סיסמה') : ''}
     ${item('#/expenses', '📤', 'הוצאות', 'לפי שבוע או חודש, עם אסמכתאות')}
     ${item('#/closings', '📒', 'חשבונות וחלוקה', 'סגירת חשבון, חלוקה בין השותפים, גרסאות')}
     ${item('#/events', '🔔', 'מרכז התראות', O() ? 'כל שינוי שהשותף ביצע ומצב המסירה לטלפון' : 'הפעולות שלך')}
     ${item('#/suppliers', '🚚', 'ספקים', 'רכישות, תשלומים, החזרות ויתרה פתוחה')}
     ${item('#/activity', '🧾', 'יומן תנועות', 'כסף ומלאי, עם סינון לפי שותף, ספק, לקוח ומוצר')}
-    ${O() ? item('#/audit', '🛡️', 'יומן ביקורת', 'מי שינה מה ומתי, הרשאות וכניסות חריגות') : ''}
+    ${O() ? item('#/audit', '🛡️', 'יומן פעילות', 'כניסות, צפיות, ייצוא, בקשות, החלטות ושינויים — מוגן מעריכה') : ''}
     ${item('#/settings', '⚙️', 'הגדרות', O() ? 'חשבון, טלפון, הזמנות, הרשאות, גיבויים' : 'חשבון ואבטחה')}
   </ul></div>
   <button class="btn sec block" id="lo">יציאה</button>`;
@@ -212,28 +215,41 @@ export async function settingsView(main, reloadMe) {
       ${field('יום תחילת השבוע', raw(`<select id="ws">${DAYS.map((d, i) => `<option value="${i}" ${i === st.weekStart ? 'selected' : ''}>${d}</option>`).join('')}</select>`))}
       ${field('רזרבה שנשארת בעסק (₪)', raw(`<input id="rv" inputmode="decimal" value="${st.reserve / 100}">`), 'הסכום הזה לא ייחשב ככסף זמין לחלוקה')}
       ${field('קטגוריות הוצאה (מופרדות בפסיק)', raw(`<input id="ct" value="${(st.categories || []).join(', ').replace(/"/g, '&quot;')}">`))}
+      <h3 style="margin-top:12px">פרטי העסק בקבלות</h3>
+      ${field('שם העסק', raw(`<input id="bn" value="${esc(st.businessName || '')}">`))}
+      <div class="grid2">${field('ע.מ. / ח.פ. (לא חובה)', raw(`<input id="bi" inputmode="numeric" value="${esc(st.businessId || '')}">`))}${field('טלפון העסק', raw(`<input id="bp" inputmode="tel" value="${esc(st.businessPhone || '')}">`))}</div>
+      <label class="row small" style="gap:8px"><input type="checkbox" id="of" ${st.officialReceipts ? raw('checked') : ''}> מחוברת מערכת קבלות רשמית (אחרת המסמך נקרא ״אישור קבלת תשלום״)</label>
       ${W() ? h`<button class="btn sm" id="ss">שמירה</button>` : ''}</div>
-    ${O() ? h`<div class="card"><h3>🔔 חיבור הטלפון שלי</h3><p class="small muted">כל שינוי עסקי שהשותף שומר שולח התראה לטלפון הזה, גם כשהאתר סגור. במסך הנעילה מופיע תיאור קצר בלבד, בלי פרטי לקוחות. רק המנהל הראשי יכול לשנות את הטלפון שמקבל התראות.</p><div id="push"></div></div>
+    <div class="card"><h3>🔔 חיבור האייפון שלי</h3><p class="small muted">${O() ? 'כל בקשה חדשה, שינוי או משיכה של בקשה, כניסה ממכשיר חדש, ניסיונות כניסה חריגים ושינויי הרשאות שולחים התראה לאייפון הזה. במסך הנעילה מופיע נוסח כללי בלבד; הפרטים נפתחים אחרי כניסה. רק המנהל הראשי משנה את המכשיר שמקבל התראות מנהל.' : 'תקבל התראה כשבקשה שלך אושרה, נדחתה או הוחזרה לתיקון.'}</p><div id="push"></div></div>
+    ${O() ? h`
       <div class="card"><h3>שותפים והרשאות</h3><div id="users"></div></div>
       <div class="card"><h3>הזמנות</h3><div id="invs"></div><button class="btn sm sec" id="ni">＋ הזמנה חדשה</button></div>
       <div class="card"><h3>גיבויים</h3><div id="bk"></div></div>` : ''}
     <div class="card"><h3>האבטחה שלי</h3>
-      <p class="small">אימות דו-שלבי: <b class="good">פעיל</b></p>
+      <p class="small">אימות דו-שלבי: <b class="good">פעיל</b> · שם משתמש: <b>${S.me.username || 'לא הוגדר'}</b></p>
+      <div class="row" style="gap:8px">${field('שם משתמש לכניסה', raw(`<input id="un" class="ltr" autocapitalize="none" value="${esc(S.me.username || '')}">`))}<button class="btn sm sec" id="sun" style="align-self:end">שמירה</button></div>
+      <p class="tiny muted">אחרי ההגדרה — התנתק והיכנס פעם אחת עם שם המשתמש כדי לוודא שהוא עובד. הכניסה בדוא״ל ממשיכה לעבוד.</p>
+      <button class="btn sm sec" id="rcv">הפקת קודי שחזור חדשים</button>
       ${field('סיסמה נוכחית', raw('<input id="cp" type="password" autocomplete="current-password">'))}${field('סיסמה חדשה', raw('<input id="np" type="password" autocomplete="new-password">'))}
       <button class="btn sm sec" id="chp">שינוי סיסמה</button></div>`;
   let ptype = st.periodType;
   $$('#pt button', main).forEach(b => b.onclick = () => { ptype = b.dataset.v; $$('#pt button', main).forEach(x => x.classList.toggle('on', x === b)); });
-  if (W()) $('#ss', main).onclick = async () => { try { await api('POST', '/api/settings', { periodType: ptype, weekStart: $('#ws', main).value, reserve: $('#rv', main).value, categories: $('#ct', main).value.split(',').map(s => s.trim()) }); sessionStorage.removeItem('period'); await reloadMe(); toast('ההגדרות נשמרו'); } catch (e) { toast(e.message, true); } };
+  if (W()) $('#ss', main).onclick = async () => { try { await api('POST', '/api/settings', { periodType: ptype, weekStart: $('#ws', main).value, reserve: $('#rv', main).value, categories: $('#ct', main).value.split(',').map(s => s.trim()), businessName: $('#bn', main).value, businessId: $('#bi', main).value, businessPhone: $('#bp', main).value, officialReceipts: $('#of', main).checked }); sessionStorage.removeItem('period'); await reloadMe(); toast('ההגדרות נשמרו'); } catch (e) { toast(e.message, true); } };
+  $('#sun', main).onclick = async () => { try { await api('POST', '/api/auth/username', { username: $('#un', main).value }); await reloadMe(true); toast('שם המשתמש נשמר. נסה להיכנס איתו.'); } catch (e) { toast(e.message, true); } };
+  $('#rcv', main).onclick = async () => {
+    if (!confirm('להפיק קודי שחזור חדשים? הקודים הקודמים יפסיקו לעבוד.')) return;
+    try { const o = await api('POST', '/api/auth/recovery', {}); sheet('קודי שחזור חדשים', h`<p class="small">שמור אותם במקום בטוח (לא בטלפון הזה). כל קוד עובד פעם אחת.</p><p class="code">${o.recovery.join('  ')}</p>`); } catch (e) { toast(e.message, true); }
+  };
   $('#chp', main).onclick = async () => { try { await api('POST', '/api/auth/password', { current: $('#cp', main).value, password: $('#np', main).value }); toast('הסיסמה שונתה. שאר החיבורים נותקו.'); } catch (e) { toast(e.message, true); } };
-  if (!O()) return;
   connectPhoneUI($('#push', main));
+  if (!O()) return;
   const users = async () => {
     const list = await get('/api/users');
     const el = $('#users', main);
     el.innerHTML = list.filter(u => u.role === 'partner').map(u => h`<div style="margin-bottom:10px"><b>${u.name}</b> <span class="tiny muted">${u.login}</span>
       ${u.active ? '' : h` <span class="chip overdue">גישה בוטלה</span>`}
-      <label class="row" style="margin:8px 0"><input type="checkbox" data-sec="${u.id}" ${u.secondary_admin ? raw('checked') : ''} ${u.active ? '' : raw('disabled')}> <b>הפוך לאדמין משני</b></label>
-      <p class="tiny muted">${u.secondary_admin ? 'יכול לבצע את כל השינויים העסקיים: לקוחות, מכירות, מחירים, תשלומים, הוצאות, מלאי, אחוזי חלוקה וסגירת חשבון. כל שינוי שלו שולח לך התראה.' : 'צפייה בלבד.'} בעלות באתר, הזמנות, הרשאות והטלפון להתראות — רק אצלך.</p>
+      <label class="row" style="margin:8px 0"><input type="checkbox" data-sec="${u.id}" ${u.secondary_admin ? raw('checked') : ''} ${u.active ? '' : raw('disabled')}> <b>אדמין משני בפיקוח</b></label>
+      <p class="tiny muted">${u.secondary_admin ? 'אדמין משני בפיקוח: עובד בכל המסכים ומכין שינויים, וכל שינוי נשלח אליך לאישור לפני שהוא נכנס לחשבון.' : 'צפייה בלבד.'} בעלות באתר, הזמנות, הרשאות והטלפון להתראות — רק אצלך.</p>
       <p class="tiny muted">חיבורים פעילים: ${u.sessions.length}${u.sessions[0] ? ` · אחרון ${dt(u.sessions[0].last_at)}` : ''} · אימות דו-שלבי: ${u.totp_on ? 'פעיל' : 'לא הוגדר'}</p>
       <div class="row">${u.active ? h`<button class="btn sm danger" data-off="${u.id}">ביטול הרשאה מיידי</button><button class="btn sm sec" data-lo="${u.id}">ניתוק כל החיבורים</button>` : h`<button class="btn sm" data-on="${u.id}">החזרת גישה</button>`}
       <button class="btn sm ghost" data-r2="${u.id}">איפוס אימות דו-שלבי</button></div></div>`).join('') || '<p class="muted small">השותף עדיין לא הצטרף. שלח לו הזמנה.</p>';
@@ -271,15 +287,27 @@ export async function settingsView(main, reloadMe) {
 
 // ---------- יומן ביקורת ותנועות ----------
 export async function auditView(main) {
-  main.innerHTML = h`<h1 style="margin-bottom:10px">יומן ביקורת</h1><p class="small muted">היומן מוגן מעריכה ומחיקה. כל שינוי: מי, מתי, מה היה ומה נשמר.</p>
-    <div class="search"><input id="q" placeholder="חיפוש פעולה או משתמש"></div><div class="card" id="al"></div>`;
+  const [users, customers] = await Promise.all([get('/api/users').catch(() => []), get('/api/customers').catch(() => [])]);
+  const kinds = ['כניסה', 'יציאה', 'ניתוק', 'צפייה', 'הורדת', 'ייצוא', 'בקשה', 'אישור בקשה', 'דחייה', 'החזרה לתיקון', 'שינוי הרשאה', 'קבלת תשלום', 'הוצאה', 'מכירה', 'סיסמה'];
+  main.innerHTML = h`<h1 style="margin-bottom:10px">יומן פעילות</h1><p class="small muted">היומן מוגן מעריכה ומחיקה. נרשמים: כניסות וניתוקים, צפייה בכרטיסי לקוח וחשבונות היסטוריים, הורדות וייצוא, בקשות, החלטות ושינויים (לפני/אחרי, מי ביקש, מי אישר ומתי). סיסמאות, קודים ומפתחות לא נרשמים.</p>
+    <details class="card filt" open><summary>סינון</summary><div class="grid2">
+      ${field('משתמש', raw(`<select id="fu"><option value="">כולם</option>${users.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select>`))}
+      ${field('לקוח', raw(`<select id="fc"><option value="">כל הלקוחות</option>${customers.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>`))}
+      ${field('סוג פעולה', raw(`<select id="fa"><option value="">הכול</option>${kinds.map(k => `<option>${k}</option>`).join('')}</select>`))}
+      ${field('חיפוש חופשי', raw('<input id="q" placeholder="פעולה או משתמש">'))}
+      ${field('מתאריך', raw('<input type="date" id="ff">'))}${field('עד תאריך', raw('<input type="date" id="ft">'))}
+    </div></details><div class="card" id="al"></div>`;
   const load = async () => {
-    const rows = await get('/api/audit?q=' + encodeURIComponent($('#q', main).value));
+    const p = new URLSearchParams(Object.entries({ user: $('#fu', main).value, customer: $('#fc', main).value, action: $('#fa', main).value, q: $('#q', main).value, from: $('#ff', main).value, to: $('#ft', main).value }).filter(([, v]) => v));
+    const rows = await get('/api/audit?' + p);
     const show = (o) => o ? Object.entries(o).filter(([k]) => !/^(id|txn_id|created_at|created_by)$/.test(k)).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ') : '';
-    $('#al', main).innerHTML = h`<ul class="list">${rows.map(a => h`<li><div class="main"><b class="${/חריג|שגוי/.test(a.action) ? 'bad' : ''}">${a.action}</b><span class="tiny muted">${dt(a.at)} · ${a.user_name || '—'}${a.ip ? ' · ' + a.ip : ''}</span>
-      ${a.before ? h`<span class="tiny diff-from" style="display:block">לפני: ${show(a.before)}</span>` : ''}${a.after ? h`<span class="tiny" style="display:block">אחרי: ${show(a.after)}</span>` : ''}</div></li>`)}</ul>`;
+    $('#al', main).innerHTML = rows.length ? h`<ul class="list">${rows.map(a => h`<li ${a.link ? raw(`class="click" data-go="${esc(a.link)}"`) : ''}><div class="main"><b class="${/חריג|שגוי/.test(a.action) ? 'bad' : ''}">${a.action}</b>
+      <span class="tiny muted">${dt(a.at)} · ${a.user_name || '—'}${a.approved_name ? ` · אושר ע״י ${a.approved_name}` : ''}${a.request_id ? ` · בקשה ${a.request_id}` : ''}${a.ip ? ' · ' + a.ip : ''}</span>
+      ${a.before ? h`<span class="tiny diff-from" style="display:block">לפני: ${show(a.before)}</span>` : ''}${a.after ? h`<span class="tiny" style="display:block">אחרי: ${show(a.after)}</span>` : ''}</div></li>`)}</ul>`.s : '<p class="muted">אין רשומות.</p>';
+    $$('[data-go]', main).forEach(li => li.onclick = () => { location.hash = li.dataset.go; });
   };
-  let t; $('#q', main).oninput = () => { clearTimeout(t); t = setTimeout(load, 250); };
+  let t; ['fu', 'fc', 'fa', 'ff', 'ft'].forEach(id => { $('#' + id, main).onchange = load; });
+  $('#q', main).oninput = () => { clearTimeout(t); t = setTimeout(load, 250); };
   load();
 }
 export async function activityView(main, q = new URLSearchParams()) {

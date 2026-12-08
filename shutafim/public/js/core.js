@@ -31,10 +31,23 @@ export const STATUS = { paid: 'שולם', overdue: 'בפיגור', planned: 'מ�
 
 // ---------- קריאות לשרת ----------
 export class ApiError extends Error { constructor(status, data) { super(data.error || 'שגיאה'); this.status = status; this.data = data; } }
+// שינוי של שותף בפיקוח לא נכנס לחשבון: נשמר כבקשה לאישור. האות הזה עוצר את המשך הטופס בשקט.
+export class PendingSignal extends Error { constructor(data) { super(''); this.pending = data; } }
+export const supervised = () => !!S.me && !S.me.isOwner && !!S.me.canWrite;
+function pendingNotice(d) {
+  const who = d.owner || S.me?.ownerName || 'המנהל הראשי';
+  const s = sheet(d.draft ? 'נשמר בטיוטה' : `נשלח ל${who} לאישור`, h`
+    <div class="${d.draft ? 'note-box' : 'ok-box'}">${d.draft ? 'השורה נוספה לטיוטה. אפשר להמשיך להוסיף שורות ולשלוח הכול יחד.' : `הבקשה ממתינה לאישור של ${who}. היתרות והקופה יתעדכנו רק אחרי האישור.`}</div>
+    ${d.summary ? h`<p>${d.summary}</p>` : ''}
+    <div class="row" style="gap:8px"><a class="btn grow" href="#/requests/${d.requestId}">${d.draft ? 'לטיוטה' : 'לבקשה'}</a><button class="btn sec grow" id="pc">סגירה</button></div>`);
+  $('#pc', s.el).onclick = () => s.close(true);
+  $('a', s.el).onclick = () => s.close(true);
+}
 export async function api(method, url, body, opts = {}) {
   const headers = { 'X-Req': '1' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (opts.idem) headers['Idempotency-Key'] = opts.idem;
+  if (S.draftNext && method !== 'GET') headers['X-Request-Mode'] = 'draft';
   let res;
   try { res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, credentials: 'same-origin' }); }
   catch { throw new ApiError(0, { error: 'אין חיבור לשרת. הפעולה לא נשלחה או שלא התקבל אישור — אפשר לנסות שוב בבטחה, היא לא תירשם פעמיים.' }); }
@@ -45,6 +58,7 @@ export async function api(method, url, body, opts = {}) {
   }
   if (res.status === 401 && !opts.public && !data.need2fa) { if (data.enroll) location.hash = '#/enroll'; else if (!/^#\/(login|setup|join)/.test(location.hash)) location.hash = '#/login'; }
   if (!res.ok) throw new ApiError(res.status, data);
+  if (data && data.pending && method !== 'GET' && !opts.raw) { pendingNotice(data); throw new PendingSignal(data); }
   return data;
 }
 export const get = (u) => api('GET', u);
@@ -83,6 +97,7 @@ export function sheet(title, body, { onClose } = {}) {
 }
 
 export function toast(msg, bad = false) {
+  if (!msg) return;
   const t = document.createElement('div'); t.className = 'toast' + (bad ? ' bad' : ''); t.textContent = msg;
   document.body.appendChild(t); setTimeout(() => t.remove(), bad ? 6000 : 3000);
 }
@@ -92,12 +107,21 @@ export function bindSubmit(root, btnSel, fn) {
   const key = newKey();
   const btn = $(btnSel, root);
   const box = document.createElement('div'); btn.before(box);
+  // שותף בפיקוח: כל שמירה נשלחת לאישור המנהל, ואפשר גם לצבור שורות בטיוטה
+  if (supervised() && !btn.dataset.direct) {
+    btn.textContent = `שלח ל${S.me.ownerName || 'המנהל'} לאישור`;
+    const dr = document.createElement('button'); dr.className = 'btn ghost block'; dr.textContent = 'שמירה בטיוטה'; dr.type = 'button';
+    btn.after(dr); dr.onclick = () => { S.draftNext = true; btn.onclick(); };
+  }
   btn.onclick = async () => {
-    if (btn.disabled) return;
-    btn.disabled = true; const label = btn.textContent; btn.textContent = 'שומר…'; box.innerHTML = '';
+    if (btn.disabled) { S.draftNext = false; return; }
+    btn.disabled = true; const label = btn.textContent; btn.textContent = 'שולח…'; box.innerHTML = '';
     try { await fn(key); }
-    catch (e) { box.innerHTML = h`<div class="err-box">${e.message}</div>`.s; }
-    finally { btn.disabled = false; btn.textContent = label; }
+    catch (e) {
+      if (e instanceof PendingSignal) { const bg = root.closest('.sheet-bg'); if (bg) { bg.remove(); if (!document.querySelector('.sheet-bg')) document.body.style.overflow = ''; } return; }
+      box.innerHTML = h`<div class="err-box">${e.message}</div>`.s;
+    }
+    finally { S.draftNext = false; btn.disabled = false; btn.textContent = label; }
   };
 }
 

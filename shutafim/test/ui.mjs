@@ -192,8 +192,14 @@ await pp.fill(`[data-pct="${A}"]`, '55'); await pp.fill(`[data-pct="${B}"]`, '45
 await pp.click('#spct'); await pp.waitForTimeout(600);
 await page.goto(base + '/#/events'); await page.waitForSelector('[data-go]');
 await shot('events');
-await page.click('[data-go]'); await page.waitForSelector('.diff-to');
-await shot('event-detail');
+// השינוי של השותף ממתין לאישור: המנהל פותח את הבקשה ורואה ערך קיים מול מוצע
+await page.goto(base + '/#/requests'); await page.waitForSelector('[data-go]');
+await page.click('[data-go]'); await page.waitForSelector('#ok');
+await shot('request-detail');
+await page.click('#ok');
+await page.waitForTimeout(800);
+if (await page.$('#ra-code')) { await page.fill('#ra-code', totpNow(secret, Date.now() + 30000)); await page.click('#ra-ok'); }
+await page.waitForSelector('text=אושרה ובוצעה');
 await page.goto(base + '/#/audit'); await page.waitForSelector('#al li'); await shot('audit');
 
 // תקבול 600 בתאריך הפירעון

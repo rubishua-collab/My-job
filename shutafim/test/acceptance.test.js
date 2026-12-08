@@ -255,7 +255,7 @@ test('השותף כאדמין משני בפיקוח מבקש לשנות אחוז
   assert.equal(device.received.length, n0 + 1); // התראה אחת לבקשה
   const push = device.received.at(-1).payload;
   assert.match(push.body, /בקשת אחוזי חלוקת רווח חדשה ממתינה לאישורך/);
-  assert.doesNotMatch(push.body, /לקוח לדוגמה|55|45|שותף/); // מסך הנעילה לא חושף פרטים
+  assert.doesNotMatch(push.body.replace(/ · \d\d:\d\d$/, ''), /לקוח לדוגמה|55|45|שותף/); // מסך הנעילה לא חושף פרטים (בלי השעה)
   assert.equal(push.url, `/#/requests/${sub.requestId}`);
   // עד האישור — האחוזים לא השתנו
   assert.equal((await owner.ok('GET', '/api/audit?q=' + encodeURIComponent('אחוזי'))).length, 0);

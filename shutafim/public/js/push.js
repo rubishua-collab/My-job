@@ -30,7 +30,11 @@ export function connectPhoneUI(el) {
     const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
     const here = st.devices.find(d => d.here);
     const needInstall = isIOS() && !standalone();
+    const perm = supported ? Notification.permission : 'unsupported';
+    const next = !supported && !isIOS() ? 'לפתוח את האתר בדפדפן שתומך בהתראות' : needInstall ? 'להוסיף את האתר למסך הבית ולפתוח אותו משם (שלבים למטה)'
+      : perm === 'denied' ? 'לאפשר התראות בהגדרות המכשיר' : !here ? 'ללחוץ ״חיבור הטלפון שלי״ ולבחור ״אפשר״' : 'ללחוץ ״שלח התראת בדיקה״ ולוודא שההתראה הופיעה בטלפון';
     el.innerHTML = h`
+      <div class="note-box small">מצב: <b class="${here ? 'good' : 'warn'}">${here ? 'המכשיר הזה מחובר' : 'המכשיר הזה לא מחובר'}</b> · השלב הבא: <b>${next}</b></div>
       ${needInstall || (isIOS() && !supported) ? iosSteps() : ''}
       ${!supported && !isIOS() ? h`<div class="err-box">הדפדפן הזה לא תומך בהתראות. נסה Chrome באנדרואיד או Safari באייפון (אחרי הוספה למסך הבית).</div>` : ''}
       ${supported && Notification.permission === 'denied' ? h`<div class="err-box">ההתראות חסומות בהגדרות המכשיר לאתר הזה. יש לאפשר אותן בהגדרות ואז לנסות שוב.</div>` : ''}
@@ -46,7 +50,7 @@ export function connectPhoneUI(el) {
       ${st.pending ? h`<p class="small warn">${st.pending} התראות ממתינות לשליחה חוזרת.</p>` : ''}${st.failed ? h`<p class="small bad">${st.failed} התראות לא נמסרו אחרי כל הניסיונות — מופיעות במרכז ההתראות.</p>` : ''}`;
     $('#pc', el).onclick = connect;
     $('#pt', el).onclick = async () => {
-      try { const ev = await api('POST', '/api/push/test', {}); $('#pr', el).innerHTML = ev.delivery === 'sent' ? h`<div class="ok-box">ההתראה נשלחה לשירות ההתראות של המכשיר. אם לא הופיעה תוך כמה שניות — בדוק את הגדרות ההתראות במכשיר.</div>` : h`<div class="err-box">השליחה נכשלה (${ev.deliveries.map(d => d.last_error || d.last_status).join(', ')}). ננסה שוב אוטומטית.</div>`; render(); }
+      try { const ev = await api('POST', '/api/push/test', {}); $('#pr', el).innerHTML = ev.delivery === 'sent' ? h`<div class="ok-box">השרת שלח את ההתראה ושירות ההתראות של Apple/Google קיבל אותה. זה עדיין לא אישור שהיא הופיעה — בדוק בעיניים שהגיעה לטלפון. אם לא הופיעה תוך כמה שניות — בדוק את הגדרות ההתראות במכשיר.</div>` : h`<div class="err-box">השליחה נכשלה (${ev.deliveries.map(d => d.last_error || d.last_status).join(', ')}). ננסה שוב אוטומטית.</div>`; render(); }
       catch (e) { $('#pr', el).innerHTML = h`<div class="err-box">${e.message}</div>`; }
     };
     el.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { await api('POST', '/api/push/remove', { id: b.dataset.rm }); render(); });

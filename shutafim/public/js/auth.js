@@ -11,13 +11,15 @@ export function loginView(main, reload) {
       <h2>כניסה</h2>
       <p class="muted small">האתר פרטי. הכניסה רק למשתמשים שהוזמנו על ידי המנהל הראשי.</p>
       <div id="p1">
-        ${field('דוא״ל או טלפון', raw('<input id="lg" autocomplete="username" class="ltr" inputmode="email">'))}
+        ${field('שם משתמש, דוא״ל או טלפון', raw('<input id="lg" autocomplete="username" class="ltr" autocapitalize="none">'))}
         ${field('סיסמה', raw('<input id="pw" type="password" autocomplete="current-password">'))}
       </div>
       <div id="p2" class="hidden">${field('קוד מאפליקציית האימות', raw('<input id="cd" inputmode="numeric" autocomplete="one-time-code" maxlength="11" placeholder="123456">'), 'אם אין לך גישה לאפליקציה — אפשר להזין קוד גיבוי')}</div>
       <div id="er"></div>
       <button class="btn block" id="go">כניסה</button>
+      <button class="btn ghost block" id="fg">שכחתי סיסמה</button>
     </div></div>`;
+  $('#fg').onclick = () => forgotForm();
   const go = async () => {
     $('#er').innerHTML = '';
     try {
@@ -112,6 +114,7 @@ export function inviteForm(el, onDone) {
   const other = S.partners[1] || S.partners[0];
   el.innerHTML = h`
     <p class="small muted">ההזמנה אישית, חד-פעמית, בתוקף לזמן מוגבל וקשורה לפרטי הקשר שתזין. השותף יקבל קוד אימות לפרטים האלה לפני הפעלת החשבון. ברירת המחדל: צפייה בלבד.</p>
+    ${field('שם המוזמן', raw('<input id="in" autocomplete="off">'))}
     ${field('השותף', raw(`<select id="ip">${S.partners.map(p => `<option value="${p.id}" ${p.id === other?.id ? 'selected' : ''}>${p.name.replace(/</g, '&lt;')}</option>`).join('')}</select>`))}
     <div class="seg wide" id="it" style="margin-bottom:10px"><button class="on" data-v="email">דוא״ל</button><button data-v="phone">טלפון</button></div>
     ${field('פרטי הקשר של השותף', raw('<input id="ic" type="email" class="ltr" placeholder="name@example.com">'))}
@@ -121,10 +124,10 @@ export function inviteForm(el, onDone) {
   el.querySelectorAll('#it button').forEach(b => b.onclick = () => { type = b.dataset.v; el.querySelectorAll('#it button').forEach(x => x.classList.toggle('on', x === b)); const i = $('#ic', el); i.type = type === 'email' ? 'email' : 'tel'; i.placeholder = type === 'email' ? 'name@example.com' : '050-0000000'; });
   $('#ig', el).onclick = async () => {
     try {
-      const out = await api('POST', '/api/invites', { partnerId: $('#ip', el).value, contactType: type, contact: $('#ic', el).value, hours: $('#ih', el).value });
+      const out = await api('POST', '/api/invites', { name: $('#in', el).value, partnerId: $('#ip', el).value, contactType: type, contact: $('#ic', el).value, hours: $('#ih', el).value });
       const link = out.link.startsWith('http') ? out.link : location.origin + '/' + out.link.replace(/^\//, '');
       const text = `הזמנה אישית לחשבון שותפים (תקפה ${$('#ih', el).value} שעות): ${link}`;
-      $('#io', el).innerHTML = h`<div class="ok-box">ההזמנה נוצרה. שלח לשותף את הקישור — רק בערוץ פרטי.</div>
+      $('#io', el).innerHTML = h`<div class="ok-box">${out.sent === 'email' ? 'ההזמנה נשלחה לדוא״ל של המוזמן. ' : ''}ההזמנה נוצרה. ${out.sent === 'email' ? 'אפשר גם' : ''} לשלוח את הקישור — רק בערוץ פרטי.</div>
         <p><span class="code">${link}</span></p>
         <div class="row"><button class="btn sm" id="cp">העתקת קישור</button><a class="btn sec sm" href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener">שליחה בוואטסאפ</a>
         ${type === 'email' ? h`<a class="btn sec sm" href="mailto:${$('#ic', el).value}?subject=${encodeURIComponent('הזמנה לחשבון שותפים')}&body=${encodeURIComponent(text)}">שליחה בדוא״ל</a>` : h`<a class="btn sec sm" href="sms:${$('#ic', el).value}?&body=${encodeURIComponent(text)}">שליחה ב-SMS</a>`}</div>`;
@@ -164,14 +167,43 @@ export async function joinView(main, token, reload) {
   const step3 = () => {
     el.innerHTML = h`${steps(3, 3)}<h2>יצירת סיסמה</h2>
       ${field('השם שלך', raw(`<input id="nm" value="${String(info.name).replace(/"/g, '&quot;')}">`))}
+      ${field('שם משתמש קבוע לכניסה', raw('<input id="un" class="ltr" autocapitalize="none" autocomplete="username" placeholder="למשל maor.b">'), '3–30 תווים באנגלית, ספרות, נקודה או מקף. אפשר להיכנס גם עם הדוא״ל.')}
       ${field('סיסמה', raw('<input id="pw" type="password" autocomplete="new-password">'), 'לפחות 10 תווים, אותיות ומספרים')}
       <div id="je"></div><button class="btn block" id="jc2">הפעלת החשבון</button>`;
     $('#jc2').onclick = async () => {
-      try { await api('POST', `/api/join/${encodeURIComponent(token)}/complete`, { name: $('#nm').value, password: $('#pw').value }, { public: true }); enrollTotp(el, () => { location.hash = '#/home'; reload(); }); }
+      try { await api('POST', `/api/join/${encodeURIComponent(token)}/complete`, { name: $('#nm').value, username: $('#un').value, password: $('#pw').value }, { public: true }); enrollTotp(el, () => { location.hash = '#/home'; reload(); }); }
       catch (e) { $('#je').innerHTML = h`<div class="err-box">${e.message}</div>`; }
     };
   };
   info.verified ? step3() : step1();
+}
+
+// שכחתי סיסמה: עם קוד מאפליקציית האימות או קוד גיבוי. בלי שניהם — המנהל הראשי מפיק קישור איפוס.
+function forgotForm() {
+  const s = sheet('איפוס סיסמה', h`<p class="small muted">התפקיד וההרשאות שלך נשמרים. אחרי האיפוס כל החיבורים שלך ינותקו.</p>
+    ${field('שם משתמש או דוא״ל', raw('<input id="fl" class="ltr" autocapitalize="none">'))}
+    ${field('קוד מאפליקציית האימות או קוד גיבוי', raw('<input id="fc" inputmode="numeric" autocomplete="one-time-code">'))}
+    ${field('סיסמה חדשה', raw('<input id="fp" type="password" autocomplete="new-password">'), 'לפחות 10 תווים, אותיות ומספרים')}
+    <div id="fe"></div><button class="btn block" id="fs">איפוס</button>
+    <p class="tiny muted">אין לך גישה לאפליקציית האימות ולקודי הגיבוי? בקש מהמנהל הראשי קישור איפוס.</p>`);
+  $('#fs', s.el).onclick = async () => {
+    try { await api('POST', '/api/auth/reset', { login: $('#fl', s.el).value, code: $('#fc', s.el).value, password: $('#fp', s.el).value }, { public: true }); s.close(true); toast('הסיסמה אופסה. אפשר להיכנס.'); }
+    catch (e) { $('#fe', s.el).innerHTML = h`<div class="err-box">${e.message}</div>`; }
+  };
+}
+// קישור איפוס שהמנהל הפיק
+export async function resetView(main, token) {
+  main.innerHTML = h`<div class="auth">${logo}<div class="card" id="rc"><p>בודק את הקישור…</p></div></div>`;
+  const el = $('#rc');
+  let info;
+  try { info = await api('GET', `/api/reset/${encodeURIComponent(token)}`, undefined, { public: true }); }
+  catch (e) { el.innerHTML = h`<h2>הקישור לא בתוקף</h2><div class="err-box">${e.message}</div>`; return; }
+  el.innerHTML = h`<h2>סיסמה חדשה ל${info.name}</h2>${field('סיסמה חדשה', raw('<input id="pw" type="password" autocomplete="new-password">'), 'לפחות 10 תווים, אותיות ומספרים')}
+    <div id="re"></div><button class="btn block" id="rs">שמירה</button>`;
+  $('#rs').onclick = async () => {
+    try { await api('POST', `/api/reset/${encodeURIComponent(token)}`, { password: $('#pw').value }, { public: true }); el.innerHTML = h`<div class="ok-box">הסיסמה נשמרה.</div><a class="btn block" href="#/login">לכניסה</a>`; }
+    catch (e) { $('#re').innerHTML = h`<div class="err-box">${e.message}</div>`; }
+  };
 }
 
 export { sheet };

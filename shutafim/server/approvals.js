@@ -9,7 +9,7 @@ import { tx } from './db.js';
 
 const KINDS = [
   [/^\/api\/receipts$/, 'גבייה'], [/^\/api\/sales$/, 'מכירה'], [/^\/api\/sales\/\d+\/edit$/, 'תיקון מכירה'], [/^\/api\/sales\/\d+\/return$/, 'החזרה / ביטול מכירה'],
-  [/^\/api\/sales\/\d+\/schedule$/, 'שינוי לוח תשלומים'], [/^\/api\/expenses$/, 'הוצאה'], [/^\/api\/expenses\/\d+\/edit$/, 'תיקון הוצאה'],
+  [/^\/api\/sales\/\d+\/schedule$/, 'שינוי לוח תשלומים'], [/^\/api\/expenses$/, 'הוצאה'], [/^\/api\/expenses\/\d+\/edit$/, 'תיקון הוצאה'], [/^\/api\/expenses\/\d+\/link$/, 'שיוך הוצאה'], [/^\/api\/receipts\/\d+\/external$/, 'קישור קבלה רשמית'],
   [/^\/api\/void\/receipts\//, 'ביטול תשלום'], [/^\/api\/void\/expenses\//, 'ביטול הוצאה'], [/^\/api\/void\//, 'ביטול רישום'],
   [/^\/api\/purchases/, 'רכישת מלאי'], [/^\/api\/stock\//, 'עדכון מלאי'], [/^\/api\/closings/, 'חשבון וחלוקת רווחים'], [/^\/api\/payouts/, 'תשלום לשותף'],
   [/^\/api\/transfers/, 'העברה לקופה'], [/^\/api\/investments/, 'השקעה'], [/^\/api\/customers/, 'פרטי לקוח'], [/^\/api\/suppliers/, 'ספק'],
