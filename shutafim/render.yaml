@@ -1,0 +1,19 @@
+# פריסה ב-Render: New → Blueprint, ובחירת הקובץ shutafim/render.yaml
+services:
+  - type: web
+    name: heshbon-shutafim
+    runtime: docker
+    rootDir: shutafim
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    region: frankfurt
+    healthCheckPath: /api/health
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: APP_SECRET
+        generateValue: true
+      - key: SETUP_CODE
+        generateValue: true

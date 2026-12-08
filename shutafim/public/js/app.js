@@ -1,0 +1,83 @@
+// מעטפת האפליקציה: טעינת המשתמש, ניתוב לפי כתובת, כותרת וניווט תחתון.
+import { api, get, h, $, S, toast } from './core.js';
+import { loginView, setupView, joinView, enrollView } from './auth.js';
+import { homeView, customersView, customerView, stockView, partnersView, expensesView, drill } from './views.js';
+import { moreView, closingsView, closeView, closingView, eventsView, eventView, settingsView, auditView, activityView } from './admin.js';
+
+const app = $('#app');
+
+async function loadMe() {
+  const m = await api('GET', '/api/me', undefined, { public: true });
+  S.me = m.me; S.setupNeeded = m.setupNeeded;
+  if (m.me) { S.partners = m.partners || []; S.settings = m.settings || {}; }
+  if (m.me && m.me.stage === 'full') { try { S.meta = await get('/api/meta'); } catch { /* */ } }
+  return m;
+}
+
+const TABS = [['#/home', '🏠', 'בית'], ['#/customers', '👥', 'לקוחות'], ['#/stock', '📦', 'מלאי'], ['#/partners', '🤝', 'שותפים'], ['#/more', '☰', 'עוד']];
+function shell() {
+  app.innerHTML = h`
+    <header class="top"><h1>חשבון שותפים</h1><span class="who">${S.me.name}${S.me.isOwner ? ' · מנהל ראשי' : S.me.canWrite ? ' · אדמין משני' : ' · צפייה'}</span>
+      <button class="bell" id="bell" aria-label="מרכז התראות">🔔<b id="unseen" class="hidden"></b></button></header>
+    <main id="main"></main>
+    <nav class="tabs">${TABS.map(([href, i, l]) => h`<a href="${href}" data-tab="${href}"><span>${i}</span>${l}</a>`)}</nav>`.s;
+  $('#bell').onclick = () => { location.hash = '#/events'; };
+}
+async function refreshUnseen() {
+  if (!S.me?.isOwner) return;
+  try { const d = await get('/api/events'); const b = $('#unseen'); if (b) { b.textContent = d.unseen; b.classList.toggle('hidden', !d.unseen); } } catch { /* */ }
+}
+
+async function route() {
+  const hash = location.hash || '#/home';
+  const [path, qstr] = hash.slice(1).split('?');
+  const q = new URLSearchParams(qstr || '');
+  const parts = path.split('/').filter(Boolean);
+  // מסכים ציבוריים
+  if (S.setupNeeded || (parts[0] === 'setup' && sessionStorage.getItem('setup-step'))) {
+    if (!S.setupNeeded && !S.me) { sessionStorage.removeItem('setup-step'); } else { app.innerHTML = '<div id="main"></div>'; return setupView($('#main'), reload); }
+  }
+  if (parts[0] === 'join') { app.innerHTML = '<div id="main"></div>'; return joinView($('#main'), parts[1], reload); }
+  if (!S.me) { if (!/^#\/login/.test(hash)) sessionStorage.setItem('after-login', hash); app.innerHTML = '<div id="main"></div>'; return loginView($('#main'), reload); }
+  if (S.me.stage === 'enroll') { app.innerHTML = '<div id="main"></div>'; return enrollView($('#main'), reload); }
+  if (!$('nav.tabs')) shell();
+  const main = $('#main');
+  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', hash.startsWith(a.dataset.tab) || (a.dataset.tab === '#/customers' && hash.startsWith('#/customer')) || (a.dataset.tab === '#/more' && /^#\/(expenses|closing|close|events|settings|audit|activity)/.test(hash))));
+  window.scrollTo(0, 0);
+  try {
+    switch (parts[0]) {
+      case 'customers': return await customersView(main);
+      case 'customer': return await customerView(main, parts[1]);
+      case 'stock': return await stockView(main);
+      case 'partners': return await partnersView(main);
+      case 'expenses': return await expensesView(main, q);
+      case 'more': return moreView(main);
+      case 'closings': return await closingsView(main);
+      case 'close': return await closeView(main, q);
+      case 'closing': return await closingView(main, parts[1]);
+      case 'events': return parts[1] ? (await eventView(main, parts[1]), refreshUnseen()) : await eventsView(main);
+      case 'settings': return await settingsView(main, reload);
+      case 'audit': return await auditView(main);
+      case 'activity': return await activityView(main);
+      case 'drill': await homeView(main); return drill(parts[1]);
+      default: await homeView(main); refreshUnseen();
+    }
+  } catch (e) { main.innerHTML = h`<div class="err-box">${e.message}</div>`.s; }
+}
+
+async function reload(soft) {
+  await loadMe();
+  if (soft === true) return; // רענון נתוני המשתמש בלבד (באמצע אשף ההקמה)
+  if (S.me && S.me.stage === 'full') { app.innerHTML = ''; }
+  route();
+}
+
+window.addEventListener('hashchange', route);
+window.addEventListener('unhandledrejection', (e) => { if (e.reason?.message) toast(e.reason.message, true); });
+// לחיצה על התראה כשהאפליקציה פתוחה
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.url) location.hash = e.data.url.replace(/^\/?/, '').replace(/^#?/, '#').replace(/^#\/?#/, '#'); refreshUnseen(); });
+  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshUnseen(); });
+reload();
