@@ -26,6 +26,40 @@ function migrate(db) {
   addCol(db, 'purchases', 'supplier_due_date', 'TEXT');
   addCol(db, 'products', 'low_stock', 'INTEGER NOT NULL DEFAULT 0');
   addCol(db, 'supplier_returns', 'attachment', 'INTEGER');
+  // קבלות, הרשאות, בקשות אישור ומעקב חיבורים
+  addCol(db, 'receipts', 'paid_at', 'INTEGER');
+  addCol(db, 'users', 'username', 'TEXT');
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_username ON users(username) WHERE username IS NOT NULL");
+  addCol(db, 'sessions', 'active_at', 'INTEGER');
+  addCol(db, 'sessions', 'seen_at', 'INTEGER');
+  addCol(db, 'events', 'for_user', 'INTEGER');
+  addCol(db, 'audit', 'request_id', 'INTEGER');
+  addCol(db, 'audit', 'approved_by', 'INTEGER');
+  addCol(db, 'audit', 'approved_name', 'TEXT');
+  addCol(db, 'audit', 'customer_id', 'INTEGER');
+  addCol(db, 'audit', 'link', 'TEXT');
+  db.exec(`
+CREATE TABLE IF NOT EXISTS receipt_docs(id INTEGER PRIMARY KEY, receipt_id INTEGER UNIQUE NOT NULL REFERENCES receipts(id), customer_id INTEGER NOT NULL,
+  issued_at INTEGER NOT NULL, paid_at INTEGER NOT NULL, snapshot TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'valid', voided_at INTEGER, void_reason TEXT,
+  external_no TEXT, external_url TEXT);
+CREATE TRIGGER IF NOT EXISTS receipt_docs_no_delete BEFORE DELETE ON receipt_docs BEGIN SELECT RAISE(ABORT, 'קבלה לא נמחקת'); END;
+CREATE TRIGGER IF NOT EXISTS receipt_docs_no_edit BEFORE UPDATE OF receipt_id, customer_id, issued_at, paid_at, snapshot ON receipt_docs BEGIN SELECT RAISE(ABORT, 'קבלה שהופקה נעולה לעריכה'); END;
+CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'action', status TEXT NOT NULL,
+  title TEXT, customer_id INTEGER, version INTEGER NOT NULL DEFAULT 1, created_at INTEGER, submitted_at INTEGER, updated_at INTEGER,
+  decided_at INTEGER, decided_by INTEGER, decision_note TEXT, result TEXT, access TEXT);
+CREATE INDEX IF NOT EXISTS requests_status ON requests(status);
+CREATE TABLE IF NOT EXISTS request_items(id INTEGER PRIMARY KEY, request_id INTEGER NOT NULL REFERENCES requests(id), seq INTEGER NOT NULL, method TEXT NOT NULL,
+  path TEXT NOT NULL, body TEXT NOT NULL, summary TEXT, link TEXT, customer_id INTEGER, business_date TEXT, created_at INTEGER, removed_at INTEGER);
+CREATE TABLE IF NOT EXISTS request_log(id INTEGER PRIMARY KEY, request_id INTEGER NOT NULL, at INTEGER NOT NULL, user_id INTEGER, user_name TEXT,
+  action TEXT NOT NULL, note TEXT, version INTEGER, data TEXT);
+CREATE TRIGGER IF NOT EXISTS request_log_no_update BEFORE UPDATE ON request_log BEGIN SELECT RAISE(ABORT, 'היסטוריית הבקשה נעולה'); END;
+CREATE TRIGGER IF NOT EXISTS request_log_no_delete BEFORE DELETE ON request_log BEGIN SELECT RAISE(ABORT, 'היסטוריית הבקשה נעולה'); END;
+CREATE TRIGGER IF NOT EXISTS requests_no_delete BEFORE DELETE ON requests BEGIN SELECT RAISE(ABORT, 'בקשה לא נמחקת'); END;
+CREATE TABLE IF NOT EXISTS access_grants(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, resource TEXT NOT NULL, from_date TEXT, to_date TEXT,
+  expires_at INTEGER NOT NULL, request_id INTEGER, created_at INTEGER, revoked_at INTEGER);
+CREATE TABLE IF NOT EXISTS password_resets(id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, user_id INTEGER NOT NULL, created_by INTEGER,
+  created_at INTEGER, expires_at INTEGER, used_at INTEGER, revoked_at INTEGER);
+`);
   addCol(db, 'sales', 'from_loc', 'INTEGER');
   addCol(db, 'sale_returns', 'to_loc', 'INTEGER');
   addCol(db, 'expenses', 'sale_id', 'INTEGER');

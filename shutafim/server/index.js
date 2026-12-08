@@ -16,6 +16,7 @@ import { registerFiles } from './files.js';
 import { registerBackup } from './backup.js';
 import { makeStock, registerStock, migrateLots } from './stock.js';
 import { registerAlerts } from './alerts.js';
+import { registerApprovals } from './approvals.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -42,6 +43,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || path.join(here, '.
   registerClosings(app);
   registerFiles(app);
   registerBackup(app);
+  registerApprovals(app);
   // רכישות ומכירות שנרשמו לפני השדרוג: שיוך היחידות לרכישת המקור (פעם אחת)
   app.migrateLots = () => migrateLots(app);
   try { const m = app.migrateLots(); if (m && m.legacyLoc) console.log('הסבת מלאי קודם:', JSON.stringify(m)); } catch (e) { console.error('הסבת המלאי נכשלה', e); }

@@ -3,11 +3,17 @@
 import crypto from 'node:crypto';
 import { err, rid, sha256, hashPassword, checkPassword, strongPassword, b32enc, totpMatch, clean, toAg } from './util.js';
 import { tx } from './db.js';
-import { sendCode } from './delivery.js';
+import { sendCode, sendInvite } from './delivery.js';
 
 const normEmail = (s) => String(s || '').trim().toLowerCase();
 const normPhone = (s) => { let d = String(s || '').replace(/\D/g, ''); if (d.startsWith('972')) d = '0' + d.slice(3); return d; };
 const normContact = (type, v) => (type === 'email' ? normEmail(v) : normPhone(v));
+// תיאור קצר של המכשיר והדפדפן מתוך User-Agent
+export const deviceOf = (ua = '') => {
+  const os = /iPhone/.test(ua) ? 'אייפון' : /iPad/.test(ua) ? 'אייפד' : /Android/.test(ua) ? 'אנדרואיד' : /Macintosh|Mac OS X/.test(ua) ? 'מק' : /Windows/.test(ua) ? 'מחשב Windows' : /Linux/.test(ua) ? 'מחשב Linux' : 'מכשיר';
+  const br = /EdgA?\//.test(ua) ? 'Edge' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : /node|undici/i.test(ua) ? 'אפליקציה' : 'דפדפן';
+  return `${os} · ${br}`;
+};
 const mask = (type, v) => type === 'email' ? v.replace(/^(.)(.*)(@.*)$/, (_, a, b, c) => a + '•'.repeat(Math.min(b.length, 6)) + c) : v.replace(/^(\d{3})\d+(\d{2})$/, '$1•••••$2');
 
 export function registerAuth(app) {
@@ -28,7 +34,8 @@ export function registerAuth(app) {
     ctx.res.setHeader('Set-Cookie', `sid=${tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${14 * 86400}${ctx.secure ? '; Secure' : ''}`);
   }
   const meOf = (u, s) => ({
-    id: u.id, name: u.name, role: u.role, partnerId: u.partner_id, secondaryAdmin: !!u.secondary_admin, login: u.login,
+    id: u.id, name: u.name, role: u.role, partnerId: u.partner_id, secondaryAdmin: !!u.secondary_admin, login: u.login, username: u.username || null,
+    ownerName: owner()?.name || 'המנהל הראשי', supervised: u.role !== 'owner' && !!u.secondary_admin,
     canWrite: u.role === 'owner' || !!u.secondary_admin, isOwner: u.role === 'owner', totp: !!u.totp_on, stage: s?.stage || 'full',
   });
 
@@ -76,7 +83,7 @@ export function registerAuth(app) {
     const login = String(ctx.body.login || '').trim().toLowerCase();
     const loginKey = login.includes('@') ? login : normPhone(login) || login;
     if (blocked(ctx, loginKey)) { auditPlain(ctx, 'ניסיון כניסה חריג: חסימה זמנית', { userName: loginKey }); throw err(429, 'יותר מדי ניסיונות כושלים. נסה שוב בעוד רבע שעה'); }
-    const u = db.prepare('SELECT * FROM users WHERE login=?').get(loginKey);
+    const u = db.prepare('SELECT * FROM users WHERE login=? OR username=?').get(loginKey, login);
     if (!u || !checkPassword(ctx.body.password, u.pw)) { noteFail(ctx, loginKey, u ? 'סיסמה שגויה' : 'משתמש לא קיים', u?.id); throw err(401, 'שם המשתמש או הסיסמה שגויים'); }
     if (!u.active) { noteFail(ctx, loginKey, 'משתמש מושבת', u.id); throw err(403, 'הגישה שלך בוטלה על ידי המנהל הראשי'); }
     if (u.totp_on) {
@@ -85,12 +92,18 @@ export function registerAuth(app) {
     }
     fails.delete('u:' + loginKey);
     newSession(ctx, u, u.totp_on ? 'full' : 'enroll');
-    auditPlain({ ...ctx, user: u }, 'כניסה למערכת');
+    auditPlain({ ...ctx, user: u }, 'כניסה למערכת', { entity: 'session', after: { device: deviceOf(ctx.ua) } });
+    // כניסה ממכשיר שלא נראה קודם אצל המשתמש הזה → התראה למנהל
+    const known = kvGet('devices:' + u.id) || [], fp = sha256('dev:' + ctx.ua);
+    if (!known.includes(fp)) {
+      kvSet('devices:' + u.id, [...known, fp].slice(-30));
+      if (known.length) notifyOwner({ short: 'כניסה ממכשיר חדש', detail: `${u.name} נכנס ממכשיר שלא היה בשימוש קודם: ${deviceOf(ctx.ua)} (כתובת ${ctx.ip}).`, kind: 'security', link: '#/online' });
+    }
     return { ok: true, me: meOf(u, { stage: u.totp_on ? 'full' : 'enroll' }) };
   }, { public: true });
 
   r.post('/api/auth/logout', (ctx) => {
-    if (ctx.session) db.prepare('DELETE FROM sessions WHERE id=?').run(ctx.session.id);
+    if (ctx.session) { db.prepare('DELETE FROM sessions WHERE id=?').run(ctx.session.id); auditPlain(ctx, 'יציאה מהמערכת', { entity: 'session' }); }
     ctx.res.setHeader('Set-Cookie', 'sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
     return { ok: true };
   }, { public: true });
@@ -136,6 +149,74 @@ export function registerAuth(app) {
     return { ok: true, recovery: rec };
   }, { enroll: true });
 
+  // שם משתמש קבוע לכניסה (בנוסף לדוא״ל)
+  r.post('/api/auth/username', (ctx) => {
+    needReauth(ctx);
+    const name = String(ctx.body.username || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(name)) throw err(400, 'שם משתמש: 3–30 תווים באנגלית, ספרות, נקודה, מקף או קו תחתון');
+    if (db.prepare('SELECT 1 FROM users WHERE (username=? OR login=?) AND id<>?').get(name, name, ctx.user.id)) throw err(409, 'שם המשתמש תפוס');
+    db.prepare('UPDATE users SET username=? WHERE id=?').run(name, ctx.user.id);
+    auditPlain(ctx, 'הגדרת שם משתמש לכניסה', { entity: 'user', id: ctx.user.id, before: { username: ctx.user.username || null }, after: { username: name } });
+    notifyOwner({ short: 'שינוי בהגדרות הגישה', detail: `${ctx.user.name} הגדיר שם משתמש לכניסה: ${name}`, kind: 'security', link: '#/audit' });
+    return { ok: true, username: name };
+  });
+  // קודי שחזור חדשים (הקודמים מתבטלים) — דורש אימות חוזר
+  r.post('/api/auth/recovery', (ctx) => {
+    needReauth(ctx);
+    const rec = Array.from({ length: 8 }, () => { const x = crypto.randomBytes(5).toString('hex').toUpperCase(); return x.slice(0, 5) + '-' + x.slice(5); });
+    db.prepare('UPDATE users SET recovery=? WHERE id=?').run(JSON.stringify(rec.map(c => sha256('rc:' + c.replace('-', '')))), ctx.user.id);
+    auditPlain(ctx, 'הפקת קודי שחזור חדשים (הקודמים בוטלו)', { entity: 'user', id: ctx.user.id });
+    notifyOwner({ short: 'שינוי באמצעי השחזור', detail: `${ctx.user.name} הפיק קודי שחזור חדשים. הקודים הקודמים בוטלו.`, kind: 'security', link: '#/audit' });
+    return { recovery: rec };
+  });
+
+  // ---------- איפוס סיסמה (שומר על התפקיד והבעלות) ----------
+  // 1) עצמי: שם משתמש + קוד מאפליקציית האימות או קוד שחזור
+  r.post('/api/auth/reset', (ctx) => {
+    const login = String(ctx.body.login || '').trim().toLowerCase();
+    const loginKey = login.includes('@') ? login : normPhone(login) || login;
+    if (blocked(ctx, loginKey)) throw err(429, 'יותר מדי ניסיונות. נסה שוב בעוד רבע שעה');
+    const u = db.prepare('SELECT * FROM users WHERE login=? OR username=?').get(loginKey, login);
+    if (!u || !u.totp_on || !u.active || !checkTotp(u, ctx.body.code)) { noteFail(ctx, loginKey, 'איפוס סיסמה: פרטים שגויים', u?.id); throw err(400, 'הפרטים שגויים. בלי אפליקציית האימות וקודי השחזור — בקש מהמנהל הראשי קישור איפוס.'); }
+    strongPassword(ctx.body.password);
+    db.prepare('UPDATE users SET pw=? WHERE id=?').run(hashPassword(ctx.body.password), u.id);
+    db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
+    auditPlain({ ...ctx, user: u }, 'איפוס סיסמה עם קוד אימות (כל החיבורים נותקו)', { entity: 'user', id: u.id });
+    notifyOwner({ short: 'איפוס סיסמה', detail: `הסיסמה של ${u.name} אופסה עם קוד אימות. כל החיבורים שלו נותקו.`, kind: 'security', link: '#/audit' });
+    return { ok: true };
+  }, { public: true });
+  // 2) קישור איפוס חד-פעמי שהמנהל הראשי מפיק לשותף (24 שעות)
+  r.post('/api/users/:id/reset-link', (ctx) => {
+    need(isOwner(ctx.user), 'רק המנהל הראשי'); needReauth(ctx);
+    const u = db.prepare('SELECT * FROM users WHERE id=?').get(Number(ctx.params.id)); if (!u || u.role === 'owner') throw err(404, 'המשתמש לא נמצא');
+    db.prepare('UPDATE password_resets SET revoked_at=? WHERE user_id=? AND used_at IS NULL AND revoked_at IS NULL').run(Date.now(), u.id);
+    const token = rid(24);
+    db.prepare('INSERT INTO password_resets(token_hash,user_id,created_by,created_at,expires_at) VALUES(?,?,?,?,?)').run(sha256('rst:' + token), u.id, ctx.user.id, Date.now(), Date.now() + 24 * 3600e3);
+    auditPlain(ctx, 'הפקת קישור איפוס סיסמה לשותף', { entity: 'user', id: u.id });
+    return { link: `${(process.env.PUBLIC_URL || '').replace(/\/$/, '')}/#/reset/${token}`, token, expiresAt: Date.now() + 24 * 3600e3 };
+  });
+  const resetByToken = (ctx) => {
+    const x = db.prepare('SELECT * FROM password_resets WHERE token_hash=?').get(sha256('rst:' + String(ctx.params.token || '')));
+    if (!x || x.used_at || x.revoked_at || x.expires_at < Date.now()) { noteFail(ctx, 'reset', 'קישור איפוס לא בתוקף'); throw err(404, 'הקישור לא בתוקף. בקש מהמנהל הראשי קישור חדש.'); }
+    return x;
+  };
+  r.get('/api/reset/:token', (ctx) => { if (blocked(ctx, 'reset')) throw err(429, 'יותר מדי ניסיונות'); const x = resetByToken(ctx); return { name: db.prepare('SELECT name FROM users WHERE id=?').get(x.user_id)?.name }; }, { public: true });
+  r.post('/api/reset/:token', (ctx) => {
+    if (blocked(ctx, 'reset')) throw err(429, 'יותר מדי ניסיונות');
+    const x = resetByToken(ctx);
+    strongPassword(ctx.body.password);
+    const u = db.prepare('SELECT * FROM users WHERE id=?').get(x.user_id);
+    tx(db, () => {
+      const f = db.prepare('SELECT used_at FROM password_resets WHERE id=?').get(x.id); if (f.used_at) throw err(409, 'הקישור כבר נוצל');
+      db.prepare('UPDATE password_resets SET used_at=? WHERE id=?').run(Date.now(), x.id);
+      db.prepare('UPDATE users SET pw=? WHERE id=?').run(hashPassword(ctx.body.password), u.id);
+      db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
+    });
+    auditPlain({ ...ctx, user: u }, 'איפוס סיסמה מקישור של המנהל', { entity: 'user', id: u.id });
+    notifyOwner({ short: 'איפוס סיסמה', detail: `${u.name} קבע סיסמה חדשה מקישור האיפוס.`, kind: 'security', link: '#/audit' });
+    return { ok: true };
+  }, { public: true });
+
   r.post('/api/auth/reauth', (ctx) => {
     const u = db.prepare('SELECT * FROM users WHERE id=?').get(ctx.user.id);
     if (!checkTotp(u, ctx.body.code, true)) { noteFail(ctx, u.login, 'קוד שגוי באימות חוזר', u.id); throw err(400, 'הקוד שגוי'); }
@@ -173,13 +254,23 @@ export function registerAuth(app) {
     const partner = db.prepare('SELECT * FROM partners WHERE id=?').get(Number(b.partnerId)) || db.prepare('SELECT * FROM partners ORDER BY sort LIMIT 1 OFFSET 1').get();
     if (db.prepare('SELECT 1 FROM users WHERE partner_id=?').get(partner.id)) throw err(409, 'לשותף הזה כבר יש משתמש פעיל');
     const hours = Math.min(Math.max(Number(b.hours) || 48, 1), 168);
+    // הזמנה חדשה לאותה כתובת מבטלת את הקודמת
+    db.prepare('UPDATE invites SET revoked_at=? WHERE contact=? AND used_at IS NULL AND revoked_at IS NULL').run(Date.now(), contact);
     const token = rid(24);
     const id = Number(db.prepare('INSERT INTO invites(token_hash,contact_type,contact,name,partner_id,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)')
       .run(sha256('inv:' + token), type, contact, clean(b.name, 60) || partner.name, partner.id, ctx.user.id, Date.now(), Date.now() + hours * 3600e3).lastInsertRowid);
     auditPlain(ctx, 'יצירת הזמנה לשותף', { entity: 'invite', id, after: { contact, hours } });
-    return { id, token, link: `${(process.env.PUBLIC_URL || '').replace(/\/$/, '')}/#/join/${token}`, expiresAt: Date.now() + hours * 3600e3 };
+    const link = `${(process.env.PUBLIC_URL || '').replace(/\/$/, '')}/#/join/${token}`;
+    return { id, token, link, expiresAt: Date.now() + hours * 3600e3, contactType: type };
   }
-  r.post('/api/invites', (ctx) => { need(isOwner(ctx.user), 'רק המנהל הראשי יכול להזמין משתמשים'); return createInvite(ctx, ctx.body); });
+  // שליחת ההזמנה בדוא״ל (כשמוגדר שירות דוא״ל). אחרת הקישור מוצג למנהל כדי שישלח אותו בעצמו.
+  async function deliverInvite(out, b) {
+    if (out.contactType !== 'email') return { ...out, sent: 'manual' };
+    const via = await sendInvite(normEmail(b.contact), clean(b.name, 60), out.link, out.expiresAt);
+    db.prepare('UPDATE invites SET delivery=? WHERE id=?').run(via, out.id);
+    return { ...out, sent: via };
+  }
+  r.post('/api/invites', async (ctx) => { need(isOwner(ctx.user), 'רק המנהל הראשי יכול להזמין משתמשים'); return deliverInvite(createInvite(ctx, ctx.body), ctx.body); });
   r.post('/api/invites/:id/revoke', (ctx) => {
     need(isOwner(ctx.user), 'רק המנהל הראשי מנהל הזמנות');
     const i = db.prepare('SELECT * FROM invites WHERE id=?').get(Number(ctx.params.id)); if (!i) throw err(404, 'ההזמנה לא נמצאה');
@@ -188,12 +279,13 @@ export function registerAuth(app) {
     auditPlain(ctx, 'ביטול הזמנה', { entity: 'invite', id: i.id });
     return { ok: true };
   });
-  r.post('/api/invites/:id/reissue', (ctx) => {
+  r.post('/api/invites/:id/reissue', async (ctx) => {
     need(isOwner(ctx.user), 'רק המנהל הראשי מנהל הזמנות');
     const i = db.prepare('SELECT * FROM invites WHERE id=?').get(Number(ctx.params.id)); if (!i) throw err(404, 'ההזמנה לא נמצאה');
     if (i.used_at) throw err(409, 'ההזמנה כבר נוצלה');
     db.prepare('UPDATE invites SET revoked_at=? WHERE id=? AND revoked_at IS NULL').run(Date.now(), i.id);
-    return createInvite(ctx, { contactType: i.contact_type, contact: i.contact, name: i.name, partnerId: i.partner_id, hours: ctx.body.hours });
+    const b = { contactType: i.contact_type, contact: i.contact, name: i.name, partnerId: i.partner_id, hours: ctx.body.hours };
+    return deliverInvite(createInvite(ctx, b), b);
   });
 
   // ---------- קבלת הזמנה (ציבורי, עם האסימון בלבד) ----------
@@ -237,12 +329,15 @@ export function registerAuth(app) {
     if (!i.verified_at || Date.now() - i.verified_at > 30 * 60e3) throw err(400, 'יש לאמת קודם את פרטי הקשר');
     strongPassword(ctx.body.password);
     const name = clean(ctx.body.name, 60) || i.name;
+    const uname = String(ctx.body.username || '').trim().toLowerCase();
+    if (uname && !/^[a-z0-9][a-z0-9._-]{2,29}$/.test(uname)) throw err(400, 'שם משתמש: 3–30 תווים באנגלית, ספרות, נקודה, מקף או קו תחתון');
+    if (uname && db.prepare('SELECT 1 FROM users WHERE username=? OR login=?').get(uname, uname)) throw err(409, 'שם המשתמש תפוס');
     const user = tx(db, () => {
       const fresh = db.prepare('SELECT used_at, revoked_at FROM invites WHERE id=?').get(i.id);
       if (fresh.used_at || fresh.revoked_at) throw err(409, 'ההזמנה כבר נוצלה');
       if (db.prepare('SELECT 1 FROM users WHERE login=? OR partner_id=?').get(i.contact, i.partner_id)) throw err(409, 'המשתמש כבר קיים');
-      const uid = Number(db.prepare('INSERT INTO users(name,email,phone,login,role,partner_id,pw,created_at) VALUES(?,?,?,?,?,?,?,?)')
-        .run(name, i.contact_type === 'email' ? i.contact : null, i.contact_type === 'phone' ? i.contact : null, i.contact, 'partner', i.partner_id, hashPassword(ctx.body.password), Date.now()).lastInsertRowid);
+      const uid = Number(db.prepare('INSERT INTO users(name,email,phone,login,role,partner_id,pw,created_at,username) VALUES(?,?,?,?,?,?,?,?,?)')
+        .run(name, i.contact_type === 'email' ? i.contact : null, i.contact_type === 'phone' ? i.contact : null, i.contact, 'partner', i.partner_id, hashPassword(ctx.body.password), Date.now(), uname || null).lastInsertRowid);
       db.prepare('UPDATE invites SET used_at=?, used_by=? WHERE id=?').run(Date.now(), uid, i.id);
       db.prepare('UPDATE partners SET name=? WHERE id=?').run(name, i.partner_id);
       return db.prepare('SELECT * FROM users WHERE id=?').get(uid);
@@ -256,15 +351,50 @@ export function registerAuth(app) {
   // ---------- משתמשים והרשאות (מנהל ראשי בלבד) ----------
   r.get('/api/users', (ctx) => {
     need(isOwner(ctx.user), 'רק המנהל הראשי מנהל הרשאות');
-    return db.prepare('SELECT id,name,login,role,partner_id,secondary_admin,active,totp_on,created_at FROM users ORDER BY id').all().map(u => ({
-      ...u, sessions: db.prepare('SELECT created_at, last_at, ua FROM sessions WHERE user_id=? ORDER BY last_at DESC').all(u.id) }));
+    return db.prepare('SELECT id,name,login,username,role,partner_id,secondary_admin,active,totp_on,created_at FROM users ORDER BY id').all().map(u => ({
+      ...u, sessions: sessionsOf(u.id, ctx) }));
+  });
+  // ---------- מי מחובר עכשיו ----------
+  const ONLINE = 75e3, ACTIVE = 2 * 60e3;
+  function sessionsOf(uid, ctx) {
+    const now = Date.now();
+    return db.prepare('SELECT rowid AS sid, created_at, last_at, active_at, seen_at, ua, ip, id FROM sessions WHERE user_id=? ORDER BY COALESCE(seen_at,last_at) DESC').all(uid).map(s => {
+      const seen = s.seen_at || s.last_at, active = s.active_at || s.created_at;
+      const status = now - seen < ONLINE ? (now - active < ACTIVE ? 'active' : 'idle') : 'away';
+      return { sid: s.sid, device: deviceOf(s.ua), ip: s.ip, loginAt: s.created_at, activeAt: active, seenAt: seen, status, statusLabel: { active: 'פעיל עכשיו', idle: 'ללא פעילות', away: 'נראה לאחרונה' }[status], here: ctx?.session?.id === s.id };
+    });
+  }
+  r.get('/api/online', (ctx) => {
+    need(isOwner(ctx.user), 'רק המנהל הראשי');
+    const users = db.prepare('SELECT id,name,role,secondary_admin,active FROM users ORDER BY id').all().map(u => {
+      const sessions = sessionsOf(u.id, ctx);
+      const st = sessions.some(s => s.status === 'active') ? 'active' : sessions.some(s => s.status === 'idle') ? 'idle' : 'away';
+      return { ...u, roleLabel: u.role === 'owner' ? 'מנהל ראשי' : u.secondary_admin ? 'אדמין משני בפיקוח' : 'צפייה בלבד', sessions, status: st,
+        lastSeen: Math.max(0, ...sessions.map(s => s.seenAt)) || null };
+    });
+    return { users, online: users.filter(u => u.sessions.some(s => s.status !== 'away')).length };
+  });
+  // נוכחות: הדפדפן מדווח כל חצי דקה אם המשתמש פעיל (מקליד/לוחץ) או שהחלון פתוח בלי פעילות
+  r.post('/api/presence', (ctx) => {
+    const now = Date.now();
+    db.prepare('UPDATE sessions SET seen_at=?' + (ctx.body.active ? ', active_at=?' : '') + ' WHERE id=?').run(...(ctx.body.active ? [now, now, ctx.session.id] : [now, ctx.session.id]));
+    return { ok: true };
+  }, { presence: true, enroll: true });
+  r.post('/api/sessions/:sid/revoke', (ctx) => {
+    need(isOwner(ctx.user), 'רק המנהל הראשי');
+    const s = db.prepare('SELECT rowid AS sid, * FROM sessions WHERE rowid=?').get(Number(ctx.params.sid)); if (!s) return { ok: true, gone: true };
+    const u = db.prepare('SELECT id,name FROM users WHERE id=?').get(s.user_id);
+    db.prepare('DELETE FROM sessions WHERE rowid=?').run(s.sid);
+    auditPlain(ctx, 'ניתוק מכשיר', { entity: 'user', id: u.id, after: { user: u.name, device: deviceOf(s.ua) } });
+    return { ok: true };
   });
   const target = (ctx) => { const u = db.prepare('SELECT * FROM users WHERE id=?').get(Number(ctx.params.id)); if (!u) throw err(404, 'המשתמש לא נמצא'); if (u.role === 'owner') throw err(400, 'אי אפשר לשנות את המנהל הראשי'); return u; };
   r.post('/api/users/:id/secondary', (ctx) => {
     need(isOwner(ctx.user), 'רק המנהל הראשי מנהל הרשאות'); needReauth(ctx);
     const u = target(ctx); const on = ctx.body.on ? 1 : 0;
     db.prepare('UPDATE users SET secondary_admin=? WHERE id=?').run(on, u.id);
-    auditPlain(ctx, on ? 'שינוי הרשאה: הפיכה לאדמין משני' : 'שינוי הרשאה: חזרה לצפייה בלבד', { entity: 'user', id: u.id, before: { secondaryAdmin: !!u.secondary_admin }, after: { secondaryAdmin: !!on } });
+    auditPlain(ctx, on ? 'שינוי הרשאה: הפיכה לאדמין משני בפיקוח' : 'שינוי הרשאה: חזרה לצפייה בלבד', { entity: 'user', id: u.id, before: { secondaryAdmin: !!u.secondary_admin }, after: { secondaryAdmin: !!on } });
+    notifyOwner({ short: 'שינוי בהרשאות', detail: `${u.name}: ${on ? 'אדמין משני בפיקוח (כל שינוי דורש את אישורך)' : 'צפייה בלבד'}`, kind: 'security', link: '#/settings' });
     return { ok: true };
   });
   r.post('/api/users/:id/active', (ctx) => {
@@ -273,7 +403,8 @@ export function registerAuth(app) {
     if (on) needReauth(ctx); // ביטול גישה מיידי; החזרת גישה דורשת אימות חוזר
     db.prepare('UPDATE users SET active=? WHERE id=?').run(on, u.id);
     if (!on) db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
-    auditPlain(ctx, on ? 'שינוי הרשאה: החזרת גישה לשותף' : 'שינוי הרשאה: ביטול גישת השותף וניתוק כל החיבורים', { entity: 'user', id: u.id, before: { active: !!u.active }, after: { active: !!on } });
+    auditPlain(ctx, on ? 'שינוי הרשאה: החזרת גישה לשותף' : 'שינוי הרשאה: השהיית הגישה וניתוק כל המכשירים', { entity: 'user', id: u.id, before: { active: !!u.active }, after: { active: !!on } });
+    notifyOwner({ short: 'שינוי בהרשאות', detail: `${u.name}: ${on ? 'הגישה הופעלה מחדש' : 'הגישה הושהתה וכל המכשירים נותקו'}`, kind: 'security', link: '#/online' });
     return { ok: true };
   });
   r.post('/api/users/:id/logout-all', (ctx) => {

@@ -45,7 +45,8 @@ export function registerNotify(app) {
   };
 
   // התוכן שנשלח לטלפון: קצר ופרטי. אין בו שם לקוח, סכום או פרטים מזהים.
-  const payloadOf = (ev) => JSON.stringify({ title: 'חשבון שותפים', body: `${ev.short} · ${hhmm(ev.at)}`, url: `/#/events/${ev.id}`, tag: 'ev' + ev.id });
+  // לחיצה על ההתראה פותחת ישר את הבקשה / הכרטיס הרלוונטי (אחרי הזדהות)
+  const payloadOf = (ev) => JSON.stringify({ title: 'חשבון שותפים', body: `${ev.short} · ${hhmm(ev.at)}`, url: /^#\/[\w/?=&.-]*$/.test(ev.link || '') ? `/${ev.link}` : `/#/events/${ev.id}`, tag: 'ev' + ev.id });
 
   async function sendTo(sub, body) {
     try {
@@ -58,6 +59,7 @@ export function registerNotify(app) {
   }
 
   const ownerSubs = () => db.prepare("SELECT p.* FROM push_subs p JOIN users u ON u.id=p.user_id WHERE u.role='owner'").all();
+  const userSubs = (uid) => db.prepare('SELECT * FROM push_subs WHERE user_id=?').all(uid);
 
   async function deliver(d) {
     const ev = db.prepare('SELECT * FROM events WHERE id=?').get(d.event_id);
@@ -79,7 +81,8 @@ export function registerNotify(app) {
   }
 
   function queueEvent(evId) {
-    const subs = ownerSubs();
+    const ev = db.prepare('SELECT for_user FROM events WHERE id=?').get(evId);
+    const subs = ev?.for_user ? userSubs(ev.for_user) : ownerSubs();
     for (const s of subs) db.prepare("INSERT OR IGNORE INTO deliveries(event_id,endpoint,label,status,next_at) VALUES(?,?,?,'pending',?)").run(evId, s.endpoint, s.label, Date.now());
     const list = db.prepare("SELECT * FROM deliveries WHERE event_id=? AND status='pending'").all(evId);
     return Promise.all(list.map(deliver)).catch(e => console.error(e));
@@ -89,6 +92,13 @@ export function registerNotify(app) {
   // אירוע שאינו פעולה של השותף (אבטחה, הזמנה) — נשמר במרכז ההתראות ונשלח
   app.notifyOwner = ({ short, detail, kind, link }) => {
     const id = Number(db.prepare('INSERT INTO events(at,actor_id,actor_name,kind,short,detail,changes,link) VALUES(?,?,?,?,?,?,?,?)').run(Date.now(), null, 'המערכת', kind || 'system', short, detail || '', '[]', link || '').lastInsertRowid);
+    queueEvent(id);
+    return id;
+  };
+
+  // עדכון לשותף על הבקשה שלו (אושרה / נדחתה / הוחזרה לתיקון) — במרכז ההתראות שלו ובטלפון שלו אם חיבר
+  app.notifyUser = (userId, { short, detail, kind, link }) => {
+    const id = Number(db.prepare('INSERT INTO events(at,actor_id,actor_name,kind,short,detail,changes,link,for_user) VALUES(?,?,?,?,?,?,?,?,?)').run(Date.now(), null, 'המערכת', kind || 'system', short, detail || '', '[]', link || '', userId).lastInsertRowid);
     queueEvent(id);
     return id;
   };
@@ -112,16 +122,20 @@ export function registerNotify(app) {
   r.get('/api/events', (ctx) => {
     const own = isOwner(ctx.user);
     // השותף רואה את הפעולות שלו (בלי היכולת להשתיק או למחוק); המנהל הראשי רואה הכול
-    const rows = own ? db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 300').all() : db.prepare('SELECT * FROM events WHERE actor_id=? ORDER BY id DESC LIMIT 300').all(ctx.user.id);
-    return { items: rows.map(e => evView(e, own)), unseen: own ? db.prepare('SELECT COUNT(*) n FROM events WHERE seen_at IS NULL').get().n : 0 };
+    const rows = own ? db.prepare('SELECT * FROM events WHERE for_user IS NULL ORDER BY id DESC LIMIT 300').all() : db.prepare('SELECT * FROM events WHERE actor_id=? OR for_user=? ORDER BY id DESC LIMIT 300').all(ctx.user.id, ctx.user.id);
+    return { items: rows.map(e => evView(e, own)), unseen: own ? db.prepare('SELECT COUNT(*) n FROM events WHERE seen_at IS NULL AND for_user IS NULL').get().n : db.prepare('SELECT COUNT(*) n FROM events WHERE seen_at IS NULL AND for_user=?').get(ctx.user.id).n };
   });
   r.get('/api/events/:id', (ctx) => {
     const e = db.prepare('SELECT * FROM events WHERE id=?').get(Number(ctx.params.id));
-    if (!e || (!isOwner(ctx.user) && e.actor_id !== ctx.user.id)) throw err(404, 'ההתראה לא נמצאה');
-    if (isOwner(ctx.user) && !e.seen_at) db.prepare('UPDATE events SET seen_at=? WHERE id=?').run(Date.now(), e.id);
+    if (!e || (isOwner(ctx.user) ? !!e.for_user : (e.actor_id !== ctx.user.id && e.for_user !== ctx.user.id))) throw err(404, 'ההתראה לא נמצאה');
+    if (!e.seen_at && (isOwner(ctx.user) || e.for_user === ctx.user.id)) db.prepare('UPDATE events SET seen_at=? WHERE id=?').run(Date.now(), e.id);
     return evView(e, isOwner(ctx.user));
   });
-  r.post('/api/events/seen-all', (ctx) => { need(isOwner(ctx.user)); db.prepare('UPDATE events SET seen_at=? WHERE seen_at IS NULL').run(Date.now()); return { ok: true }; });
+  r.post('/api/events/seen-all', (ctx) => {
+    if (isOwner(ctx.user)) db.prepare('UPDATE events SET seen_at=? WHERE seen_at IS NULL AND for_user IS NULL').run(Date.now());
+    else db.prepare('UPDATE events SET seen_at=? WHERE seen_at IS NULL AND for_user=?').run(Date.now(), ctx.user.id);
+    return { ok: true };
+  });
   r.post('/api/events/:id/resend', async (ctx) => {
     need(isOwner(ctx.user), 'רק המנהל הראשי');
     const id = Number(ctx.params.id);
@@ -131,36 +145,40 @@ export function registerNotify(app) {
   });
 
   // ---------- חיבור הטלפון (מנהל ראשי בלבד) ----------
-  r.get('/api/push/key', (ctx) => { need(isOwner(ctx.user), 'רק המנהל הראשי מגדיר את הטלפון שמקבל התראות'); return { key: vPub }; });
+  // כל משתמש מנהל רק את המכשירים שלו: התראות המנהל נשלחות רק למכשירים שהמנהל הראשי חיבר
+  r.get('/api/push/key', () => ({ key: vPub }));
   r.get('/api/push/devices', (ctx) => {
-    need(isOwner(ctx.user), 'רק המנהל הראשי מגדיר את הטלפון שמקבל התראות');
     const ep = ctx.q.get('endpoint') || '';
-    return { key: vPub, devices: db.prepare('SELECT endpoint,label,ua,created_at,last_at,last_ok,last_status,last_err FROM push_subs ORDER BY created_at').all().map(d => ({ ...d, here: d.endpoint === ep, endpoint: undefined, id: Buffer.from(d.endpoint).toString('base64url').slice(-16) })),
-      pending: db.prepare("SELECT COUNT(*) n FROM deliveries WHERE status IN ('pending','retry')").get().n, failed: db.prepare("SELECT COUNT(*) n FROM deliveries WHERE status='failed'").get().n };
+    const mineOnly = 'WHERE p.user_id=' + Number(ctx.user.id);
+    return { key: vPub, devices: db.prepare(`SELECT endpoint,label,ua,created_at,last_at,last_ok,last_status,last_err FROM push_subs p ${mineOnly} ORDER BY created_at`).all().map(d => ({ ...d, here: d.endpoint === ep, endpoint: undefined, id: Buffer.from(d.endpoint).toString('base64url').slice(-16) })),
+      pending: db.prepare(`SELECT COUNT(*) n FROM deliveries d JOIN push_subs p ON p.endpoint=d.endpoint ${mineOnly} AND d.status IN ('pending','retry')`).get().n,
+      failed: db.prepare(`SELECT COUNT(*) n FROM deliveries d JOIN push_subs p ON p.endpoint=d.endpoint ${mineOnly} AND d.status='failed'`).get().n };
   });
   r.post('/api/push/subscribe', (ctx) => {
-    need(isOwner(ctx.user), 'רק המנהל הראשי מגדיר את הטלפון שמקבל התראות');
     const s = ctx.body.sub || {}, k = s.keys || {};
     if (!okEndpoint(s.endpoint)) throw err(400, 'כתובת ההתראות של המכשיר לא מוכרת');
     if (unb64u(k.p256dh).length !== 65 || unb64u(k.auth).length < 16) throw err(400, 'מפתחות ההתראות של המכשיר לא תקינים');
     const label = String(ctx.body.label || '').slice(0, 40) || 'הטלפון שלי';
+    const taken = db.prepare('SELECT user_id FROM push_subs WHERE endpoint=?').get(s.endpoint);
+    const others = db.prepare('SELECT COUNT(*) n FROM push_subs WHERE user_id=? AND endpoint<>?').get(ctx.user.id, s.endpoint).n;
+    if (taken && taken.user_id !== ctx.user.id && !isOwner(ctx.user)) throw err(403, 'המכשיר הזה מחובר להתראות של משתמש אחר');
     db.prepare(`INSERT INTO push_subs(endpoint,user_id,p256dh,auth,ua,label,created_at) VALUES(?,?,?,?,?,?,?)
       ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id, p256dh=excluded.p256dh, auth=excluded.auth, ua=excluded.ua, label=excluded.label`).run(s.endpoint, ctx.user.id, k.p256dh, k.auth, ctx.ua, label, Date.now());
     auditPlain(ctx, 'חיבור טלפון להתראות', { entity: 'push', after: { label } });
+    // מכשיר נוסף להתראות המנהל → התראה למכשירים שכבר מחוברים (הראשון לא מתריע על עצמו)
+    if (isOwner(ctx.user) && !taken && others) app.notifyOwner({ short: 'שינוי בהגדרות הגישה', detail: `חובר מכשיר חדש לקבלת התראות המנהל: ${label}`, kind: 'security', link: '#/settings' });
     return { ok: true };
   });
   r.post('/api/push/remove', (ctx) => {
-    need(isOwner(ctx.user), 'רק המנהל הראשי מגדיר את הטלפון שמקבל התראות');
-    const all = db.prepare('SELECT endpoint FROM push_subs').all();
+    const all = db.prepare('SELECT endpoint FROM push_subs WHERE user_id=?').all(ctx.user.id);
     const ep = ctx.body.endpoint || all.find(x => Buffer.from(x.endpoint).toString('base64url').slice(-16) === ctx.body.id)?.endpoint;
-    db.prepare('DELETE FROM push_subs WHERE endpoint=?').run(String(ep || ''));
+    db.prepare('DELETE FROM push_subs WHERE endpoint=? AND user_id=?').run(String(ep || ''), ctx.user.id);
     auditPlain(ctx, 'ניתוק טלפון מהתראות', { entity: 'push' });
     return { ok: true };
   });
   r.post('/api/push/test', async (ctx) => {
-    need(isOwner(ctx.user), 'רק המנהל הראשי');
-    if (!ownerSubs().length) throw err(400, 'עדיין לא חובר טלפון. לחץ קודם ״חיבור הטלפון שלי״');
-    const id = Number(db.prepare('INSERT INTO events(at,actor_id,actor_name,kind,short,detail,changes,link) VALUES(?,?,?,?,?,?,?,?)').run(Date.now(), ctx.user.id, ctx.user.name, 'test', 'התראת בדיקה', 'ההתראות פועלות. כל שינוי שהשותף ישמור יופיע כאן, גם כשהאתר סגור.', '[]', '').lastInsertRowid);
+    if (!userSubs(ctx.user.id).length) throw err(400, 'עדיין לא חובר טלפון. לחץ קודם ״חיבור האייפון שלי״');
+    const id = Number(db.prepare('INSERT INTO events(at,actor_id,actor_name,kind,short,detail,changes,link,for_user) VALUES(?,?,?,?,?,?,?,?,?)').run(Date.now(), ctx.user.id, ctx.user.name, 'test', 'התראת בדיקה', 'ההתראות פועלות. בקשות חדשות ועדכונים יופיעו כאן, גם כשהאתר סגור.', '[]', '', isOwner(ctx.user) ? null : ctx.user.id).lastInsertRowid);
     db.prepare('UPDATE events SET seen_at=? WHERE id=?').run(Date.now(), id);
     await queueEvent(id);
     return evView(db.prepare('SELECT * FROM events WHERE id=?').get(id), true);

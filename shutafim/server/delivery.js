@@ -26,3 +26,20 @@ export async function sendCode(type, to, code) {
   } catch (e) { console.error('sendCode', e.message); }
   return { via: 'manual', manual: true };
 }
+
+// הזמנה אישית בדוא״ל: קישור חד-פעמי ומוגבל בזמן. בלי שירות דוא״ל מוגדר — המנהל שולח את הקישור בעצמו.
+export async function sendInvite(to, name, link, expiresAt) {
+  if (!(process.env.RESEND_API_KEY && process.env.MAIL_FROM)) return 'manual';
+  const until = new Date(expiresAt).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' });
+  const text = `שלום ${name || ''},\nהוזמנת לחשבון שותפים. הקישור אישי, חד-פעמי ובתוקף עד ${until}:\n${link}\nבפתיחה תתבקש לאמת את כתובת הדוא״ל הזו בקוד, ולהגדיר שם משתמש, סיסמה ואימות דו-שלבי.\nאם לא ציפית להזמנה — התעלם מההודעה.`;
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST', signal: AbortSignal.timeout(15000),
+      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: process.env.MAIL_FROM, to: [to], subject: 'הזמנה לחשבון שותפים', text }),
+    });
+    if (res.ok) return 'email';
+    console.error('Resend invite', res.status, await res.text().catch(() => ''));
+  } catch (e) { console.error('sendInvite', e.message); }
+  return 'manual';
+}

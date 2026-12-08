@@ -75,7 +75,8 @@ test('הזמנת השותף: אישית, חד-פעמית, מוגבלת בזמן 
   assert.equal((await owner.ok('GET', '/api/invites')).find(i => i.id === inv.id).status, 'used');
   // ברירת מחדל: צפייה בלבד
   assert.equal((await partner.post('/api/expenses', { amount: 1, category: 'אחר' })).status, 403);
-  assert.equal((await partner.get('/api/push/key')).status, 403);
+  // לשותף יש התראות משלו (החלטות על בקשותיו), אבל אי אפשר להשתלט על המכשיר של המנהל
+  assert.equal((await partner.get('/api/push/key')).status, 200);
   assert.equal((await partner.post('/api/push/subscribe', { sub: device.sub })).status, 403);
   assert.equal((await partner.get('/api/users')).status, 403);
   assert.equal((await partner.post('/api/invites', { contactType: 'email', contact: 'z@z.co' })).status, 403);
@@ -233,7 +234,13 @@ test('תשלום ששולם לשותף ישירות והעברתו לקופה א
   assert.equal((await owner.ok('GET', `/api/sales/${saleId}`)).unitCost, ag(50));
 });
 
-test('השותף כאדמין משני משנה אחוזים → התראה לטלפון ורישום עם האחוזים הקודמים והחדשים', async () => {
+// המנהל פותח את הבקשה ומאשר בדיוק את הגרסה שראה
+async function approve(reqId, note) {
+  const v = await owner.ok('GET', `/api/requests/${reqId}`);
+  return owner.ok('POST', `/api/requests/${reqId}/approve`, { version: v.version, hash: v.hash, note });
+}
+
+test('השותף כאדמין משני בפיקוח מבקש לשנות אחוזים → התראה כללית, שינוי רק אחרי אישור, רישום לפני/אחרי', async () => {
   const users = await owner.ok('GET', '/api/users');
   const pu = users.find(u => u.role === 'partner');
   const noRe = await owner.post(`/api/users/${pu.id}/secondary`, { on: true });
@@ -242,44 +249,73 @@ test('השותף כאדמין משני משנה אחוזים → התראה לט
   // השותף לא יכול לתת לעצמו הרשאות
   assert.equal((await partner.post(`/api/users/${pu.id}/secondary`, { on: true })).status, 403);
   const n0 = device.received.length;
-  await partner.ok('POST', '/api/partners/pcts', { pcts: { [P['שותף א׳']]: 55, [P['שותף ב׳']]: 45 } });
+  const sub = await partner.ok('POST', '/api/partners/pcts', { pcts: { [P['שותף א׳']]: 55, [P['שותף ב׳']]: 45 } });
+  assert.equal(sub.pending, true);
   await wait(300);
-  assert.equal(device.received.length, n0 + 1); // התראה אחת לפעולה
+  assert.equal(device.received.length, n0 + 1); // התראה אחת לבקשה
   const push = device.received.at(-1).payload;
-  assert.match(push.body, /שינה אחוזי חלוקה/);
-  assert.doesNotMatch(push.body, /לקוח לדוגמה|55|45/); // מסך הנעילה לא חושף פרטים
-  const evId = Number(push.url.split('/').pop());
-  const ev = await owner.ok('GET', `/api/events/${evId}`);
-  assert.equal(ev.actor, 'שותף ב׳');
-  assert.match(ev.detail, /עודכן מ־50% ל־55%/);
-  assert.match(ev.detail, /עודכן מ־50% ל־45%/);
+  assert.match(push.body, /בקשת אחוזי חלוקת רווח חדשה ממתינה לאישורך/);
+  assert.doesNotMatch(push.body, /לקוח לדוגמה|55|45|שותף/); // מסך הנעילה לא חושף פרטים
+  assert.equal(push.url, `/#/requests/${sub.requestId}`);
+  // עד האישור — האחוזים לא השתנו
+  assert.equal((await owner.ok('GET', '/api/audit?q=' + encodeURIComponent('אחוזי'))).length, 0);
+  const rq = await owner.ok('GET', `/api/requests/${sub.requestId}`);
+  assert.equal(rq.user, 'שותף ב׳');
+  assert.match(rq.items[0].summary, /עודכן מ־50% ל־55%/);
+  assert.match(rq.items[0].summary, /עודכן מ־50% ל־45%/);
+  assert.ok(rq.needsReauth);
+  // השותף לא מאשר את הבקשה של עצמו
+  assert.equal((await partner.post(`/api/requests/${sub.requestId}/approve`, { version: rq.version, hash: rq.hash })).status, 403);
+  // שינוי אחוזים הוא פעולה רגישה: אישור דורש אימות חוזר
+  await wait(2100);
+  assert.equal((await owner.post(`/api/requests/${sub.requestId}/approve`, { version: rq.version, hash: rq.hash })).status, 403);
+  await owner.ok('POST', '/api/auth/reauth', { code: code(ownerSecret) });
+  await owner.ok('POST', `/api/requests/${sub.requestId}/approve`, { version: rq.version, hash: rq.hash });
   const audit = await owner.ok('GET', '/api/audit?q=' + encodeURIComponent('אחוזי'));
   assert.deepEqual(audit[0].before, { 'שותף א׳': 50, 'שותף ב׳': 50 });
   assert.deepEqual(audit[0].after, { 'שותף א׳': 55, 'שותף ב׳': 45 });
+  assert.equal(audit[0].user_name, 'שותף ב׳');
+  assert.equal(audit[0].approved_name, 'שותף א׳'); // שם המנהל הראשי בבדיקה
+  assert.equal(audit[0].request_id, sub.requestId);
+  // השותף רואה את ההחלטה בתוך הבקשה
+  const mine = await partner.ok('GET', `/api/requests/${sub.requestId}`);
+  assert.equal(mine.status, 'approved');
   // השותף לא יכול למחוק היסטוריה או להשתיק
   assert.throws(() => S.app.db.prepare('DELETE FROM events').run());
   assert.throws(() => S.app.db.prepare('DELETE FROM audit').run());
+  assert.throws(() => S.app.db.prepare('DELETE FROM request_log').run());
+  assert.throws(() => S.app.db.prepare('DELETE FROM requests').run());
   assert.throws(() => S.app.db.prepare('UPDATE entries SET amount=0').run());
-  assert.equal((await partner.post('/api/push/remove', { id: 'x' })).status, 403);
+  // השותף לא יכול לנתק את הטלפון של המנהל
+  const od = (await owner.ok('GET', '/api/push/devices')).devices;
+  await partner.post('/api/push/remove', { id: od[0].id });
+  assert.equal((await owner.ok('GET', '/api/push/devices')).devices.length, od.length);
 });
 
-test('עריכת הוצאה ע״י השותף: ״סכום הוצאה עודכן מ־200 ₪ ל־350 ₪״, וכשל משלוח נשמר לניסיון חוזר', async () => {
+test('עריכת הוצאה ע״י השותף: ״סכום הוצאה עודכן מ־200 ₪ ל־350 ₪״ בבקשה, וכשל משלוח נשמר לניסיון חוזר', async () => {
   const d = addMonths(today, 1);
-  const { id } = await partner.ok('POST', '/api/expenses', { date: d, amount: 200, category: 'פרסום', description: 'מודעה', source: 'pocket', paidBy: P['שותף ב׳'] });
+  const s1 = await partner.ok('POST', '/api/expenses', { date: d, amount: 200, category: 'פרסום', description: 'מודעה', source: 'pocket', paidBy: P['שותף ב׳'] });
+  assert.equal(s1.pending, true);
+  assert.equal((await owner.ok('GET', '/api/partners')).find(x => x.id === P['שותף ב׳']).expenseDue, 0); // עוד לא אושר
+  const a1 = await approve(s1.requestId);
+  const id = a1.result.items[0].id;
   const parts = await owner.ok('GET', '/api/partners');
   assert.equal(parts.find(x => x.id === P['שותף ב׳']).expenseDue, ag(200));
   device.failNext(1);
   const n0 = device.received.length;
-  await partner.ok('POST', `/api/expenses/${id}/edit`, { amount: 350, reason: 'טעות בהקלדה' });
+  const s2 = await partner.ok('POST', `/api/expenses/${id}/edit`, { amount: 350, reason: 'טעות בהקלדה' });
   await wait(200);
   let evs = (await owner.ok('GET', '/api/events')).items;
-  const ev = evs.find(e => /סכום הוצאה עודכן מ־200 ₪ ל־350 ₪/.test(e.detail));
+  const ev = evs.find(e => e.link === `#/requests/${s2.requestId}`);
   assert.ok(ev, 'האירוע נשמר במרכז ההתראות');
+  assert.match(ev.detail, /סכום הוצאה עודכן מ־200 ₪ ל־350 ₪/);
   assert.equal(ev.delivery, 'retry');
   await S.app.flushPush();
   evs = (await owner.ok('GET', '/api/events')).items;
   assert.equal(evs.find(e => e.id === ev.id).delivery, 'sent');
   assert.equal(device.received.length, n0 + 1);
+  await approve(s2.requestId);
+  assert.equal((await owner.ok('GET', '/api/partners')).find(x => x.id === P['שותף ב׳']).expenseDue, ag(350));
   // החזר הוצאה לשותף סוגר את היתרה בלי הוצאה נוספת
   const before = (await owner.ok('GET', `/api/dashboard?from=${d}&to=${d}`)).expenses;
   await owner.ok('POST', '/api/payouts', { kind: 'reimburse', partnerId: P['שותף ב׳'], amount: 350, date: d, source: 'cash' });

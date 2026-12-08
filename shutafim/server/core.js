@@ -9,6 +9,8 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.ico': 'image/x-icon' };
 
 export const SESSION_IDLE = 14 * 864e5;
+// נעילת חיבור אחרי חוסר פעילות של המשתמש (לא נספרים עדכוני רקע של הדפדפן)
+export const IDLE_LOCK = Number(process.env.IDLE_LOCK_HOURS || 8) * 3600e3;
 export const REAUTH_WINDOW = Number(process.env.REAUTH_SECONDS || 300) * 1000;
 
 export function makeCore({ db, publicDir }) {
@@ -29,10 +31,17 @@ export function makeCore({ db, publicDir }) {
     if (!m) return null;
     const s = db.prepare('SELECT * FROM sessions WHERE id=?').get(sha256(m[1]));
     if (!s) return null;
-    if (Date.now() - s.last_at > SESSION_IDLE) { db.prepare('DELETE FROM sessions WHERE id=?').run(s.id); return null; }
+    const now = Date.now();
+    if (now - s.last_at > SESSION_IDLE || now - (s.active_at || s.last_at) > IDLE_LOCK) {
+      db.prepare('DELETE FROM sessions WHERE id=?').run(s.id);
+      const u0 = db.prepare('SELECT id, name FROM users WHERE id=?').get(s.user_id);
+      auditPlain({ user: u0, ip: s.ip, ua: s.ua }, 'ניתוק אוטומטי אחרי חוסר פעילות', { entity: 'session' });
+      return null;
+    }
     const u = db.prepare('SELECT * FROM users WHERE id=?').get(s.user_id);
     if (!u || !u.active) { db.prepare('DELETE FROM sessions WHERE user_id=?').run(s.user_id); return null; }
-    if (Date.now() - s.last_at > 60e3) db.prepare('UPDATE sessions SET last_at=? WHERE id=?').run(Date.now(), s.id);
+    if (now - s.last_at > 60e3) db.prepare('UPDATE sessions SET last_at=? WHERE id=?').run(now, s.id);
+    if (now - (s.seen_at || 0) > 15e3) { db.prepare('UPDATE sessions SET seen_at=? WHERE id=?').run(now, s.id); s.seen_at = now; }
     return { s, u };
   }
 
@@ -47,39 +56,44 @@ export function makeCore({ db, publicDir }) {
   // בדיקות שרצות אחרי כל פעולה שנשמרה (למשל התראת מלאי נמוך), מחוץ לטרנזקציה
   const afterAct = [];
   const onAfterAct = (f) => afterAct.push(f);
+  // ctx.approval = { by, name, requestId } כשהפעולה מבוצעת אחרי אישור המנהל הראשי לבקשה של השותף
+  const hooks = {};
+  function makeC(ctx, sink) {
+    const { user } = ctx;
+    return {
+      ...ctx,
+      audit: (a) => {
+        db.prepare('INSERT INTO audit(at,user_id,user_name,action,entity,entity_id,before,after,ip,ua,request_id,approved_by,approved_name,customer_id,link) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+          .run(Date.now(), user.id, user.name, a.action, a.entity || null, a.id ?? null, a.before ? JSON.stringify(a.before) : null, a.after ? JSON.stringify(a.after) : null, ctx.ip, ctx.ua,
+            ctx.approval?.requestId ?? null, ctx.approval?.by ?? null, ctx.approval?.name ?? null, a.customerId ?? null, a.link ?? null);
+      },
+      event: (e) => { sink.ev = e; },
+    };
+  }
   function act(spec, fn) {
-    return (ctx) => {
+    const handler = (ctx) => {
       const { user } = ctx;
       need(spec.owner ? isOwner(user) : canWrite(user), spec.owner ? 'הפעולה הזו שמורה למנהל הראשי' : 'יש לך הרשאת צפייה בלבד. המנהל הראשי יכול להפוך אותך לאדמין משני.');
+      // שותף (אדמין משני בפיקוח): שום שינוי לא נכנס לחשבון לפני אישור המנהל הראשי — נשמרת בקשה
+      if (!isOwner(user) && !ctx.approval) {
+        if (!hooks.submit) throw err(403, 'שינויים של השותף דורשים אישור של המנהל הראשי');
+        return hooks.submit(ctx, handler);
+      }
       if (spec.reauth) needReauth(ctx);
-      let evId = null;
+      const sink = {};
       const out = tx(db, () => {
-        const audits = [];
-        let ev = null;
-        const c = {
-          ...ctx,
-          audit: (a) => {
-            const r = db.prepare('INSERT INTO audit(at,user_id,user_name,action,entity,entity_id,before,after,ip,ua) VALUES(?,?,?,?,?,?,?,?,?,?)')
-              .run(Date.now(), user.id, user.name, a.action, a.entity || null, a.id ?? null, a.before ? JSON.stringify(a.before) : null, a.after ? JSON.stringify(a.after) : null, ctx.ip, ctx.ua);
-            audits.push(Number(r.lastInsertRowid));
-          },
-          event: (e) => { ev = e; },
-        };
-        const res = fn(c);
-        // שותף שאינו המנהל הראשי → אירוע אחד לכל הפעולה (גם אם נשמרה בכמה טבלאות)
-        if (user.role !== 'owner' && ev) {
-          const r = db.prepare('INSERT INTO events(at,actor_id,actor_name,kind,short,detail,changes,link) VALUES(?,?,?,?,?,?,?,?)')
-            .run(Date.now(), user.id, user.name, ev.kind || spec.kind || '', ev.short, ev.detail || '', JSON.stringify(ev.changes || []), ev.link || '');
-          evId = Number(r.lastInsertRowid);
-        }
+        const res = fn(makeC(ctx, sink));
         if (ctx.idemKey) db.prepare('INSERT OR IGNORE INTO idem(key,user_id,status,body,at) VALUES(?,?,?,?,?)').run(ctx.idemKey, user.id, 200, JSON.stringify(res ?? { ok: true }), Date.now());
         return res;
       });
-      if (evId) for (const f of afterCommit) { try { f(evId); } catch (e) { console.error(e); } }
       for (const f of afterAct) { try { f(); } catch (e) { console.error(e); } }
       return out;
     };
+    handler.__fn = fn; handler.__spec = spec;
+    return handler;
   }
+  const findRoute = (method, pathname) => routes.find(x => x.method === method && x.re.test(pathname));
+  const routeParams = (route, pathname) => { const m = route.re.exec(pathname); return Object.fromEntries(route.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])])); };
 
   function needReauth(ctx) {
     const s = ctx.session;
@@ -87,9 +101,18 @@ export function makeCore({ db, publicDir }) {
   }
 
   function auditPlain(ctx, action, extra = {}) {
-    db.prepare('INSERT INTO audit(at,user_id,user_name,action,entity,entity_id,before,after,ip,ua) VALUES(?,?,?,?,?,?,?,?,?,?)')
+    db.prepare('INSERT INTO audit(at,user_id,user_name,action,entity,entity_id,before,after,ip,ua,request_id,approved_by,approved_name,customer_id,link) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(Date.now(), ctx.user?.id ?? extra.userId ?? null, ctx.user?.name ?? extra.userName ?? null, action, extra.entity || null, extra.id ?? null,
-        extra.before ? JSON.stringify(extra.before) : null, extra.after ? JSON.stringify(extra.after) : null, ctx.ip || null, ctx.ua || null);
+        extra.before ? JSON.stringify(extra.before) : null, extra.after ? JSON.stringify(extra.after) : null, ctx.ip || null, ctx.ua || null,
+        extra.requestId ?? null, extra.approvedBy ?? null, extra.approvedName ?? null, extra.customerId ?? null, extra.link ?? null);
+  }
+  // תיעוד צפייה (כרטיס לקוח, חשבון היסטורי, קבלה): פעם אחת לכל חיבור ורשומה בכל 10 דקות
+  const viewed = new Map();
+  function auditView(ctx, action, extra = {}) {
+    const k = `${ctx.session?.id}:${action}:${extra.entity}:${extra.id}`;
+    if (Date.now() - (viewed.get(k) || 0) < 10 * 60e3) return;
+    viewed.set(k, Date.now()); if (viewed.size > 5000) viewed.clear();
+    auditPlain(ctx, action, extra);
   }
 
   // ---------- טיפול בבקשה ----------
@@ -136,6 +159,7 @@ export function makeCore({ db, publicDir }) {
       const m = route.re.exec(url.pathname);
       const params = Object.fromEntries(route.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
       const sess = sessionOf(req);
+      if (sess && req.method !== 'GET' && !(route.opts.presence)) { db.prepare('UPDATE sessions SET active_at=? WHERE id=?').run(Date.now(), sess.s.id); sess.s.active_at = Date.now(); }
       const ctx = { req, res, ip, ua, params, q: url.searchParams, session: sess?.s || null, user: sess?.u || null, secure: secure(req) };
       if (!route.opts.public) {
         if (!ctx.user) throw err(401, 'יש להתחבר');
@@ -160,5 +184,5 @@ export function makeCore({ db, publicDir }) {
     }
   }
 
-  return { r, handle, act, need, isOwner, canWrite, needReauth, auditPlain, kvGet, kvSet, onCommit, onAfterAct, secure };
+  return { r, handle, act, need, isOwner, canWrite, needReauth, auditPlain, auditView, kvGet, kvSet, onCommit, onAfterAct, secure, hooks, makeC, findRoute, routeParams, afterActHooks: afterAct };
 }
