@@ -110,3 +110,11 @@ export function totpMatch(secret, code, t = Date.now()) {
 
 export const clean = (s, max = 300) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
 export const intPos = (v, label) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw err(400, `${label} צריך להיות מספר שלם חיובי`); return n; };
+
+// תאריך + שעה בשעון ישראל → חותמת זמן (כולל שעון קיץ)
+export function ilTime(date, time = '12:00') {
+  const guess = Date.parse(`${date}T${time}:00Z`);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(guess)).map(p => [p.type, p.value]));
+  const shown = Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:00Z`);
+  return guess - (shown - guess);
+}

@@ -604,6 +604,9 @@ export function registerStock(app) {
   r.get('/api/journal', (c) => journal(c.q));
   // ייצוא היומן לפי המסנן הנוכחי — CSV שנפתח באקסל בעברית (UTF-8 עם BOM)
   r.get('/api/journal.csv', (c) => {
+    // ייצוא מרוכז: לשותף רק עם אישור גישה מהמנהל הראשי לטווח התאריכים
+    if (!app.hasAccess(c.user, 'export', { from: c.q.get('from') || '0000-00-00', to: c.q.get('to') || '9999-12-31' })) throw err(403, 'ייצוא נתונים מרוכז דורש אישור של המנהל הראשי. אפשר לשלוח בקשת גישה עם טווח התאריכים.', { needAccess: true, resource: 'export' });
+    app.auditPlain(c, 'ייצוא יומן תנועות לאקסל', { entity: 'export', after: Object.fromEntries(c.q) });
     const q = new URLSearchParams(c.q); q.set('all', '1');
     const d = journal(q);
     const cell = (v) => { const t = String(v ?? ''); return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };

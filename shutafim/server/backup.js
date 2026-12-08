@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { seal, unseal, dtIL, err } from './util.js';
 
-const TABLES = ['users', 'partners', 'customers', 'sales', 'installments', 'receipts', 'allocations', 'expenses', 'txns', 'entries', 'inv_moves', 'closings', 'audit', 'events'];
+const TABLES = ['users', 'partners', 'customers', 'sales', 'installments', 'receipts', 'allocations', 'expenses', 'txns', 'entries', 'inv_moves', 'closings', 'audit', 'events', 'receipt_docs', 'requests', 'request_items', 'request_log', 'access_grants'];
 
 export function registerBackup(app) {
   const { db, r, need, isOwner, fileKey, dataDir, auditPlain } = app;

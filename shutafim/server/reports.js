@@ -273,8 +273,14 @@ export function registerReports(app) {
   });
   r.get('/api/audit', (c) => {
     app.need(app.isOwner(c.user), 'יומן הביקורת המלא זמין למנהל הראשי');
-    const q = String(c.q.get('q') || '');
-    return db.prepare(`SELECT * FROM audit ${q ? 'WHERE action LIKE ? OR user_name LIKE ?' : ''} ORDER BY id DESC LIMIT 500`).all(...(q ? ['%' + q + '%', '%' + q + '%'] : []))
+    const q = String(c.q.get('q') || ''), cond = [], args = [];
+    if (q) { cond.push('(action LIKE ? OR user_name LIKE ?)'); args.push('%' + q + '%', '%' + q + '%'); }
+    if (c.q.get('user')) { cond.push('user_id=?'); args.push(Number(c.q.get('user'))); }
+    if (c.q.get('customer')) { cond.push('customer_id=?'); args.push(Number(c.q.get('customer'))); }
+    if (c.q.get('action')) { cond.push('action LIKE ?'); args.push('%' + c.q.get('action') + '%'); }
+    if (c.q.get('from')) { cond.push('at>=?'); args.push(Date.parse(c.q.get('from') + 'T00:00:00+03:00')); }
+    if (c.q.get('to')) { cond.push('at<=?'); args.push(Date.parse(c.q.get('to') + 'T23:59:59+02:00')); }
+    return db.prepare(`SELECT * FROM audit ${cond.length ? 'WHERE ' + cond.join(' AND ') : ''} ORDER BY id DESC LIMIT 500`).all(...args)
       .map(a => ({ ...a, before: a.before ? JSON.parse(a.before) : null, after: a.after ? JSON.parse(a.after) : null }));
   });
 

@@ -25,6 +25,7 @@ export function registerFiles(app) {
   r.get('/api/files/:id', (c) => {
     const a = db.prepare('SELECT * FROM attachments WHERE id=?').get(Number(c.params.id));
     if (!a) throw err(404, 'הקובץ לא נמצא');
+    app.auditView(c, 'פתיחת מסמך מצורף', { entity: 'file', id: a.id });
     const buf = unseal(fileKey, fs.readFileSync(path.join(dir, a.file)));
     return { __raw: (res, headers) => { headers(a.mime); res.setHeader('Cache-Control', 'private, no-store'); res.setHeader('Content-Disposition', 'inline'); res.writeHead(200); res.end(buf); } };
   });

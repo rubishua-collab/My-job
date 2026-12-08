@@ -16,11 +16,17 @@ export function registerClosings(app) {
       weekStart: b.weekStart !== undefined ? Math.min(6, Math.max(0, Number(b.weekStart) | 0)) : old.weekStart,
       reserve: b.reserve !== undefined ? Math.max(0, toAg(b.reserve)) : old.reserve,
       categories: Array.isArray(b.categories) ? b.categories.map(x => clean(x, 40)).filter(Boolean).slice(0, 30) : old.categories,
+      // פרטי העסק שמופיעים על הקבלה
+      businessName: b.businessName !== undefined ? clean(b.businessName, 80) : (old.businessName || ''),
+      businessId: b.businessId !== undefined ? clean(b.businessId, 20) : (old.businessId || ''),
+      businessPhone: b.businessPhone !== undefined ? clean(b.businessPhone, 20) : (old.businessPhone || ''),
+      officialReceipts: b.officialReceipts !== undefined ? !!b.officialReceipts : !!old.officialReceipts,
     };
     kvSet('settings', s);
     const changes = [];
     if (s.periodType !== old.periodType) changes.push({ label: 'סוג החשבון', from: old.periodType === 'month' ? 'חודשי' : 'שבועי', to: s.periodType === 'month' ? 'חודשי' : 'שבועי' });
     if (s.weekStart !== old.weekStart) changes.push({ label: 'יום תחילת השבוע', from: DAYS[old.weekStart], to: DAYS[s.weekStart] });
+    if (s.businessName !== (old.businessName || '')) changes.push({ label: 'שם העסק בקבלות', from: old.businessName || '—', to: s.businessName || '—' });
     if (s.reserve !== old.reserve) changes.push({ label: 'רזרבה בעסק', from: ils(old.reserve), to: ils(s.reserve) });
     c.audit({ action: 'עדכון הגדרות חשבון', entity: 'settings', before: old, after: s });
     if (changes.length) c.event({ short: `${c.user.name} שינה הגדרות חשבון`, detail: changes.map(z => `${z.label} עודכן מ־${z.from} ל־${z.to}`).join('\n'), changes, link: '#/settings' });
@@ -90,7 +96,13 @@ export function registerClosings(app) {
     return { id: cl.id, type: cl.type, start: cl.start, end: cl.end, status: cl.status, version: cl.version, reopenReason: cl.reopen_reason, versions, pay: payState(cl.id),
       distributions: db.prepare('SELECT * FROM distributions WHERE closing_id=? ORDER BY version').all(cl.id).map(d => ({ ...d, lines: JSON.parse(d.lines) })) };
   }
-  r.get('/api/closings/:id', (c) => { const cl = db.prepare('SELECT * FROM closings WHERE id=?').get(Number(c.params.id)); if (!cl) throw err(404, 'החשבון לא נמצא'); return closingView(cl); });
+  r.get('/api/closings/:id', (c) => {
+    const cl = db.prepare('SELECT * FROM closings WHERE id=?').get(Number(c.params.id)); if (!cl) throw err(404, 'החשבון לא נמצא');
+    // חשבון היסטורי סגור: השותף צריך אישור גישה מהמנהל הראשי (לזמן מוגבל)
+    if (cl.status === 'closed' && !app.hasAccess(c.user, `closing:${cl.id}`)) throw err(403, 'הצפייה בחשבון סגור דורשת אישור של המנהל הראשי. אפשר לשלוח בקשת גישה.', { needAccess: true, resource: `closing:${cl.id}` });
+    app.auditView(c, 'צפייה בחשבון היסטורי', { entity: 'closing', id: cl.id, link: `#/closing/${cl.id}` });
+    return closingView(cl);
+  });
 
   // סגירה (או סגירה מחדש אחרי תיקון) — כולל התאמת קופה וחלוקה
   function doClose(c, cl) {
