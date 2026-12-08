@@ -17,3 +17,5 @@ services:
         generateValue: true
       - key: SETUP_CODE
         generateValue: true
+      - key: PUBLIC_URL
+        value: https://heshbon-shutafim.onrender.com
