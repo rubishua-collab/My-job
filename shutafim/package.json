@@ -1,0 +1,13 @@
+{
+  "name": "heshbon-shutafim",
+  "version": "1.0.0",
+  "private": true,
+  "description": "חשבון שותפים — ניהול מלאי, מכירות, גבייה וחלוקת רווחים בין שני שותפים",
+  "type": "module",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node --no-warnings server/index.js",
+    "test": "node --no-warnings --test test/*.test.js",
+    "restore": "node --no-warnings scripts/restore.js"
+  }
+}
