@@ -1,10 +1,10 @@
-# פריסה ב-Render: New → Blueprint, ובחירת הקובץ shutafim/render.yaml
+# פריסה ב-Render: New → Blueprint → המאגר My-job → ענף claude/heshbon-shutafim-system-tqtc6g → Blueprint Path: shutafim/render.yaml
 services:
   - type: web
     name: heshbon-shutafim
     runtime: docker
-    rootDir: shutafim
-    dockerfilePath: ./Dockerfile
+    dockerContext: ./shutafim
+    dockerfilePath: ./shutafim/Dockerfile
     plan: starter
     region: frankfurt
     healthCheckPath: /api/health
