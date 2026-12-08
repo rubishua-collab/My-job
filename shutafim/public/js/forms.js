@@ -284,6 +284,7 @@ export async function purchaseForm({ onDone, productId } = {}) {
     <h3>מי שילם</h3>
     <div id="fund"></div><button class="btn ghost sm" id="addf" type="button">＋ פיצול תשלום</button>
     <div class="calc" id="fsum"></div>
+    <div id="ddw" hidden>${field('עד מתי לשלם לספק', dateIn('dd', addDays(todayIL(), 30)))}<div class="hint">תישלח תזכורת לטלפון 3 ימים לפני המועד, וגם אם עבר.</div></div>
     <div class="grid2">${field('מספר אסמכתה (לא חובה)', raw('<input id="dn" placeholder="חשבונית / תעודת משלוח">'))}${field('הערה', raw('<input id="nt">'))}</div>
     ${fileField('att', 'צילום מסמך (לא חובה)')}
     <button class="btn block" id="sv">שמירת הרכישה</button>`);
@@ -313,6 +314,7 @@ export async function purchaseForm({ onDone, productId } = {}) {
     const due = fund.filter(f => f.source === 'supplier').reduce((a, f) => a + toAg(f.amount), 0);
     $('#fsum', R).innerHTML = h`<div class="line"><span>סה״כ</span><span class="${F === T ? 'good' : 'bad'}">${ils(F)} ${F === T ? '✓' : `(${F < T ? 'חסר' : 'עודף'} ${ilsT(Math.abs(T - F))})`}</span></div>
       ${due ? h`<div class="line small warn"><span>יירשם כחוב לספק</span>${ils(due)}</div>` : ''}`;
+    $('#ddw', R).hidden = !fund.some(f => f.source === 'supplier');
   };
   ['qt', 'uc', 'ex'].forEach(id => $('#' + id, R).oninput = () => { if (fund.length === 1) { fund[0].amount = total() / 100 || ''; drawFund(); } else sum(); });
   $('#pr', R).onchange = () => { const p = products.find(x => x.id === Number(v(R, 'pr'))); if (p) $('#pp', R).value = p.plannedPrice / 100; sum(); };
@@ -322,7 +324,8 @@ export async function purchaseForm({ onDone, productId } = {}) {
     const sp = sup.get(); if (!sp) throw new Error('יש לבחור ממי נרכש המלאי (או להוסיף ספק חדש)');
     const attachment = await uploadFrom(R, 'att');
     const out = await api('POST', '/api/purchases', { supplierId: sp.id, productId: v(R, 'pr'), date: v(R, 'dt'), qty: v(R, 'qt'), unitCost: v(R, 'uc'), extraCost: v(R, 'ex'), plannedPrice: v(R, 'pp'),
-      buyerId: v(R, 'by'), locationId: v(R, 'lc'), docNo: v(R, 'dn'), note: v(R, 'nt'), attachment, funding: fund.map(f => ({ ...f, amount: f.amount })) }, { idem: key });
+      buyerId: v(R, 'by'), locationId: v(R, 'lc'), docNo: v(R, 'dn'), note: v(R, 'nt'), attachment, funding: fund.map(f => ({ ...f, amount: f.amount })),
+      supplierDueDate: fund.some(f => f.source === 'supplier') ? v(R, 'dd') : undefined }, { idem: key });
     s.close(true); toast(`רכישה ${out.id} נשמרה והמלאי עודכן`); onDone ? onDone(out) : (location.hash = '#/purchase/' + out.id);
   });
 }
@@ -334,6 +337,7 @@ export function purchaseDetailsForm(pu, onDone) {
     <label class="f"><span>ממי נרכש המלאי</span><div id="sup"></div></label>
     <div class="grid2">${field('מי ביצע את הרכישה', raw(`<select id="by">${partnerOptions(pu.buyer_id || myPid()).join('')}</select>`))}${field('מספר אסמכתה', raw(`<input id="dn" value="${(pu.doc_no || '').replace(/"/g, '&quot;')}">`))}</div>
     ${field('הערה', raw(`<input id="nt" value="${(pu.note || '').replace(/"/g, '&quot;')}">`))}
+    ${pu.supplier_due ? field('עד מתי לשלם לספק', dateIn('dd', pu.supplier_due_date || addDays(pu.date, 30))) : ''}
     ${fileField('att', pu.attachment ? 'החלפת צילום המסמך' : 'צילום מסמך')}
     <button class="btn block" id="sv">שמירה</button>`);
   const R = s.el;
@@ -341,6 +345,7 @@ export function purchaseDetailsForm(pu, onDone) {
   bindSubmit(R, '#sv', async (key) => {
     const attachment = await uploadFrom(R, 'att');
     const b = { buyerId: v(R, 'by'), docNo: v(R, 'dn'), note: v(R, 'nt') };
+    if (pu.supplier_due) b.supplierDueDate = v(R, 'dd');
     if (sup.get()) b.supplierId = sup.get().id;
     if (attachment) b.attachment = attachment;
     await api('POST', `/api/purchases/${pu.id}/details`, b, { idem: key }); s.close(true); toast('הפרטים עודכנו'); onDone();
@@ -421,11 +426,12 @@ export async function supplierReturnForm(pu, onDone) {
     <div class="grid2">${field('מאיפה יוצאת הסחורה', raw(`<select id="lc">${locs.map(l => `<option value="${l.id}">${l.name.replace(/</g, '')} (${pu.byLoc.find(b => b.locId === l.id).qty})</option>`).join('')}</select>`))}${field('כמות', raw('<input id="qt" inputmode="numeric" placeholder="0">'))}
     ${field('תאריך', dateIn('dt'))}${field('זיכוי מהספק (₪)', money('cr', '', 'לפי מחיר הרכישה'))}</div>
     <div class="note-box small">הזיכוי מקטין קודם את היתרה לתשלום על הרכישה הזו. אם כבר שולם — הוא יישמר כזיכוי אצל הספק.</div>
-    ${field('סיבה (חובה)', raw('<input id="rs">'))}<button class="btn danger block" id="sv">רישום ההחזרה</button>`);
+    ${field('סיבה (חובה)', raw('<input id="rs">'))}${fileField('att', 'צילום תעודת החזרה / זיכוי (לא חובה)')}<button class="btn danger block" id="sv">רישום ההחזרה</button>`);
   const R = s.el;
   $('#qt', R).oninput = () => { $('#cr', R).placeholder = ilsT((Number(v(R, 'qt')) || 0) * pu.unit_cost); };
   bindSubmit(R, '#sv', async (key) => {
-    await api('POST', '/api/stock/supplier-return', { purchaseId: pu.id, locId: v(R, 'lc'), qty: v(R, 'qt'), date: v(R, 'dt'), credit: v(R, 'cr') || undefined, reason: v(R, 'rs') }, { idem: key });
+    const attachment = await uploadFrom(R, 'att');
+    await api('POST', '/api/stock/supplier-return', { purchaseId: pu.id, locId: v(R, 'lc'), qty: v(R, 'qt'), date: v(R, 'dt'), credit: v(R, 'cr') || undefined, reason: v(R, 'rs'), attachment }, { idem: key });
     s.close(true); toast('ההחזרה לספק נרשמה'); onDone();
   });
 }

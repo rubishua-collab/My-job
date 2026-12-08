@@ -23,6 +23,9 @@ function migrate(db) {
   addCol(db, 'purchases', 'doc_no', 'TEXT');
   addCol(db, 'purchases', 'supplier_due', 'INTEGER NOT NULL DEFAULT 0');
   addCol(db, 'purchases', 'version', 'INTEGER NOT NULL DEFAULT 1');
+  addCol(db, 'purchases', 'supplier_due_date', 'TEXT');
+  addCol(db, 'products', 'low_stock', 'INTEGER NOT NULL DEFAULT 0');
+  addCol(db, 'supplier_returns', 'attachment', 'INTEGER');
   addCol(db, 'sales', 'from_loc', 'INTEGER');
   addCol(db, 'sale_returns', 'to_loc', 'INTEGER');
   addCol(db, 'expenses', 'sale_id', 'INTEGER');

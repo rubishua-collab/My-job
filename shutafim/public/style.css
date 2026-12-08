@@ -167,3 +167,6 @@ details.filt[open] summary { margin-bottom: 10px; }
 .num-c { text-align: end; white-space: nowrap; }
 a.tile { text-decoration: none; }
 .list.tl .main > .tiny, .list .main > .tl-k + span + .tiny { display: block; margin-top: 2px; }
+.card.alerts { border-inline-start: 4px solid var(--bad); }
+table.t tr.low td { background: var(--accent-soft); }
+table.t tr.click { cursor: pointer; }

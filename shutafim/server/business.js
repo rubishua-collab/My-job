@@ -31,7 +31,7 @@ export function registerBusiness(app) {
     const s = ledger.stock(p.id);
     const kq = (kinds) => db.prepare(`SELECT COALESCE(SUM(m.qty),0) n FROM inv_moves m JOIN txns t ON t.id=m.txn_id WHERE m.product_id=? AND t.kind IN (${kinds})`).get(p.id).n;
     const bought = kq("'purchase'"), sold = -kq("'sale','sale_return'"), other = s.qty - bought + sold;
-    return { id: p.id, name: p.name, plannedPrice: p.planned_price, qty: s.qty, value: s.value, avgCost: s.avg, bought, sold, adjusted: other,
+    return { id: p.id, name: p.name, plannedPrice: p.planned_price, lowStock: p.low_stock || 0, qty: s.qty, value: s.value, avgCost: s.avg, bought, sold, adjusted: other,
       forecast: Math.round(s.qty * (p.planned_price - s.avg)) };
   };
   app.productView = productView;
@@ -46,12 +46,15 @@ export function registerBusiness(app) {
   r.post('/api/products/:id', act({}, (c) => {
     const p = product(c.params.id);
     const name = clean(c.body.name ?? p.name, 60) || p.name, price = c.body.plannedPrice !== undefined ? toAg(c.body.plannedPrice) : p.planned_price;
-    db.prepare('UPDATE products SET name=?, planned_price=? WHERE id=?').run(name, price, p.id);
+    const low = c.body.lowStock !== undefined && c.body.lowStock !== '' ? Number(c.body.lowStock) : (p.low_stock || 0);
+    if (!Number.isInteger(low) || low < 0) throw err(400, 'סף המלאי הנמוך צריך להיות מספר שלם, 0 ומעלה');
+    db.prepare('UPDATE products SET name=?, planned_price=?, low_stock=? WHERE id=?').run(name, price, low, p.id);
     const changes = [];
+    if (low !== (p.low_stock || 0)) changes.push({ label: 'התראה על מלאי נמוך מתחת ל', from: p.low_stock ? `${p.low_stock} יח׳` : 'כבוי', to: low ? `${low} יח׳` : 'כבוי' });
     if (price !== p.planned_price) changes.push({ label: 'מחיר מכירה מתוכנן', from: ils(p.planned_price), to: ils(price) });
     if (name !== p.name) changes.push({ label: 'שם המוצר', from: p.name, to: name });
-    c.audit({ action: 'עדכון מוצר', entity: 'product', id: p.id, before: { name: p.name, plannedPrice: p.planned_price }, after: { name, plannedPrice: price } });
-    if (changes.length) c.event({ short: `${who(c)} עדכן מחיר מתוכנן`, detail: changes.map(x => `${x.label} עודכן מ־${x.from} ל־${x.to}`).join('\n'), changes, link: '#/stock' });
+    c.audit({ action: 'עדכון מוצר', entity: 'product', id: p.id, before: { name: p.name, plannedPrice: p.planned_price, lowStock: p.low_stock || 0 }, after: { name, plannedPrice: price, lowStock: low } });
+    if (changes.length) c.event({ short: `${who(c)} עדכן פרטי מוצר`, detail: changes.map(x => `${x.label} עודכן מ־${x.from} ל־${x.to}`).join('\n'), changes, link: '#/stock' });
     return productView(db.prepare('SELECT * FROM products WHERE id=?').get(p.id));
   }));
 

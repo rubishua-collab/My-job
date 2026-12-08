@@ -15,6 +15,7 @@ import { registerClosings } from './closings.js';
 import { registerFiles } from './files.js';
 import { registerBackup } from './backup.js';
 import { makeStock, registerStock, migrateLots } from './stock.js';
+import { registerAlerts } from './alerts.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -37,6 +38,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || path.join(here, '.
   registerBusiness(app);
   registerReports(app);
   registerStock(app);
+  registerAlerts(app);
   registerClosings(app);
   registerFiles(app);
   registerBackup(app);

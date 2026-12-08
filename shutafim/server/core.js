@@ -44,6 +44,9 @@ export function makeCore({ db, publicDir }) {
   // fn(c) רץ בתוך טרנזקציה. c.audit() רושם שינוי ביומן הביקורת; c.event() מתאר את הפעולה כולה להתראה אחת.
   const afterCommit = [];
   const onCommit = (f) => afterCommit.push(f);
+  // בדיקות שרצות אחרי כל פעולה שנשמרה (למשל התראת מלאי נמוך), מחוץ לטרנזקציה
+  const afterAct = [];
+  const onAfterAct = (f) => afterAct.push(f);
   function act(spec, fn) {
     return (ctx) => {
       const { user } = ctx;
@@ -73,6 +76,7 @@ export function makeCore({ db, publicDir }) {
         return res;
       });
       if (evId) for (const f of afterCommit) { try { f(evId); } catch (e) { console.error(e); } }
+      for (const f of afterAct) { try { f(); } catch (e) { console.error(e); } }
       return out;
     };
   }
@@ -156,5 +160,5 @@ export function makeCore({ db, publicDir }) {
     }
   }
 
-  return { r, handle, act, need, isOwner, canWrite, needReauth, auditPlain, kvGet, kvSet, onCommit, secure };
+  return { r, handle, act, need, isOwner, canWrite, needReauth, auditPlain, kvGet, kvSet, onCommit, onAfterAct, secure };
 }

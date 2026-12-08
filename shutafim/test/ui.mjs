@@ -131,6 +131,18 @@ await page.goto(base + '/#/suppliers'); await page.waitForSelector('[data-s]'); 
 await page.click('[data-s]'); await page.waitForSelector('h1'); await page.waitForTimeout(300); await shot('supplier-card');
 await page.goto(base + '/#/activity?view=stock'); await page.waitForSelector('.list'); await shot('journal-stock');
 await page.goto(base + '/#/customer/' + custId); await page.waitForSelector('.src-list a'); await shot('customer-sale-source');
+// הצעות נוספות: מלאי נמוך, מועד תשלום לספק, השוואת מחירים, ייצוא לאקסל
+await api('POST', '/api/products/' + prod.id, { lowStock: 45 });
+const sp2 = await api('POST', '/api/suppliers', { name: 'ספק שני' });
+await api('POST', '/api/purchases', { supplierId: sp2.id, productId: prod.id, date: today, qty: 10, unitCost: 45, locationId: (await api('GET', '/api/locations'))[1].id,
+  funding: [{ source: 'supplier', amount: 450 }], supplierDueDate: today });
+await page.goto(base + '/#/home'); await page.waitForSelector('.card.alerts'); await shot('home-alerts');
+await page.goto(base + '/#/stock'); await page.waitForSelector('tr.low'); await shot('stock-low');
+await page.goto(base + '/#/suppliers'); await page.waitForSelector('#cmp table'); await shot('suppliers-compare');
+await page.goto(base + '/#/supplier/' + sp2.id); await page.waitForSelector('#pay'); await shot('supplier-due');
+await page.goto(base + '/#/activity'); await page.waitForSelector('#csv');
+const csvRes = await page.request.get(base + (await page.getAttribute('#csv', 'href')));
+if (!(await csvRes.text()).includes('תאריך,תחום')) throw new Error('csv export');
 
 // סגירת חשבון דרך האשף: חלוקה 60/40 מתוך 200
 await page.goto(base + '/#/close'); await page.waitForSelector('#da');

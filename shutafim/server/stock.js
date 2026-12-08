@@ -1,7 +1,7 @@
 // מלאי לפי מקור: ספקים, מיקומים (אצל כל שותף או מחסן), רכישות עם כרטיס מעקב, תזוזות מלאי ממקור ליעד,
 // החזרה לספק, פחת, ספירת מלאי, תשלומים לספקים ויומן תנועות עם מסננים.
 // המעקב אחרי "מאיזו רכישה הגיעה כל יחידה" נפרד מחישוב העלות (ממוצע משוקלל ביומן הכספי) ואינו משנה אותו.
-import { err, toAg, ils, todayIL, needDate, clean, intPos, dmy } from './util.js';
+import { err, toAg, ils, todayIL, needDate, clean, intPos, dmy, addDays, daysBetween, dtIL } from './util.js';
 import { KIND_LABEL } from './ledger.js';
 
 export const OP_LABEL = {
@@ -177,10 +177,10 @@ export function registerStock(app) {
 
   // ---------- ספקים ----------
   const purchaseDue = (pid) => {
-    const p = db.prepare('SELECT supplier_due FROM purchases WHERE id=?').get(pid); if (!p) return 0;
+    const p = db.prepare('SELECT supplier_due, supplier_due_date FROM purchases WHERE id=?').get(pid); if (!p) return 0;
     const paid = db.prepare('SELECT COALESCE(SUM(a.amount),0) s FROM supplier_allocs a JOIN supplier_payments sp ON sp.id=a.payment_id WHERE a.purchase_id=? AND sp.voided_at IS NULL').get(pid).s;
     const ret = db.prepare('SELECT COALESCE(SUM(applied),0) s FROM supplier_returns WHERE purchase_id=? AND voided_at IS NULL').get(pid).s;
-    return { due: p.supplier_due, paid, returned: ret, open: p.supplier_due - paid - ret };
+    return { due: p.supplier_due, paid, returned: ret, open: p.supplier_due - paid - ret, dueDate: p.supplier_due_date || null };
   };
   app.purchaseDue = purchaseDue;
   const supplierSummary = (s) => {
@@ -188,6 +188,7 @@ export function registerStock(app) {
     const live = ps.filter(p => !p.voided_at);
     return { id: s.id, name: s.name, phone: s.phone, note: s.note, purchases: live.length, bought: live.reduce((a, p) => a + p.total, 0), balance: -bal(`ap:${s.id}`) };
   };
+  r.get('/api/suppliers/prices', (c) => priceStats({ productId: c.q.get('productId') }));
   r.get('/api/suppliers', (c) => {
     const q = String(c.q.get('q') || '').trim(), digits = q.replace(/\D/g, '');
     return db.prepare('SELECT * FROM suppliers ORDER BY name').all().filter(x => !q || x.name.includes(q) || (digits.length >= 2 && String(x.phone || '').replace(/\D/g, '').includes(digits))).map(supplierSummary);
@@ -220,14 +221,35 @@ export function registerStock(app) {
   r.get('/api/suppliers/:id', (c) => {
     const s = supplier(c.params.id); if (!s) throw err(404, 'הספק לא נמצא');
     const purchases = db.prepare('SELECT p.*, pr.name product FROM purchases p JOIN products pr ON pr.id=p.product_id WHERE p.supplier_id=? ORDER BY p.date DESC, p.id DESC').all(s.id)
-      .map(p => ({ id: p.id, date: p.date, product: p.product, qty: p.qty, unitCost: p.unit_cost, total: p.total, voided: !!p.voided_at, docNo: p.doc_no, ...purchaseDue(p.id) }));
+      .map(p => ({ id: p.id, date: p.date, product: p.product, qty: p.qty, unitCost: p.unit_cost, total: p.total, voided: !!p.voided_at, docNo: p.doc_no, attachment: p.attachment, ...purchaseDue(p.id) }));
     const payments = db.prepare('SELECT * FROM supplier_payments WHERE supplier_id=? ORDER BY date DESC, id DESC').all(s.id).map(x => ({ ...x, sourceName: payName(x.source),
       allocations: db.prepare('SELECT purchase_id purchaseId, amount FROM supplier_allocs WHERE payment_id=?').all(x.id) }));
     const returns = db.prepare('SELECT * FROM supplier_returns WHERE supplier_id=? ORDER BY date DESC, id DESC').all(s.id).map(x => ({ ...x, fromName: stock.locName(x.from_loc) }));
     const sum = supplierSummary(s);
     const open = purchases.filter(p => !p.voided).reduce((a, p) => a + Math.max(p.open, 0), 0);
-    return { ...sum, purchasesList: purchases, payments, returns, openDue: open, credit: Math.max(0, open - sum.balance) };
+    return { ...sum, purchasesList: purchases, payments, returns, openDue: open, credit: Math.max(0, open - sum.balance), prices: priceStats({ supplierId: s.id }) };
   });
+
+  // ---------- השוואת מחירים בין ספקים ----------
+  // לכל מוצר ולכל ספק: כמות שנקנתה, מחיר ממוצע ליחידה (משוקלל לפי כמות), עלות נחיתה ממוצעת (כולל נלוות), טווח, ומחיר אחרון
+  function priceStats({ supplierId = null, productId = null } = {}) {
+    const cond = ['p.voided_at IS NULL', 'p.supplier_id IS NOT NULL'], args = [];
+    if (supplierId) { cond.push('p.supplier_id=?'); args.push(Number(supplierId)); }
+    if (productId) { cond.push('p.product_id=?'); args.push(Number(productId)); }
+    const rows = db.prepare(`SELECT p.product_id, pr.name product, p.supplier_id, s.name supplier, COUNT(*) n, SUM(p.qty) qty, SUM(p.qty*p.unit_cost) base, SUM(p.total) total,
+      MIN(p.unit_cost) minUnit, MAX(p.unit_cost) maxUnit, MAX(p.date) lastDate
+      FROM purchases p JOIN products pr ON pr.id=p.product_id JOIN suppliers s ON s.id=p.supplier_id WHERE ${cond.join(' AND ')} GROUP BY p.product_id, p.supplier_id ORDER BY p.product_id, s.name`).all(...args);
+    const last = db.prepare('SELECT unit_cost FROM purchases WHERE product_id=? AND supplier_id=? AND voided_at IS NULL ORDER BY date DESC, id DESC LIMIT 1');
+    const out = rows.map(r => ({ productId: r.product_id, product: r.product, supplierId: r.supplier_id, supplier: r.supplier, purchases: r.n, qty: r.qty,
+      avgUnit: Math.round(r.base / r.qty), avgLanded: Math.round(r.total / r.qty), minUnit: r.minUnit, maxUnit: r.maxUnit, lastUnit: last.get(r.product_id, r.supplier_id).unit_cost, lastDate: r.lastDate }));
+    // הספק הזול ביותר לכל מוצר (לפי עלות נחיתה ממוצעת)
+    const best = {};
+    for (const x of db.prepare(`SELECT product_id, supplier_id, SUM(total)*1.0/SUM(qty) avg FROM purchases WHERE voided_at IS NULL AND supplier_id IS NOT NULL GROUP BY product_id, supplier_id`).all())
+      if (!best[x.product_id] || x.avg < best[x.product_id].avg) best[x.product_id] = { avg: x.avg, supplierId: x.supplier_id };
+    const cnt = {};
+    for (const x of db.prepare('SELECT product_id, COUNT(DISTINCT supplier_id) n FROM purchases WHERE voided_at IS NULL AND supplier_id IS NOT NULL GROUP BY product_id').all()) cnt[x.product_id] = x.n;
+    return out.map(x => ({ ...x, cheapest: cnt[x.productId] > 1 && best[x.productId]?.supplierId === x.supplierId, bestAvg: best[x.productId] ? Math.round(best[x.productId].avg) : null, suppliersForProduct: cnt[x.productId] || 0 }));
+  }
 
   // ---------- מקורות כסף לתשלום ספק / מימון רכישה ----------
   // cash = קופה; held:<שותף> = כספי עסק אצל השותף; partner:<שותף> = השותף שילם מכיסו כהשקעה; pocket:<שותף> = שילם מכיסו ומגיע לו החזר
@@ -280,14 +302,16 @@ export function registerStock(app) {
     for (const [a, amt] of Object.entries(need)) assertFunds(a, amt);
     const due = funding.filter(f => f.source === 'supplier').reduce((s, f) => s + f.amount, 0);
     const planned = b.plannedPrice !== undefined && b.plannedPrice !== '' && b.plannedPrice !== null ? toAg(b.plannedPrice) : null;
-    const id = Number(db.prepare(`INSERT INTO purchases(product_id,date,qty,unit_cost,extra_cost,total,planned_price,funding,note,attachment,created_by,created_at,supplier_id,buyer_id,location_id,doc_no,supplier_due)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(p.id, date, qty, unit, extra, total, planned, JSON.stringify(funding), clean(b.note), attachment(b.attachment), by(c), Date.now(), sup.id, buyer.id, locId, clean(b.docNo, 60), due).lastInsertRowid);
+    const dueDate = due ? (b.supplierDueDate ? needDate(b.supplierDueDate, 'מועד התשלום לספק') : addDays(date, 30)) : null;
+    if (dueDate && dueDate < date) throw err(400, 'מועד התשלום לספק לא יכול להיות לפני תאריך הרכישה');
+    const id = Number(db.prepare(`INSERT INTO purchases(product_id,date,qty,unit_cost,extra_cost,total,planned_price,funding,note,attachment,created_by,created_at,supplier_id,buyer_id,location_id,doc_no,supplier_due,supplier_due_date)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(p.id, date, qty, unit, extra, total, planned, JSON.stringify(funding), clean(b.note), attachment(b.attachment), by(c), Date.now(), sup.id, buyer.id, locId, clean(b.docNo, 60), due, dueDate).lastInsertRowid);
     const txn = ledger.post({ kind: 'purchase', date, memo: `רכישה ${id}: ${qty} יחידות ${p.name} מ${sup.name}`, refType: 'purchase', refId: id, lines, inv: [[p.id, qty, total]], by: by(c) });
     db.prepare('UPDATE purchases SET txn_id=? WHERE id=?').run(txn, id);
     stock.record({ kind: 'receive', productId: p.id, date, qty, to: locId, picks: [{ purchaseId: id, qty }], purchaseId: id, refType: 'purchase', refId: id, txnId: txn, by: by(c) });
     if (planned !== null) db.prepare('UPDATE products SET planned_price=? WHERE id=?').run(planned, p.id);
     c.audit({ action: 'רכישת מלאי', entity: 'purchase', id, after: { supplier: sup.name, product: p.name, date, qty, unit, extra, total, buyer: buyer.name, location: stock.locName(locId), funding, docNo: clean(b.docNo, 60) } });
-    c.event({ short: `${who(c)} רשם רכישת מלאי`, detail: `רכישה ${id} מ${sup.name}: ${qty} יחידות ${p.name} ב־${ils(unit)} ליחידה${extra ? ` + עלויות נלוות ${ils(extra)}` : ''} = ${ils(total)}. הסחורה אצל ${stock.locName(locId)}. מימון: ${funding.map(f => `${fundingName(f)} ${ils(f.amount)}`).join('; ')}`, link: `#/purchase/${id}` });
+    c.event({ short: `${who(c)} רשם רכישת מלאי`, detail: `רכישה ${id} מ${sup.name}: ${qty} יחידות ${p.name} ב־${ils(unit)} ליחידה${extra ? ` + עלויות נלוות ${ils(extra)}` : ''} = ${ils(total)}. הסחורה אצל ${stock.locName(locId)}. מימון: ${funding.map(f => `${fundingName(f)} ${ils(f.amount)}`).join('; ')}${dueDate ? `. לתשלום לספק עד ${dmy(dueDate)}` : ''}`, link: `#/purchase/${id}` });
     return { id, supplierId: sup.id, stock: app.productView(db.prepare('SELECT * FROM products WHERE id=?').get(p.id)) };
   }));
 
@@ -306,12 +330,14 @@ export function registerStock(app) {
     const docNo = b.docNo !== undefined ? clean(b.docNo, 60) : p.doc_no, note = b.note !== undefined ? clean(b.note) : p.note;
     const att = b.attachment !== undefined ? attachment(b.attachment) : p.attachment;
     const buyer = b.buyerId ? app.partner(b.buyerId).id : p.buyer_id;
+    const dueDate = p.supplier_due && b.supplierDueDate ? needDate(b.supplierDueDate, 'מועד התשלום לספק') : p.supplier_due_date;
+    if ((dueDate || '') !== (p.supplier_due_date || '')) changes.push({ label: 'מועד התשלום לספק', from: dmy(p.supplier_due_date) || '—', to: dmy(dueDate) });
     if ((docNo || '') !== (p.doc_no || '')) changes.push({ label: 'מספר אסמכתה', from: p.doc_no || '—', to: docNo || '—' });
     if ((note || '') !== (p.note || '')) changes.push({ label: 'הערה', from: p.note || '—', to: note || '—' });
     if (att !== p.attachment) changes.push({ label: 'צילום מסמך', from: p.attachment ? 'צורף' : '—', to: att ? 'צורף' : '—' });
     if (buyer !== p.buyer_id) changes.push({ label: 'מי ביצע את הרכישה', from: pname(p.buyer_id) || '—', to: pname(buyer) });
     if (!changes.length) return { ok: true, unchanged: true };
-    db.prepare('UPDATE purchases SET supplier_id=?, doc_no=?, note=?, attachment=?, buyer_id=?, version=version+1 WHERE id=?').run(supId, docNo, note, att, buyer, p.id);
+    db.prepare('UPDATE purchases SET supplier_id=?, doc_no=?, note=?, attachment=?, buyer_id=?, supplier_due_date=?, version=version+1 WHERE id=?').run(supId, docNo, note, att, buyer, dueDate, p.id);
     c.audit({ action: 'תיקון פרטי רכישה', entity: 'purchase', id: p.id, before: { supplier: p.supplier_id ? sname(p.supplier_id) : null, docNo: p.doc_no, note: p.note, buyer: pname(p.buyer_id) }, after: { changes } });
     c.event({ short: `${who(c)} תיקן פרטי רכישה`, detail: `רכישה ${p.id}: ` + changes.map(z => `${z.label} עודכן מ־${z.from} ל־${z.to}`).join('\n'), changes, link: `#/purchase/${p.id}` });
     return { ok: true };
@@ -491,8 +517,8 @@ export function registerStock(app) {
     const { cost } = ledger.costOut(pu.product_id, qty);
     const open = purchaseDue(pu.id).open, applied = Math.max(0, Math.min(open, credit));
     const lines = [[`ap:${pu.supplier_id}`, credit], [`inv:${pu.product_id}`, -cost], ['exp:התאמת עלות בהחזרה לספק', cost - credit]];
-    const id = Number(db.prepare('INSERT INTO supplier_returns(supplier_id,purchase_id,product_id,date,qty,credit,value_out,applied,from_loc,reason,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(pu.supplier_id, pu.id, pu.product_id, date, qty, credit, cost, applied, at.id, why, by(c), Date.now()).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO supplier_returns(supplier_id,purchase_id,product_id,date,qty,credit,value_out,applied,from_loc,reason,attachment,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(pu.supplier_id, pu.id, pu.product_id, date, qty, credit, cost, applied, at.id, why, attachment(b.attachment), by(c), Date.now()).lastInsertRowid);
     const txn = ledger.post({ kind: 'supplier_return', date, memo: `החזרת ${qty} יחידות לספק ${sname(pu.supplier_id)} (רכישה ${pu.id})`, refType: 'supplier_return', refId: id, by: by(c), reason: why, lines, inv: [[pu.product_id, -qty, -cost]] });
     const op = stock.record({ kind: 'supplier_return', productId: pu.product_id, date, qty, from: at.id, picks, purchaseId: pu.id, refType: 'supplier_return', refId: id, txnId: txn, reason: why, by: by(c) });
     db.prepare('UPDATE supplier_returns SET txn_id=?, op_id=? WHERE id=?').run(txn, op, id);
@@ -534,14 +560,14 @@ export function registerStock(app) {
   app.payName = payName;
 
   // ---------- יומן תנועות עם מסננים ----------
-  r.get('/api/journal', (c) => {
-    const q = c.q, view = q.get('view') || 'all';
+  function journal(q) {
+    const view = q.get('view') || 'all';
     const from = q.get('from') || '0000-01-01', to = q.get('to') || '9999-12-31';
     const f = { partner: Number(q.get('partner')) || null, supplier: Number(q.get('supplier')) || null, customer: Number(q.get('customer')) || null, product: Number(q.get('product')) || null, kind: q.get('kind') || '' };
     const rows = [];
     const user = (id) => (id ? db.prepare('SELECT name FROM users WHERE id=?').get(id)?.name || '' : '');
     if (view !== 'money') {
-      const ops = db.prepare('SELECT * FROM stock_ops WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC LIMIT 2000').all(from, to);
+      const ops = db.prepare('SELECT * FROM stock_ops WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC LIMIT 20000').all(from, to);
       for (const o of ops) {
         const base = o.reverses ? db.prepare('SELECT * FROM stock_ops WHERE id=?').get(o.reverses) : o;
         const moves = db.prepare('SELECT purchase_id, qty FROM stock_moves WHERE op_id=?').all(o.id);
@@ -559,7 +585,7 @@ export function registerStock(app) {
       }
     }
     if (view !== 'stock') {
-      const txns = db.prepare('SELECT * FROM txns WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC LIMIT 2000').all(from, to);
+      const txns = db.prepare('SELECT * FROM txns WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC LIMIT 20000').all(from, to);
       for (const t of txns) {
         const ents = db.prepare('SELECT account, amount FROM entries WHERE txn_id=?').all(t.id);
         const tags = txnTags(t, ents);
@@ -571,7 +597,22 @@ export function registerStock(app) {
     }
     rows.sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0));
     const kinds = [...Object.entries(OP_LABEL).filter(([k]) => k !== 'legacy').map(([k, v]) => ({ id: 'stock:' + k, label: 'מלאי · ' + v })), ...Object.entries(KIND_LABEL).map(([k, v]) => ({ id: 'money:' + k, label: 'כסף · ' + v }))];
-    return { rows: rows.slice(0, 500), more: rows.length > 500, filters: { suppliers: db.prepare('SELECT id, name FROM suppliers ORDER BY name').all(), customers: db.prepare('SELECT id, name FROM customers ORDER BY name').all(), products: db.prepare('SELECT id, name FROM products ORDER BY id').all(), kinds } };
+    const lim = q.get('all') ? 20000 : 500;
+    return { rows: rows.slice(0, lim), more: rows.length > lim, filters: { suppliers: db.prepare('SELECT id, name FROM suppliers ORDER BY name').all(), customers: db.prepare('SELECT id, name FROM customers ORDER BY name').all(), products: db.prepare('SELECT id, name FROM products ORDER BY id').all(), kinds } };
+  }
+
+  r.get('/api/journal', (c) => journal(c.q));
+  // ייצוא היומן לפי המסנן הנוכחי — CSV שנפתח באקסל בעברית (UTF-8 עם BOM)
+  r.get('/api/journal.csv', (c) => {
+    const q = new URLSearchParams(c.q); q.set('all', '1');
+    const d = journal(q);
+    const cell = (v) => { const t = String(v ?? ''); return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+    const head = ['תאריך', 'תחום', 'סוג פעולה', 'תיאור', 'יחידות', 'סכום (₪)', 'נרשם על ידי', 'מועד הרישום', 'סיבה', 'מצב'];
+    const lines = [head, ...d.rows.map(r => [dmy(r.date), r.type === 'stock' ? 'מלאי' : 'כסף', r.kind, r.segs.map(x => x.t).join(''), r.type === 'stock' ? r.moved : '',
+      r.type === 'money' ? (r.amount / 100).toFixed(2) : '', r.by || '', r.at ? dtIL(r.at) : '', r.reason || '', r.reversal ? 'תנועת ביטול' : r.voided ? 'בוטלה' : ''])];
+    const buf = Buffer.from('\ufeff' + lines.map(l => l.map(cell).join(',')).join('\r\n'), 'utf8');
+    const name = `journal-${todayIL()}.csv`;
+    return { __raw: (res, headers) => { headers('text/csv; charset=utf-8'); res.setHeader('Cache-Control', 'private, no-store'); res.setHeader('Content-Disposition', `attachment; filename="${name}"`); res.writeHead(200); res.end(buf); } };
   });
   function match(tags, f) {
     if (f.partner && !tags.partners.includes(f.partner)) return false;

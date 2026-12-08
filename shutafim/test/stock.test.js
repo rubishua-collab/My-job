@@ -242,3 +242,49 @@ test('הסבת נתונים קודמים: רכישה ומכירה בלי מעק�
     assert.equal(S2.app.migrateLots(), null, 'ההסבה רצה פעם אחת בלבד');
   } finally { S2.server.close(); }
 });
+
+test('התראות: מלאי נמוך ותשלום לספק שמועדו מגיע — נשלחות פעם אחת; ברירת מחדל 30 יום', async () => {
+  const evCount = async (re) => (await owner.ok('GET', '/api/events')).items.filter(e => re.test(e.short)).length;
+  // סף גבוה מהמלאי אצל רובי → התראה אחת, לא חוזרת בפעולה הבאה
+  await owner.ok('POST', `/api/products/${prodId}`, { lowStock: 1000 });
+  const al = await owner.ok('GET', '/api/alerts');
+  assert.ok(al.lowStock.some(x => x.locId === L[P['רובי']] && x.min === 1000));
+  const n1 = await evCount(/מלאי נמוך/);
+  assert.ok(n1 >= 1);
+  await owner.ok('POST', `/api/products/${prodId}`, { plannedPrice: 151 });
+  assert.equal(await evCount(/מלאי נמוך/), n1, 'אותה התראה לא נשלחת שוב');
+  assert.equal((await owner.post(`/api/products/${prodId}`, { lowStock: -1 })).status, 400);
+  await owner.ok('POST', `/api/products/${prodId}`, { lowStock: 0 });
+  assert.equal((await owner.ok('GET', '/api/alerts')).lowStock.length, 0);
+  // רכישה בחוב לספק: בלי תאריך → בעוד 30 יום; עם תאריך היום → התראה "בקרוב"
+  const sup = (await owner.ok('GET', '/api/suppliers?q=' + encodeURIComponent('הצפון')))[0];
+  const p30 = await owner.ok('POST', '/api/purchases', { supplierId: sup.id, productId: prodId, date: today, qty: 1, unitCost: 100, locationId: L[P['רובי']], funding: [{ source: 'supplier', amount: 100 }] });
+  const { addDays } = await import('../server/util.js');
+  assert.equal((await owner.ok('GET', `/api/purchases/${p30.id}`)).supplierPay.dueDate, addDays(today, 30));
+  assert.equal((await owner.ok('GET', '/api/alerts')).supplierDue.length, 0);
+  await owner.ok('POST', `/api/purchases/${p30.id}/details`, { supplierDueDate: today });
+  const due = (await owner.ok('GET', '/api/alerts')).supplierDue;
+  assert.deepEqual(due.map(x => [x.purchaseId, x.stage, x.open]), [[p30.id, 'soon', ag(100)]]);
+  assert.equal(await evCount(/תשלום לספק בקרוב/), 1);
+  await owner.ok('POST', `/api/suppliers/${sup.id}/payments`, { amount: 100, date: today, source: `pocket:${P['רובי']}` });
+  assert.equal((await owner.ok('GET', '/api/alerts')).supplierDue.length, 0, 'אחרי התשלום ההתראה נעלמת');
+});
+
+test('ייצוא היומן לאקסל והשוואת מחירים בין ספקים', async () => {
+  const sup = (await owner.ok('GET', '/api/suppliers?q=' + encodeURIComponent('הצפון')))[0];
+  const res = await fetch(S.base + `/api/journal.csv?supplier=${sup.id}`, { headers: { Cookie: owner.cookie } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/csv/);
+  const buf = Buffer.from(await res.arrayBuffer());
+  assert.deepEqual([...buf.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'BOM כדי שאקסל יציג עברית');
+  const csv = buf.toString('utf8').slice(1).split('\r\n');
+  assert.ok(csv[0].startsWith('תאריך,תחום,סוג פעולה,תיאור'));
+  assert.ok(csv.length > 2 && csv.slice(1).every(l => /הצפון|רכישה|ספק/.test(l)));
+  const pr = await owner.ok('GET', `/api/suppliers/prices?productId=${prodId}`);
+  const north = pr.find(x => x.supplier === 'ספק הצפון'), south = pr.find(x => x.supplier === 'ספק הדרום');
+  assert.equal(south.avgUnit, ag(120)); assert.equal(north.minUnit, ag(100)); assert.equal(north.maxUnit, ag(107));
+  assert.equal(north.lastUnit, ag(100));
+  assert.ok(north.cheapest && !south.cheapest); assert.equal(north.suppliersForProduct, 2);
+  const card = await owner.ok('GET', `/api/suppliers/${sup.id}`);
+  assert.equal(card.prices.length, 1); assert.equal(card.prices[0].product, 'מארז');
+});

@@ -303,7 +303,8 @@ export async function activityView(main, q = new URLSearchParams()) {
         <div></div>
         ${field('מתאריך', raw(`<input type="date" data-f="from" value="${esc(cur.from)}">`))}${field('עד תאריך', raw(`<input type="date" data-f="to" value="${esc(cur.to)}">`))}
       </div>${active ? h`<button class="btn ghost sm" id="clr">ניקוי הסינון</button>` : ''}</details>
-    <p class="small muted">שום תנועה לא נמחקת: תיקון נרשם כתנועה נגדית עם סיבה (↩︎). ${d.rows.length} תנועות${d.more ? ' (מוצגות 500 האחרונות)' : ''}.</p>
+    <div class="row" style="margin-bottom:8px"><p class="small muted grow" style="margin:0">שום תנועה לא נמחקת: תיקון נרשם כתנועה נגדית עם סיבה (↩︎). ${d.rows.length} תנועות${d.more ? ' (מוצגות 500 האחרונות; בייצוא — כולן)' : ''}.</p>
+      <a class="btn sm sec" id="csv" href="/api/journal.csv?${esc(qs)}" download>ייצוא לאקסל</a></div>
     <div class="card">${d.rows.length ? h`<ul class="list">${d.rows.map(r => h`<li ${r.link ? raw(`data-go="${esc(r.link)}" class="click"`) : ''}><div class="main">
       <span class="tl-k">${dmy(r.date)} · ${r.type === 'stock' ? 'מלאי' : 'כסף'} · ${r.kind}${r.reversal ? ' ↩︎' : ''}</span>
       <span class="${r.voided ? 'diff-from' : ''}">${segs(r.segs)}${r.type === 'money' ? h` · <b>${ils(r.amount)}</b>` : ''}</span>
