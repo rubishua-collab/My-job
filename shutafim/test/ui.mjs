@@ -64,7 +64,29 @@ const A = me.partners[0].id, B = me.partners[1].id;
 await api('POST', '/api/investments', { partnerId: A, amount: 3000, date: today, dest: 'cash' });
 await api('POST', '/api/investments', { partnerId: B, amount: 2000, date: today, dest: 'cash' });
 const prod = (await api('GET', '/api/products'))[0];
-await api('POST', '/api/purchases', { productId: prod.id, date: today, qty: 100, unitCost: 50, plannedPrice: 90 });
+// רכישה דרך הטופס: ספק חדש מתוך שדה החיפוש, 100 × 50 מהקופה, הסחורה אצל השותף הראשון
+await page.goto(base + '/#/stock'); await page.waitForSelector('#np');
+await page.click('#np'); await page.waitForSelector('#sup [data-q]');
+await page.fill('#sup [data-q]', 'ספק ראשי'); await page.waitForSelector('#sup [data-add]');
+await page.click('#sup [data-add]'); await page.waitForSelector('#sup .picked');
+await page.fill('#qt', '100'); await page.dispatchEvent('#qt', 'input');
+await page.fill('#uc', '50'); await page.dispatchEvent('#uc', 'input');
+await page.waitForTimeout(150);
+await shot('purchase-form');
+await page.click('#sv');
+await page.waitForFunction(() => location.hash.startsWith('#/purchase/') || document.querySelector('.sheet .err-box'));
+if (await page.$('.sheet .err-box')) throw new Error('purchase: ' + await page.textContent('.sheet .err-box'));
+await page.waitForSelector('.list.tl');
+const purId = Number(page.url().split('/').pop());
+// העברה של 30 יחידות לשותף השני מתוך כרטיס הרכישה
+await page.click('#mv'); await page.waitForSelector('.sheet #fr');
+await page.fill('.sheet #qt', '30'); await page.dispatchEvent('.sheet #qt', 'input');
+await page.waitForTimeout(300);
+await shot('transfer-form');
+await page.click('.sheet #sv'); await page.waitForTimeout(600);
+await page.waitForSelector('.list.tl');
+if (!(await page.textContent('.list.tl')).includes('30 יחידות הועברו')) throw new Error('transfer missing in purchase timeline');
+await shot('purchase-card');
 
 // מכירה דרך הטופס: 10 × 90, מקדמה 300 ושני תשלומים חודשיים
 await page.goto(base + '/#/home'); await page.waitForSelector('[data-q="sale"]');
@@ -102,6 +124,13 @@ await page.click('.sheet .x');
 await page.goto(base + '/#/customers'); await page.waitForSelector('[data-c]'); await shot('customers');
 await page.goto(base + '/#/stock'); await page.waitForSelector('[data-pp]'); await shot('stock');
 await page.goto(base + '/#/partners'); await page.waitForSelector('#psum'); await shot('partners');
+await page.goto(base + '/#/purchase/' + purId); await page.waitForSelector('.list.tl');
+if (!(await page.textContent('.list.tl')).includes('יוסי כהן')) throw new Error('sale missing in purchase timeline');
+await shot('purchase-card-after-sale');
+await page.goto(base + '/#/suppliers'); await page.waitForSelector('[data-s]'); await shot('suppliers');
+await page.click('[data-s]'); await page.waitForSelector('h1'); await page.waitForTimeout(300); await shot('supplier-card');
+await page.goto(base + '/#/activity?view=stock'); await page.waitForSelector('.list'); await shot('journal-stock');
+await page.goto(base + '/#/customer/' + custId); await page.waitForSelector('.src-list a'); await shot('customer-sale-source');
 
 // סגירת חשבון דרך האשף: חלוקה 60/40 מתוך 200
 await page.goto(base + '/#/close'); await page.waitForSelector('#da');

@@ -29,10 +29,12 @@ export function registerBusiness(app) {
   // ---------- מוצרים ומלאי ----------
   const productView = (p) => {
     const s = ledger.stock(p.id);
-    const bought = db.prepare("SELECT COALESCE(SUM(m.qty),0) n FROM inv_moves m JOIN txns t ON t.id=m.txn_id WHERE m.product_id=? AND t.kind='purchase'").get(p.id).n;
-    return { id: p.id, name: p.name, plannedPrice: p.planned_price, qty: s.qty, value: s.value, avgCost: s.avg, bought, sold: bought - s.qty,
+    const kq = (kinds) => db.prepare(`SELECT COALESCE(SUM(m.qty),0) n FROM inv_moves m JOIN txns t ON t.id=m.txn_id WHERE m.product_id=? AND t.kind IN (${kinds})`).get(p.id).n;
+    const bought = kq("'purchase'"), sold = -kq("'sale','sale_return'"), other = s.qty - bought + sold;
+    return { id: p.id, name: p.name, plannedPrice: p.planned_price, qty: s.qty, value: s.value, avgCost: s.avg, bought, sold, adjusted: other,
       forecast: Math.round(s.qty * (p.planned_price - s.avg)) };
   };
+  app.productView = productView;
   r.get('/api/products', () => db.prepare('SELECT * FROM products ORDER BY id').all().map(productView));
   r.post('/api/products', act({}, (c) => {
     const name = clean(c.body.name, 60); if (!name) throw err(400, 'יש להזין שם מוצר');
@@ -51,54 +53,6 @@ export function registerBusiness(app) {
     c.audit({ action: 'עדכון מוצר', entity: 'product', id: p.id, before: { name: p.name, plannedPrice: p.planned_price }, after: { name, plannedPrice: price } });
     if (changes.length) c.event({ short: `${who(c)} עדכן מחיר מתוכנן`, detail: changes.map(x => `${x.label} עודכן מ־${x.from} ל־${x.to}`).join('\n'), changes, link: '#/stock' });
     return productView(db.prepare('SELECT * FROM products WHERE id=?').get(p.id));
-  }));
-
-  // ---------- רכישת מלאי ----------
-  r.get('/api/purchases', () => db.prepare('SELECT p.*, pr.name product FROM purchases p JOIN products pr ON pr.id=p.product_id ORDER BY p.date DESC, p.id DESC').all()
-    .map(p => ({ ...p, funding: JSON.parse(p.funding).map(f => ({ ...f, partnerName: f.partnerId ? pname(f.partnerId) : '' })) })));
-  r.post('/api/purchases', act({}, (c) => {
-    const b = c.body, p = product(b.productId), date = dateOr(b.date);
-    const qty = intPos(b.qty, 'כמות היחידות'), unit = toAg(b.unitCost), extra = toAg(b.extraCost);
-    if (unit < 0 || extra < 0) throw err(400, 'עלות לא תקינה');
-    const total = qty * unit + extra;
-    if (total <= 0) throw err(400, 'עלות הרכישה צריכה להיות גדולה מאפס');
-    // מימון: מהקופה, מכספי עסק שאצל שותף, או ששותף שילם ישירות לספק מכיסו (נרשם כהשקעה שלו — בלי הפקדה לקופה)
-    let funding = Array.isArray(b.funding) && b.funding.length ? b.funding : [{ source: 'cash', amount: total / 100 }];
-    funding = funding.map(f => {
-      const amount = amountPos(f.amount, 'סכום המימון');
-      if (f.source === 'partner') { partner(f.partnerId); return { source: 'partner', partnerId: Number(f.partnerId), amount }; }
-      if (f.source === 'held') { partner(f.partnerId); return { source: 'held', partnerId: Number(f.partnerId), amount }; }
-      return { source: 'cash', amount };
-    });
-    const fsum = funding.reduce((s, f) => s + f.amount, 0);
-    if (fsum !== total) throw err(400, `סכום המימון (${ils(fsum)}) צריך להיות שווה לעלות הרכישה (${ils(total)})`);
-    const lines = [[`inv:${p.id}`, total]];
-    for (const f of funding) {
-      const acc = f.source === 'partner' ? `cap:${f.partnerId}` : f.source === 'held' ? `held:${f.partnerId}` : 'cash';
-      if (acc !== `cap:${f.partnerId}`) assertFunds(acc, funding.filter(x => x.source === f.source && x.partnerId === f.partnerId).reduce((s, x) => s + x.amount, 0));
-      lines.push([acc, -f.amount]);
-    }
-    const planned = b.plannedPrice !== undefined && b.plannedPrice !== '' ? toAg(b.plannedPrice) : null;
-    const id = Number(db.prepare('INSERT INTO purchases(product_id,date,qty,unit_cost,extra_cost,total,planned_price,funding,note,attachment,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(p.id, date, qty, unit, extra, total, planned, JSON.stringify(funding), clean(b.note), attachment(b.attachment), by(c), Date.now()).lastInsertRowid);
-    const txn = ledger.post({ kind: 'purchase', date, memo: `רכישת ${qty} יחידות ${p.name}`, refType: 'purchase', refId: id, lines, inv: [[p.id, qty, total]], by: by(c) });
-    db.prepare('UPDATE purchases SET txn_id=? WHERE id=?').run(txn, id);
-    if (planned !== null) db.prepare('UPDATE products SET planned_price=? WHERE id=?').run(planned, p.id);
-    const fdesc = funding.map(f => f.source === 'partner' ? `${pname(f.partnerId)} שילם לספק מכיסו ${ils(f.amount)} (נרשם כהשקעה)` : f.source === 'held' ? `${ils(f.amount)} מכספי העסק אצל ${pname(f.partnerId)}` : `${ils(f.amount)} מהקופה`).join('; ');
-    c.audit({ action: 'רכישת מלאי', entity: 'purchase', id, after: { product: p.name, date, qty, unit, extra, total, funding } });
-    c.event({ short: `${who(c)} רשם רכישת מלאי`, detail: `רכישה של ${qty} יחידות ${p.name} ב־${ils(unit)} ליחידה${extra ? ` + עלויות נלוות ${ils(extra)}` : ''} = ${ils(total)}. מימון: ${fdesc}`, link: '#/stock' });
-    return { id, stock: productView(db.prepare('SELECT * FROM products WHERE id=?').get(p.id)) };
-  }));
-  r.post('/api/purchases/:id/void', act({}, (c) => {
-    const p = db.prepare('SELECT * FROM purchases WHERE id=?').get(Number(c.params.id)); if (!p) throw err(404, 'הרכישה לא נמצאה');
-    if (p.voided_at) throw err(409, 'הרכישה כבר בוטלה');
-    const why = reason(c.body);
-    if (ledger.stock(p.product_id).qty < p.qty) throw err(409, 'אי אפשר לבטל: חלק מהיחידות כבר נמכרו. רשום תיקון מלאי או החזרה לספק.');
-    ledger.reverse(p.txn_id, { by: by(c), reason: why });
-    db.prepare('UPDATE purchases SET voided_at=?, void_reason=? WHERE id=?').run(Date.now(), why, p.id);
-    c.audit({ action: 'ביטול רכישת מלאי', entity: 'purchase', id: p.id, before: p, after: { voided: true, reason: why } });
-    c.event({ short: `${who(c)} ביטל רכישת מלאי`, detail: `בוטלה רכישה של ${p.qty} יחידות (${ils(p.total)}) מתאריך ${dmy(p.date)}. סיבה: ${why}`, link: '#/stock' });
-    return { ok: true };
   }));
 
   // ---------- השקעות ----------
@@ -138,8 +92,16 @@ export function registerBusiness(app) {
     investments: { label: 'השקעה', ev: 'ביטל השקעה', check: (x) => { if (bal(x.dest === 'cash' ? 'cash' : `held:${x.partner_id}`) < x.amount) throw err(409, 'אין מספיק כסף בקופה כדי לבטל את ההשקעה'); }, desc: (x) => `${pname(x.partner_id)} ${ils(x.amount)} מתאריך ${dmy(x.date)}` },
     receipts: { label: 'תקבול', ev: 'ביטל תקבול', check: (x) => { const a = x.dest === 'held' ? `held:${x.received_by}` : 'cash'; if (bal(a) < x.amount) throw err(409, `אי אפשר לבטל: אין מספיק כסף ב${srcName(a)}. אם הכסף הועבר לקופה, בטל קודם את ההעברה.`); }, desc: (x) => `${ils(x.amount)} מתאריך ${dmy(x.date)}` },
     transfers: { label: 'העברה לקופה', ev: 'ביטל העברה פנימית', check: (x) => { if (bal('cash') < x.amount) throw err(409, 'אין מספיק כסף בקופה כדי לבטל את ההעברה'); }, desc: (x) => `${ils(x.amount)} מ${pname(x.partner_id)}` },
-    expenses: { label: 'הוצאה', ev: 'ביטל הוצאה', desc: (x) => `${x.category || ''} ${ils(x.amount)} מתאריך ${dmy(x.date)}` },
+    expenses: { label: 'הוצאה', ev: 'ביטל הוצאה', check: (x, c, why) => {
+      if (!x.charge) return;
+      const i = instRows(x.sale_id).find(z => z.id === x.charge_inst_id);
+      if (i && i.paid > 0) throw err(409, 'הלקוח כבר שילם על החיוב בהוצאה הזו. יש לבטל קודם את התקבול.');
+      ledger.reverse(x.charge_txn_id, { by: by(c), reason: why });
+      if (i) db.prepare('DELETE FROM installments WHERE id=?').run(i.id);
+    }, desc: (x) => `${x.category || ''} ${ils(x.amount)} מתאריך ${dmy(x.date)}` },
     payouts: { label: 'תשלום לשותף', ev: 'ביטל תשלום לשותף', desc: (x) => `${KIND_OUT[x.kind]} ל${pname(x.partner_id)} ${ils(x.amount)}` },
+    supplier_payments: { label: 'תשלום לספק', ev: 'ביטל תשלום לספק', check: (x) => { if (x.source === 'cash' || x.source.startsWith('held:')) { /* הכסף חוזר למקור */ } },
+      desc: (x) => `${ils(x.amount)} לספק ${db.prepare('SELECT name FROM suppliers WHERE id=?').get(x.supplier_id)?.name || ''} מתאריך ${dmy(x.date)}`, link: (x) => `#/supplier/${x.supplier_id}` },
   };
   r.post('/api/void/:table/:id', act({}, (c) => {
     const V = VOIDABLE[c.params.table]; if (!V) throw err(404, 'לא נמצא');
@@ -147,11 +109,11 @@ export function registerBusiness(app) {
     if (!x) throw err(404, 'הרשומה לא נמצאה');
     if (x.voided_at) throw err(409, 'הרשומה כבר בוטלה');
     const why = reason(c.body);
-    if (V.check) V.check(x);
+    if (V.check) V.check(x, c, why);
     ledger.reverse(x.txn_id, { by: by(c), reason: why });
     db.prepare(`UPDATE ${c.params.table} SET voided_at=?, void_reason=? WHERE id=?`).run(Date.now(), why, x.id);
     c.audit({ action: `ביטול ${V.label}`, entity: c.params.table, id: x.id, before: x, after: { voided: true, reason: why } });
-    c.event({ short: `${who(c)} ${V.ev}`, detail: `בוטל/ה ${V.label}: ${V.desc(x)}. סיבה: ${why}`, link: c.params.table === 'receipts' ? `#/customer/${x.customer_id}` : '#/home' });
+    c.event({ short: `${who(c)} ${V.ev}`, detail: `בוטל/ה ${V.label}: ${V.desc(x)}. סיבה: ${why}`, link: V.link ? V.link(x) : c.params.table === 'receipts' ? `#/customer/${x.customer_id}` : c.params.table === 'expenses' && x.customer_id ? `#/customer/${x.customer_id}` : '#/home' });
     return { ok: true };
   }));
 
@@ -173,14 +135,26 @@ export function registerBusiness(app) {
       qty: s.qty, returnedQty: s.returned_qty, units: s.qty - s.returned_qty, unitPrice: s.unit_price, discount: s.discount, gross: s.qty * s.unit_price, net: s.net, value: s.net - credit,
       unitCost: s.unit_cost, cost: s.cost - costBack, profit: s.net - credit - (s.cost - costBack), paid, open, nextDue, overdue: inst.filter(i => i.status === 'overdue').reduce((a, i) => a + i.open, 0),
       sellerId: s.seller_id, seller: pname(s.seller_id), payMode: s.pay_mode, creditDays: s.credit_days, dueDate: s.pay_mode === 'credit' && last ? last.due_date : null,
-      note: s.note, version: s.version, installments: inst, returns: rets };
+      note: s.note, version: s.version, installments: inst, returns: rets.map(x => ({ ...x, toName: app.stock.locName(x.to_loc) })),
+      ...saleExtras(s, s.net - credit - (s.cost - costBack)) };
   };
+  // מקור היחידות (רכישות), מאיפה נמסרו, והוצאות ישירות שקושרו לעסקה
+  function saleExtras(s, gross) {
+    const sources = app.stock.saleSources(s.id).map(x => {
+      const pu = x.purchaseId ? db.prepare('SELECT date, supplier_id, unit_cost FROM purchases WHERE id=?').get(x.purchaseId) : null;
+      return { ...x, date: pu?.date || null, unitCost: pu?.unit_cost ?? null, supplierId: pu?.supplier_id || null,
+        supplier: pu?.supplier_id ? db.prepare('SELECT name FROM suppliers WHERE id=?').get(pu.supplier_id)?.name : (x.purchaseId ? 'ספק טרם שויך' : 'ללא רכישת מקור') };
+    });
+    const exps = db.prepare('SELECT * FROM expenses WHERE sale_id=? AND voided_at IS NULL ORDER BY date, id').all(s.id).map(expView);
+    const direct = exps.reduce((a, e) => a + e.amount, 0), charges = exps.filter(e => e.charge).reduce((a, e) => a + e.amount, 0);
+    return { fromLoc: s.from_loc, fromName: app.stock.locName(s.from_loc), sources, directExpenses: exps, direct, charges, grossProfit: gross, netProfit: gross - direct + charges };
+  }
   app.saleView = saleView;
   const customerSummary = (cu) => {
     const sales = db.prepare('SELECT * FROM sales WHERE customer_id=? ORDER BY date, id').all(cu.id).map(saleView);
     const sum = (k) => sales.reduce((a, s) => a + s[k], 0);
     const nd = sales.map(s => s.nextDue).filter(Boolean).sort()[0] || null;
-    return { id: cu.id, name: cu.name, phone: cu.phone, note: cu.note, units: sum('units'), value: sum('value'), paid: sum('paid'), open: sum('open'), overdue: sum('overdue'), nextDue: nd, salesCount: sales.length, sales };
+    return { id: cu.id, name: cu.name, phone: cu.phone, note: cu.note, units: sum('units'), value: sum('value') + sum('charges'), paid: sum('paid'), open: sum('open'), overdue: sum('overdue'), nextDue: nd, salesCount: sales.length, sales };
   };
   r.get('/api/customers', (c) => {
     const q = String(c.q.get('q') || '').trim();
@@ -302,11 +276,15 @@ export function registerBusiness(app) {
     const sched = buildSchedule(b, date, net);
     const cu = upsertCustomer(c, b);
     const { cost, avg } = ledger.costOut(p.id, qty); // עלות ממוצעת ברגע המכירה — נשמרת במכירה ולא משתנה ברכישות עתידיות
-    const id = Number(db.prepare('INSERT INTO sales(customer_id,product_id,date,qty,unit_price,discount,net,unit_cost,cost,seller_id,pay_mode,credit_days,note,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(cu.id, p.id, date, qty, unitPrice, discount, net, avg, cost, seller.id, b.payMode, sched.creditDays, clean(b.note), by(c), Date.now()).lastInsertRowid);
+    // מאיפה נמסרה הסחורה ומאילו רכישות (ברירת מחדל: אצל השותף שמכר, מהרכישה הוותיקה ביותר)
+    const fromLoc = b.fromLoc ? app.stock.needLoc(b.fromLoc, 'מאיפה נמסרה הסחורה').id : app.stock.locOfPartner(seller.id);
+    const picks = app.stock.pick(p.id, fromLoc, qty, b.lots);
+    const id = Number(db.prepare('INSERT INTO sales(customer_id,product_id,date,qty,unit_price,discount,net,unit_cost,cost,seller_id,pay_mode,credit_days,note,created_by,created_at,from_loc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(cu.id, p.id, date, qty, unitPrice, discount, net, avg, cost, seller.id, b.payMode, sched.creditDays, clean(b.note), by(c), Date.now(), fromLoc).lastInsertRowid);
     const txn = ledger.post({ kind: 'sale', date, memo: `מכירת ${qty} יחידות`, refType: 'sale', refId: id, by: by(c),
       lines: [['ar', net], ['rev', -net], ['cogs', cost], [`inv:${p.id}`, -cost]], inv: [[p.id, -qty, -cost]] });
     db.prepare('UPDATE sales SET txn_id=? WHERE id=?').run(txn, id);
+    app.stock.record({ kind: 'sale', productId: p.id, date, qty, from: fromLoc, picks, saleId: id, refType: 'sale', refId: id, txnId: txn, by: by(c) });
     const instIds = sched.rows.map((x, k) => ({ ...x, id: Number(db.prepare('INSERT INTO installments(sale_id,seq,due_date,amount,is_down) VALUES(?,?,?,?,?)').run(id, k, x.due, x.amount, x.down ? 1 : 0).lastInsertRowid) }));
     // תשלום מלא עכשיו / מקדמה — נרשם תקבול בפועל
     const downRow = instIds.find(x => x.down);
@@ -316,12 +294,13 @@ export function registerBusiness(app) {
       rec = recordReceipt(c, { customerId: cu.id, date, amount: downRow.amount, method: pay.method, receivedBy: pay.receivedBy ?? seller.id, dest: pay.dest, note: b.payMode === 'full' ? 'תשלום מלא בעת המכירה' : 'מקדמה', allocations: [{ installmentId: downRow.id, amount: downRow.amount / 100 }] });
     }
     const s = saleView(db.prepare('SELECT * FROM sales WHERE id=?').get(id));
-    c.audit({ action: 'מכירה חדשה', entity: 'sale', id, after: { customer: cu.name, product: p.name, date, qty, unitPrice, discount, net, cost, seller: seller.name, payMode: b.payMode, schedule: sched.rows } });
+    c.audit({ action: 'מכירה חדשה', entity: 'sale', id, after: { customer: cu.name, product: p.name, date, qty, unitPrice, discount, net, cost, seller: seller.name, from: app.stock.locName(fromLoc), lots: picks, payMode: b.payMode, schedule: sched.rows } });
     const modeTxt = b.payMode === 'full' ? 'שולם במלואו' : b.payMode === 'credit' ? `קרדיט ${sched.creditDays} ימים, לפירעון ב־${dmy(sched.rows[0].due)}` : `${rec ? `מקדמה ${ils(rec.alloc[0].amount)} + ` : ''}${sched.rows.filter(x => !x.down).length} תשלומים`;
-    c.event({ short: `${who(c)} רשם מכירה חדשה`, detail: `מכירה ל${cu.name}: ${qty} יחידות × ${ils(unitPrice)}${discount ? ` פחות הנחה ${ils(discount)}` : ''} = ${ils(net)}. ${modeTxt}.`, link: `#/customer/${cu.id}` });
+    c.event({ short: `${who(c)} רשם מכירה חדשה`, detail: `מכירה ל${cu.name}: ${qty} יחידות × ${ils(unitPrice)}${discount ? ` פחות הנחה ${ils(discount)}` : ''} = ${ils(net)}. ${modeTxt}. נמסר מ${app.stock.locName(fromLoc)} (${picks.map(x => x.purchaseId ? `רכישה ${x.purchaseId}: ${x.qty}` : `${x.qty} ללא מקור`).join(', ')}).`, link: `#/customer/${cu.id}` });
     return { id, customerId: cu.id, sale: s };
   }));
 
+  r.get('/api/sales', () => db.prepare('SELECT s.id, s.date, s.qty, s.net, s.customer_id customerId, c.name customer FROM sales s JOIN customers c ON c.id=s.customer_id ORDER BY s.date DESC, s.id DESC LIMIT 100').all());
   r.get('/api/sales/:id', (c) => { const s = db.prepare('SELECT * FROM sales WHERE id=?').get(Number(c.params.id)); if (!s) throw err(404, 'המכירה לא נמצאה'); return saleView(s); });
 
   // עריכת מכירה: מחיר, הנחה, תאריך, שותף מוכר. התנועה המקורית מבוטלת ונרשמת מחדש עם אותה עלות יחידה (הרווח לא מושפע מרכישות מאוחרות).
@@ -400,14 +379,32 @@ export function registerBusiness(app) {
     const refund = left, reduced = credit - refund;
     const src = refund ? srcAcc(c.body.refundSource) : null;
     if (refund) assertFunds(src, refund);
-    const id = Number(db.prepare('INSERT INTO sale_returns(sale_id,date,qty,credit,cost_back,refund,refund_source,reason,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
-      .run(s.id, date, qty, credit, costBack, refund, src, why, by(c), Date.now()).lastInsertRowid);
+    // לאן חזרו היחידות ולאיזו רכישה הן שייכות (ברירת מחדל: מהרכישה האחרונה שממנה נמכרו)
+    const toLoc = c.body.toLoc ? app.stock.needLoc(c.body.toLoc, 'לאן חזרה הסחורה').id : (s.from_loc || app.stock.locOfPartner(s.seller_id));
+    const srcs = app.stock.saleSources(s.id);
+    let picks;
+    if (Array.isArray(c.body.lots) && c.body.lots.some(l => Number(l.qty) > 0)) {
+      picks = c.body.lots.filter(l => Number(l.qty) > 0).map(l => {
+        const pid = l.purchaseId === null || l.purchaseId === '' || l.purchaseId === undefined ? null : Number(l.purchaseId);
+        const x = srcs.find(z => z.purchaseId === pid), q = intPos(l.qty, 'כמות מרכישה');
+        if (!x || x.qty - x.returned < q) throw err(400, `מ${pid ? 'רכישה ' + pid : 'מקור לא ידוע'} נמכרו בעסקה הזו ${x ? x.qty - x.returned : 0} יחידות שלא הוחזרו`);
+        return { purchaseId: pid, qty: q };
+      });
+      if (picks.reduce((a, x) => a + x.qty, 0) !== qty) throw err(400, 'סכום היחידות לפי רכישה צריך להיות שווה לכמות ההחזרה');
+    } else {
+      let left = qty; picks = [];
+      for (const x of [...srcs].reverse()) { if (!left) break; const q = Math.min(left, x.qty - x.returned); if (q > 0) { picks.push({ purchaseId: x.purchaseId, qty: q }); left -= q; } }
+      if (left) picks.push({ purchaseId: null, qty: left });
+    }
+    const id = Number(db.prepare('INSERT INTO sale_returns(sale_id,date,qty,credit,cost_back,refund,refund_source,reason,created_by,created_at,to_loc) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+      .run(s.id, date, qty, credit, costBack, refund, src, why, by(c), Date.now(), toLoc).lastInsertRowid);
     const txn = ledger.post({ kind: 'sale_return', date, memo: `החזרת ${qty} יחידות`, refType: 'sale_return', refId: id, by: by(c), reason: why,
       lines: [['rev', credit], ['ar', -reduced], ...(refund ? [[src, -refund]] : []), [`inv:${s.product_id}`, costBack], ['cogs', -costBack]], inv: [[s.product_id, qty, costBack]] });
     db.prepare('UPDATE sale_returns SET txn_id=? WHERE id=?').run(txn, id);
+    app.stock.record({ kind: 'sale_return', productId: s.product_id, date, qty, to: toLoc, picks, saleId: s.id, refType: 'sale_return', refId: id, txnId: txn, reason: why, by: by(c) });
     db.prepare('UPDATE sales SET returned_qty=returned_qty+?, version=version+1 WHERE id=?').run(qty, s.id);
     c.audit({ action: qty === s.qty ? 'ביטול מכירה (החזרה מלאה)' : 'החזרת סחורה', entity: 'sale', id: s.id, before: s, after: { qty, credit, costBack, refund, reason: why } });
-    c.event({ short: `${who(c)} רשם החזרה`, detail: `הוחזרו ${qty} יחידות ממכירה מ־${dmy(s.date)}. זיכוי ${ils(credit)}${refund ? `, מתוכו הוחזר ללקוח ${ils(refund)} מ${srcName(src)}` : ''}. סיבה: ${why}`, link: `#/customer/${s.customer_id}` });
+    c.event({ short: `${who(c)} רשם החזרה`, detail: `הוחזרו ${qty} יחידות ממכירה מ־${dmy(s.date)}. זיכוי ${ils(credit)}${refund ? `, מתוכו הוחזר ללקוח ${ils(refund)} מ${srcName(src)}` : ''}. היחידות חזרו אל ${app.stock.locName(toLoc)} (${picks.map(x => x.purchaseId ? `רכישה ${x.purchaseId}: ${x.qty}` : `ללא מקור: ${x.qty}`).join(', ')}). סיבה: ${why}`, link: `#/customer/${s.customer_id}` });
     return saleView(db.prepare('SELECT * FROM sales WHERE id=?').get(s.id));
   }));
 
@@ -424,7 +421,7 @@ export function registerBusiness(app) {
   }));
 
   // ---------- הוצאות ----------
-  const expView = (e) => ({ ...e, paidByName: pname(e.paid_by), sourceName: e.source === 'cash' ? 'קופת העסק' : e.source === 'pocket' ? `מכיסו של ${pname(e.paid_by)}` : `מכספי העסק אצל ${pname(e.paid_by)}` });
+  const expView = (e) => ({ ...e, paidByName: pname(e.paid_by), customerName: e.customer_id ? db.prepare('SELECT name FROM customers WHERE id=?').get(e.customer_id)?.name : '', sourceName: e.source === 'cash' ? 'קופת העסק' : e.source === 'pocket' ? `מכיסו של ${pname(e.paid_by)}` : `מכספי העסק אצל ${pname(e.paid_by)}` });
   r.get('/api/expenses', (c) => {
     const from = c.q.get('from'), to = c.q.get('to');
     return db.prepare(`SELECT * FROM expenses ${from && to ? 'WHERE date BETWEEN ? AND ?' : ''} ORDER BY date DESC, id DESC`).all(...(from && to ? [from, to] : [])).map(expView);
@@ -439,7 +436,9 @@ export function registerBusiness(app) {
       date: dateOr(b.date ?? old.date), amount: b.amount !== undefined ? amountPos(b.amount) : old.amount, category: clean(b.category ?? old.category, 40) || 'אחר',
       description: clean(b.description ?? old.description), source: ['cash', 'pocket', 'held'].includes(b.source ?? old.source) ? (b.source ?? old.source) : 'cash',
       paid_by: Number(b.paidBy ?? old.paid_by) || null, attachment: b.attachment !== undefined ? attachment(b.attachment) : (old.attachment ?? null),
+      sale_id: b.saleId !== undefined ? (Number(b.saleId) || null) : (old.sale_id ?? null),
     };
+    if (e.sale_id) { const sl = db.prepare('SELECT id, customer_id FROM sales WHERE id=?').get(e.sale_id); if (!sl) throw err(400, 'העסקה שנבחרה לא נמצאה'); e.customer_id = sl.customer_id; } else e.customer_id = null;
     if (e.source !== 'cash' && !e.paid_by) throw err(400, 'יש לבחור איזה שותף שילם');
     if (e.paid_by) partner(e.paid_by);
     return e;
@@ -448,13 +447,21 @@ export function registerBusiness(app) {
     const e = expInput(c.body);
     const { src, lines } = expLines(e);
     if (src !== `pay:${e.paid_by}`) assertFunds(src, e.amount);
-    const id = Number(db.prepare('INSERT INTO expenses(date,amount,category,description,paid_by,source,attachment,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
-      .run(e.date, e.amount, e.category, e.description, e.paid_by, e.source, e.attachment, by(c), Date.now()).lastInsertRowid);
+    const charge = !!c.body.chargeCustomer && !!e.sale_id;
+    const id = Number(db.prepare('INSERT INTO expenses(date,amount,category,description,paid_by,source,attachment,created_by,created_at,sale_id,customer_id,charge) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(e.date, e.amount, e.category, e.description, e.paid_by, e.source, e.attachment, by(c), Date.now(), e.sale_id, e.customer_id, charge ? 1 : 0).lastInsertRowid);
     const txn = ledger.post({ kind: 'expense', date: e.date, memo: `${e.category}: ${e.description}`, refType: 'expense', refId: id, lines, by: by(c) });
     db.prepare('UPDATE expenses SET txn_id=? WHERE id=?').run(txn, id);
-    c.audit({ action: 'הוספת הוצאה', entity: 'expense', id, after: e });
+    // חיוב הלקוח בסכום ההוצאה — רק כשהמשתמש בחר בכך במפורש: מתווסף לחוב הלקוח בעסקה
+    if (charge) {
+      const seq = db.prepare('SELECT COALESCE(MAX(seq),0)+1 n FROM installments WHERE sale_id=?').get(e.sale_id).n;
+      const inst = Number(db.prepare('INSERT INTO installments(sale_id,seq,due_date,amount,is_down) VALUES(?,?,?,?,0)').run(e.sale_id, seq, e.date, e.amount).lastInsertRowid);
+      const ct = ledger.post({ kind: 'charge', date: e.date, memo: `חיוב הלקוח: ${e.category}`, refType: 'expense', refId: id, lines: [['ar', e.amount], ['rev', -e.amount]], by: by(c) });
+      db.prepare('UPDATE expenses SET charge_txn_id=?, charge_inst_id=? WHERE id=?').run(ct, inst, id);
+    }
+    c.audit({ action: 'הוספת הוצאה', entity: 'expense', id, after: { ...e, chargeCustomer: charge } });
     const v = expView({ ...e, id });
-    c.event({ short: `${who(c)} הוסיף הוצאה`, detail: `הוצאה חדשה: ${e.category}${e.description ? ' — ' + e.description : ''}, ${ils(e.amount)}, ${dmy(e.date)}, ${v.sourceName}`, link: `#/expenses?id=${id}` });
+    c.event({ short: `${who(c)} הוסיף הוצאה`, detail: `הוצאה חדשה: ${e.category}${e.description ? ' — ' + e.description : ''}, ${ils(e.amount)}, ${dmy(e.date)}, ${v.sourceName}${e.sale_id ? `. קושרה לעסקה של ${v.customerName}${charge ? ' והלקוח חויב בסכום' : ''}` : ''}`, link: e.customer_id ? `#/customer/${e.customer_id}` : `#/expenses?id=${id}` });
     return { id };
   }));
   r.post('/api/expenses/:id/edit', act({}, (c) => {
@@ -462,12 +469,13 @@ export function registerBusiness(app) {
     if (c.body.version && Number(c.body.version) !== old.version) throw err(409, 'ההוצאה עודכנה בינתיים על ידי משתמש אחר. רענן ונסה שוב.');
     const why = reason(c.body);
     const e = expInput(c.body, old);
+    if (old.charge && (e.amount !== old.amount || e.sale_id !== old.sale_id)) throw err(409, 'הלקוח חויב בהוצאה הזו. לשינוי הסכום או העסקה יש לבטל את ההוצאה ולרשום אותה מחדש.');
     ledger.reverse(old.txn_id, { by: by(c), reason: why });
     const { src, lines } = expLines(e);
     if (src !== `pay:${e.paid_by}`) assertFunds(src, e.amount);
     const txn = ledger.post({ kind: 'expense', date: e.date, memo: `${e.category}: ${e.description} (מתוקן)`, refType: 'expense', refId: old.id, lines, by: by(c), reason: why });
-    db.prepare('UPDATE expenses SET date=?, amount=?, category=?, description=?, paid_by=?, source=?, attachment=?, txn_id=?, version=version+1 WHERE id=?')
-      .run(e.date, e.amount, e.category, e.description, e.paid_by, e.source, e.attachment, txn, old.id);
+    db.prepare('UPDATE expenses SET date=?, amount=?, category=?, description=?, paid_by=?, source=?, attachment=?, txn_id=?, sale_id=?, customer_id=?, version=version+1 WHERE id=?')
+      .run(e.date, e.amount, e.category, e.description, e.paid_by, e.source, e.attachment, txn, e.sale_id, e.customer_id, old.id);
     const ov = expView(old), nv = expView({ ...old, ...e });
     const changes = [];
     if (e.amount !== old.amount) changes.push({ label: 'סכום הוצאה', from: ils(old.amount), to: ils(e.amount) });

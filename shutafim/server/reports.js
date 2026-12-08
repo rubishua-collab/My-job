@@ -22,9 +22,9 @@ export function registerReports(app) {
   // מצב השותף עד תאריך
   function partnerState(B, p) {
     const k = B.k;
-    const invested = -(k(`cap:${p.id}`, 'invest') + k(`cap:${p.id}`, 'purchase'));
+    const invested = -(k(`cap:${p.id}`, 'invest') + k(`cap:${p.id}`, 'purchase') + k(`cap:${p.id}`, 'supplier_payment'));
     const returned = k(`cap:${p.id}`, 'capital_return');
-    const pocket = -k(`pay:${p.id}`, 'expense'), reimbursed = k(`pay:${p.id}`, 'reimburse');
+    const pocket = -(k(`pay:${p.id}`, 'expense') + k(`pay:${p.id}`, 'purchase') + k(`pay:${p.id}`, 'supplier_payment')), reimbursed = k(`pay:${p.id}`, 'reimburse');
     const allocated = -k(`dist:${p.id}`, 'allocation'), withdrawn = k(`dist:${p.id}`, 'withdrawal');
     const held = B.get(`held:${p.id}`);
     return { id: p.id, name: p.name, profitPct: p.profit_bp / 100, invested, returned, capital: invested - returned, pocket, reimbursed, expenseDue: pocket - reimbursed,
@@ -66,22 +66,22 @@ export function registerReports(app) {
       return { id: p.id, name: p.name, qty: s.qty, value: s.value, avg: s.avg, planned: p.planned_price, forecast: Math.round(s.qty * (p.planned_price - s.avg)) };
     });
     const invRow = (kind, range) => db.prepare(`SELECT COALESCE(SUM(m.qty),0) n FROM inv_moves m JOIN txns t ON t.id=m.txn_id WHERE t.kind IN (${kind}) ${range ? 'AND t.date BETWEEN ? AND ?' : 'AND t.date<=?'}`).get(...(range ? [from, to] : [to])).n;
-    const boughtAll = invRow("'purchase'"), soldAll = -invRow("'sale','sale_return'");
+    const boughtAll = invRow("'purchase'"), soldAll = -invRow("'sale','sale_return'"), leftAll = db.prepare('SELECT COALESCE(SUM(m.qty),0) n FROM inv_moves m JOIN txns t ON t.id=m.txn_id WHERE t.date<=?').get(to).n;
     const salesRows = db.prepare('SELECT * FROM sales WHERE date BETWEEN ? AND ?').all(from, to).map(app.saleView);
     const sales = -Bper.get('rev'), cogs = Bper.get('cogs'), expenses = Bper.sumPrefix('exp:');
     const location = (B) => ({ cash: B.get('cash'), held: Object.fromEntries(P.map(p => [p.id, B.get(`held:${p.id}`)])), total: B.get('cash') + B.sumPrefix('held:') });
     const ref = to < now ? to : now;
     return {
       from, to,
-      units: { bought: boughtAll, sold: soldAll, left: boughtAll - soldAll, boughtPeriod: invRow("'purchase'", true), soldPeriod: -invRow("'sale','sale_return'", true) },
+      units: { bought: boughtAll, sold: soldAll, left: leftAll, adjusted: leftAll - boughtAll + soldAll, boughtPeriod: invRow("'purchase'", true), soldPeriod: -invRow("'sale','sale_return'", true) },
       partners: P.map(p => partnerState(Bend, p)),
-      partnersPeriod: P.map(p => ({ id: p.id, invested: -(Bper.k(`cap:${p.id}`, 'invest') + Bper.k(`cap:${p.id}`, 'purchase')) })),
+      partnersPeriod: P.map(p => ({ id: p.id, invested: -(Bper.k(`cap:${p.id}`, 'invest') + Bper.k(`cap:${p.id}`, 'purchase') + Bper.k(`cap:${p.id}`, 'supplier_payment')) })),
       sales, salesGross: salesRows.reduce((a, s) => a + s.gross, 0), discounts: salesRows.reduce((a, s) => a + s.discount, 0), returns: Bper.k('rev', 'sale_return'),
       salesOpenCredit: salesRows.reduce((a, s) => a + s.open, 0),
       collected: -Bper.k('ar', 'receipt'), ar: Bend.get('ar'), overdue: overdueAt(ref),
       expenses, cogs, profit: sales - cogs - expenses,
       purchases: Bper.sumPrefixKind('inv:', ['purchase']),
-      investments: -(Bper.sumPrefixKind('cap:', ['invest', 'purchase'])),
+      investments: -(Bper.sumPrefixKind('cap:', ['invest', 'purchase', 'supplier_payment'])),
       payouts: { reimburse: Bper.sumPrefixKind('pay:', ['reimburse']), capital_return: Bper.sumPrefixKind('cap:', ['capital_return']), withdrawal: Bper.sumPrefixKind('dist:', ['withdrawal']) },
       opening: location(Bopen), closing: location(Bend),
       inventoryValue: Bend.sumPrefix('inv:'), forecast: prods.reduce((a, p) => a + p.forecast, 0), products: prods,
@@ -99,13 +99,58 @@ export function registerReports(app) {
     return { ...rep, distributable: D, period: { from, to, type: s.periodType, weekStart: s.weekStart }, closingRecord: closing };
   });
 
-  r.get('/api/partners', () => {
+  // כרטיס שותף: הון, כיס, כספי לקוחות שקיבל, העברות לקופה, החזרים, מלאי שבידיו — ומי צריך להעביר כסף למי
+  function partnersFull() {
     const B = ledger.balances();
     const st = partners().map(p => partnerState(B, p));
     const totalCap = st.reduce((a, p) => a + p.invested, 0);
-    return st.map(p => ({ ...p, investPct: totalCap ? Math.round((p.invested / totalCap) * 1000) / 10 : 0,
-      user: db.prepare('SELECT id,name,secondary_admin,active FROM users WHERE partner_id=?').get(p.id) || null }));
-  });
+    const D = distributable();
+    const stockAll = db.prepare('SELECT id FROM products').all().map(pr => ({ id: pr.id, avg: ledger.stock(pr.id).avg }));
+    const one = (sql, ...a) => db.prepare(sql).get(...a).s;
+    const list = st.map(p => {
+      const loc = app.stock.locOfPartner(p.id);
+      const units = stockAll.map(pr => ({ q: app.stock.qtyAt(pr.id, loc), avg: pr.avg }));
+      const pocketPurch = -(B.k(`pay:${p.id}`, 'purchase') + B.k(`pay:${p.id}`, 'supplier_payment'));
+      const capPurch = -(B.k(`cap:${p.id}`, 'purchase') + B.k(`cap:${p.id}`, 'supplier_payment'));
+      return { ...p, investPct: totalCap ? Math.round((p.invested / totalCap) * 1000) / 10 : 0,
+        user: db.prepare('SELECT id,name,secondary_admin,active FROM users WHERE partner_id=?').get(p.id) || null,
+        locId: loc, stockUnits: units.reduce((a, x) => a + x.q, 0), stockValue: Math.round(units.reduce((a, x) => a + x.q * x.avg, 0)),
+        paidForBusiness: p.pocket + capPurch, paidForStock: capPurch + pocketPurch, pocketExpenses: p.pocket - pocketPurch,
+        receivedFromCustomers: one('SELECT COALESCE(SUM(amount),0) s FROM receipts WHERE received_by=? AND voided_at IS NULL', p.id),
+        transferredToCash: one('SELECT COALESCE(SUM(amount),0) s FROM transfers WHERE partner_id=? AND voided_at IS NULL', p.id),
+        refundsReceived: one("SELECT COALESCE(SUM(amount),0) s FROM payouts WHERE partner_id=? AND voided_at IS NULL", p.id),
+        // נטו מיידי: מה שהעסק חייב לו עכשיו (החזרי הוצאות + רווח שהוקצה) פחות כספי העסק שבידיו
+        net: p.expenseDue + p.profitDue - p.held,
+        profitShare: Math.round(D.unallocated * p.profitPct / 100) };
+    });
+    return { partners: list, settlement: settle(list, B), unallocated: D.unallocated };
+  }
+  // התחשבנות: מי צריך להעביר כסף למי, וכמה (בלי לגעת בהון — החזר השקעה הוא החלטה נפרדת)
+  function settle(list, B) {
+    const out = [];
+    const payers = list.filter(p => p.net < 0).map(p => ({ p, left: -p.net })), getters = list.filter(p => p.net > 0).map(p => ({ p, left: p.net }));
+    for (const g of getters) for (const y of payers) {
+      const a = Math.min(g.left, y.left); if (!a) continue;
+      out.push({ from: y.p.id, fromName: y.p.name, to: g.p.id, toName: g.p.name, amount: a, kind: g.p.expenseDue > 0 ? 'reimburse' : 'withdrawal',
+        text: `${y.p.name} מעביר ל${g.p.name} ${ils(a)}`, why: `${g.p.name} זכאי ל־${ils(g.p.expenseDue + g.p.profitDue)} (החזר הוצאות ורווח שהוקצה), ו${y.p.name} מחזיק כספי עסק` });
+      g.left -= a; y.left -= a;
+    }
+    for (const y of payers) if (y.left > 0) {
+      const own = y.p.expenseDue + y.p.profitDue;
+      const capTo = list.filter(p => p.id !== y.p.id && p.capital > 0).sort((a, b) => b.capital - a.capital)[0];
+      out.push({ from: y.p.id, fromName: y.p.name, to: null, toName: 'קופת העסק', amount: y.left, kind: 'transfer', ownDue: own, ownKind: y.p.expenseDue > 0 ? 'reimburse' : 'withdrawal',
+        alt: capTo ? { to: capTo.id, toName: capTo.name, kind: 'capital_return', max: Math.min(y.left, capTo.capital) } : null,
+        text: `${y.p.name} מעביר לקופת העסק ${ils(y.left)}`,
+        why: `${y.p.name} מחזיק ${ils(y.p.held)} של העסק${own ? `, ומגיעים לו ${ils(own)} — הם מקוזזים מהסכום` : ''}` });
+    }
+    const cash = B.get('cash');
+    for (const g of getters) if (g.left > 0) out.push({ from: null, fromName: 'קופת העסק', to: g.p.id, toName: g.p.name, amount: g.left, kind: g.p.expenseDue > 0 ? 'reimburse' : 'withdrawal',
+      text: `העסק משלם ל${g.p.name} ${ils(g.left)}`, why: `${g.p.name} זכאי להחזר הוצאות או לרווח שהוקצה${cash < g.left ? ` (בקופה יש כרגע ${ils(cash)})` : ''}` });
+    return out;
+  }
+  app.partnersFull = partnersFull;
+  r.get('/api/partners', () => partnersFull().partners);
+  r.get('/api/partners/full', () => partnersFull());
 
   // אחוזי חלוקת רווחים קבועים (ברירת מחדל לכל סגירה) — נפרד מאחוז ההשקעה
   r.post('/api/partners/pcts', app.act({ kind: 'pcts' }, (c) => {
@@ -135,7 +180,11 @@ export function registerReports(app) {
           : db.prepare('SELECT s.customer_id c FROM sale_returns r JOIN sales s ON s.id=r.sale_id WHERE r.id=?').get(t.ref_id);
       return cust ? `#/customer/${cust.c}` : '';
     }
-    return { expense: `#/expenses?id=${t.ref_id}`, purchase: '#/stock', investment: '#/partners', payout: '#/partners', transfer: '#/partners', closing: `#/closing/${t.ref_id}` }[t.ref_type] || '';
+    if (t.ref_type === 'expense') { const e = db.prepare('SELECT customer_id FROM expenses WHERE id=?').get(t.ref_id); if (e?.customer_id) return `#/customer/${e.customer_id}`; }
+    if (t.ref_type === 'supplier_payment') { const x = db.prepare('SELECT supplier_id FROM supplier_payments WHERE id=?').get(t.ref_id); if (x) return `#/supplier/${x.supplier_id}`; }
+    if (t.ref_type === 'supplier_return') { const x = db.prepare('SELECT purchase_id FROM supplier_returns WHERE id=?').get(t.ref_id); if (x) return `#/purchase/${x.purchase_id}`; }
+    if (t.ref_type === 'stock_op') return '#/activity?view=stock';
+    return { expense: `#/expenses?id=${t.ref_id}`, purchase: `#/purchase/${t.ref_id}`, investment: '#/partners', payout: '#/partners', transfer: '#/partners', closing: `#/closing/${t.ref_id}` }[t.ref_type] || '';
   };
   const custName = (t) => {
     const q = t.ref_type === 'sale' ? 'SELECT c.name FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.id=?'
@@ -157,6 +206,7 @@ export function registerReports(app) {
     if (to) { cond.push('t.date<=?'); args.push(to); }
     return db.prepare(`SELECT t.*, e.amount, e.account FROM entries e JOIN txns t ON t.id=e.txn_id WHERE ${cond.join(' AND ')} ORDER BY t.date DESC, t.id DESC LIMIT 1000`).all(...args).map(t => rowOf(t, sign));
   }
+  app.txnRow = (t) => rowOf(t, 1);
   r.get('/api/drill', (c) => {
     const key = String(c.q.get('key') || ''); const { from, to } = rangeOf(c.q);
     const [k, pid] = key.split(':');
@@ -170,9 +220,14 @@ export function registerReports(app) {
       case 'units_bought': { const rows = unitRows(['purchase'], false); return { title: 'יחידות שנקנו (מצטבר)', rows, units: rows.reduce((a, x) => a + x.units, 0), from, to }; }
       case 'units_sold': { const rows = unitRows(['sale', 'sale_return'], false); return { title: 'יחידות שנמכרו (מצטבר, אחרי החזרות)', rows, units: rows.reduce((a, x) => a + x.units, 0), from, to }; }
       case 'units_left': { const rows = db.prepare('SELECT t.*, m.qty FROM inv_moves m JOIN txns t ON t.id=m.txn_id WHERE t.date<=? ORDER BY t.date DESC').all(to).map(t => ({ ...rowOf(t, 1), amount: undefined, units: t.qty })); return { title: 'תנועות מלאי (נשאר במלאי)', rows, units: rows.reduce((a, x) => a + x.units, 0), from, to }; }
-      case 'invested': return out(`השקעות של ${app.pname(pid)} (מצטבר)`, entriesOf({ accounts: [`cap:${pid}`], kinds: ['invest', 'purchase'], to }, -1));
+      case 'invested': return out(`השקעות של ${app.pname(pid)} (מצטבר)`, entriesOf({ accounts: [`cap:${pid}`], kinds: ['invest', 'purchase', 'supplier_payment'], to }, -1));
+      case 'paid_business': return out(`מה ש${app.pname(pid)} שילם מכיסו עבור העסק`, entriesOf({ accounts: [`cap:${pid}`, `pay:${pid}`], kinds: ['purchase', 'supplier_payment', 'expense'], to }, -1), 'רכישות ותשלומים לספק מכיסו (השקעה או הלוואה), והוצאות ששילם מכיסו.');
+      case 'received': return out(`כספי לקוחות ש${app.pname(pid)} קיבל`, db.prepare(`SELECT t.*, e.amount, e.account FROM entries e JOIN txns t ON t.id=e.txn_id WHERE t.kind='receipt' AND e.account='ar' AND t.ref_id IN (SELECT id FROM receipts WHERE received_by=?) AND t.date<=? ORDER BY t.date DESC, t.id DESC`).all(Number(pid), to).map(t => rowOf(t, -1)), 'כולל תשלומים שהופקדו ישירות בקופה ונרשם שהוא קיבל אותם.');
+      case 'transferred': return out(`העברות של ${app.pname(pid)} לקופה`, entriesOf({ accounts: [`held:${pid}`], kinds: ['transfer'], to }, -1));
+      case 'refunds': return out(`החזרים ומשיכות ש${app.pname(pid)} קיבל`, entriesOf({ accounts: [`pay:${pid}`, `cap:${pid}`, `dist:${pid}`], kinds: ['reimburse', 'capital_return', 'withdrawal'], to }, 1));
+      case 'settle': return out(`היתרה השוטפת של ${app.pname(pid)} מול העסק`, entriesOf({ accounts: [`pay:${pid}`, `dist:${pid}`, `held:${pid}`], to }, -1), 'סכום חיובי = העסק חייב לו. כספי עסק שבידיו מוצגים בשלילה.');
       case 'returned': return out(`החזרי השקעה ל${app.pname(pid)}`, entriesOf({ accounts: [`cap:${pid}`], kinds: ['capital_return'], to }, 1));
-      case 'pocket': return out(`הוצאות ש${app.pname(pid)} שילם מכיסו`, entriesOf({ accounts: [`pay:${pid}`], kinds: ['expense'], to }, -1));
+      case 'pocket': return out(`הוצאות ש${app.pname(pid)} שילם מכיסו`, entriesOf({ accounts: [`pay:${pid}`], kinds: ['expense', 'purchase', 'supplier_payment'], to }, -1));
       case 'reimbursed': return out(`החזרי הוצאות ל${app.pname(pid)}`, entriesOf({ accounts: [`pay:${pid}`], kinds: ['reimburse'], to }, 1));
       case 'allocated': return out(`רווח שהוקצה ל${app.pname(pid)}`, entriesOf({ accounts: [`dist:${pid}`], kinds: ['allocation'], to }, -1));
       case 'withdrawn': return out(`רווח ש${app.pname(pid)} משך`, entriesOf({ accounts: [`dist:${pid}`], kinds: ['withdrawal'], to }, 1));

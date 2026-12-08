@@ -1,7 +1,7 @@
 // מעטפת האפליקציה: טעינת המשתמש, ניתוב לפי כתובת, כותרת וניווט תחתון.
 import { api, get, h, $, S, toast } from './core.js';
 import { loginView, setupView, joinView, enrollView } from './auth.js';
-import { homeView, customersView, customerView, stockView, partnersView, expensesView, drill } from './views.js';
+import { homeView, customersView, customerView, stockView, partnersView, expensesView, drill, purchaseView, suppliersView, supplierView } from './views.js';
 import { moreView, closingsView, closeView, closingView, eventsView, eventView, settingsView, auditView, activityView } from './admin.js';
 
 const app = $('#app');
@@ -42,13 +42,16 @@ async function route() {
   if (S.me.stage === 'enroll') { app.innerHTML = '<div id="main"></div>'; return enrollView($('#main'), reload); }
   if (!$('nav.tabs')) shell();
   const main = $('#main');
-  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', hash.startsWith(a.dataset.tab) || (a.dataset.tab === '#/customers' && hash.startsWith('#/customer')) || (a.dataset.tab === '#/more' && /^#\/(expenses|closing|close|events|settings|audit|activity)/.test(hash))));
+  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', hash.startsWith(a.dataset.tab) || (a.dataset.tab === '#/customers' && hash.startsWith('#/customer')) || (a.dataset.tab === '#/stock' && /^#\/(purchase|supplier)/.test(hash)) || (a.dataset.tab === '#/more' && /^#\/(expenses|closing|close|events|settings|audit|activity)/.test(hash))));
   window.scrollTo(0, 0);
   try {
     switch (parts[0]) {
       case 'customers': return await customersView(main);
       case 'customer': return await customerView(main, parts[1]);
       case 'stock': return await stockView(main);
+      case 'purchase': return await purchaseView(main, parts[1]);
+      case 'suppliers': return await suppliersView(main);
+      case 'supplier': return await supplierView(main, parts[1]);
       case 'partners': return await partnersView(main);
       case 'expenses': return await expensesView(main, q);
       case 'more': return moreView(main);
@@ -58,7 +61,7 @@ async function route() {
       case 'events': return parts[1] ? (await eventView(main, parts[1]), refreshUnseen()) : await eventsView(main);
       case 'settings': return await settingsView(main, reload);
       case 'audit': return await auditView(main);
-      case 'activity': return await activityView(main);
+      case 'activity': return await activityView(main, q);
       case 'drill': await homeView(main); return drill(parts[1]);
       default: await homeView(main); refreshUnseen();
     }

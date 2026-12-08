@@ -86,7 +86,7 @@ test('השקעות ורכישה: 3,000 + 2,000, קנינו 100 יחידות ב־
   await owner.ok('POST', '/api/investments', { partnerId: P['שותף א׳'], amount: 3000, date: today, dest: 'cash' });
   await owner.ok('POST', '/api/investments', { partnerId: P['שותף ב׳'], amount: 2000, date: today, dest: 'cash' });
   const prod = (await owner.ok('GET', '/api/products'))[0];
-  const p = await owner.ok('POST', '/api/purchases', { productId: prod.id, date: today, qty: 100, unitCost: 50, extraCost: 0, plannedPrice: 90, funding: [{ source: 'cash', amount: 5000 }] });
+  const p = await owner.ok('POST', '/api/purchases', { newSupplier: { name: 'ספק כללי' }, productId: prod.id, date: today, qty: 100, unitCost: 50, extraCost: 0, plannedPrice: 90, funding: [{ source: 'cash', amount: 5000 }] });
   assert.equal(p.stock.qty, 100);
   assert.equal(p.stock.avgCost, ag(50));
   const d = await owner.ok('GET', '/api/dashboard');
@@ -204,7 +204,10 @@ test('קבלת יתרת החוב של 600 ₪: החוב מתאפס, הקופה �
 test('תשלום ששולם לשותף ישירות והעברתו לקופה אינה נספרת כגבייה נוספת', async () => {
   const prod = (await owner.ok('GET', '/api/products'))[0];
   const d = addMonths(today, 1);
-  const s = await owner.ok('POST', '/api/sales', { customerId, productId: prod.id, date: d, qty: 1, unitPrice: 100, sellerId: P['שותף ב׳'], payMode: 'credit', creditDays: 14 });
+  // הסחורה נמצאת אצל שותף א׳ (קלט ברכישה); שותף ב׳ מכר — המסירה נרשמת מהמיקום שבו היא נמצאת בפועל
+  const locA = (await owner.ok('GET', '/api/locations')).find(l => l.partnerId === P['שותף א׳']).id;
+  assert.equal((await owner.post('/api/sales', { customerId, productId: prod.id, date: d, qty: 1, unitPrice: 100, sellerId: P['שותף ב׳'], payMode: 'credit', creditDays: 14 })).status, 409);
+  const s = await owner.ok('POST', '/api/sales', { customerId, productId: prod.id, date: d, qty: 1, unitPrice: 100, sellerId: P['שותף ב׳'], fromLoc: locA, payMode: 'credit', creditDays: 14 });
   assert.equal(s.sale.creditDays, 14);
   await owner.ok('POST', '/api/receipts', { customerId, date: d, amount: 100, method: 'מזומן', receivedBy: P['שותף ב׳'], dest: 'held' });
   let parts = await owner.ok('GET', '/api/partners');
@@ -216,7 +219,7 @@ test('תשלום ששולם לשותף ישירות והעברתו לקופה א
   assert.equal(dd.collected, ag(700));
   // שותף ששילם לספק מכיסו: מלאי + השקעה בפעולה אחת, בלי הפקדה לקופה
   const before = (await owner.ok('GET', `/api/dashboard?from=${d}&to=${d}`)).closing.cash;
-  await owner.ok('POST', '/api/purchases', { productId: prod.id, date: d, qty: 10, unitCost: 70, funding: [{ source: 'partner', partnerId: P['שותף ב׳'], amount: 400 }, { source: 'partner', partnerId: P['שותף א׳'], amount: 300 }] });
+  await owner.ok('POST', '/api/purchases', { newSupplier: { name: 'ספק כללי' }, productId: prod.id, date: d, qty: 10, unitCost: 70, funding: [{ source: 'partner', partnerId: P['שותף ב׳'], amount: 400 }, { source: 'partner', partnerId: P['שותף א׳'], amount: 300 }] });
   const after = await owner.ok('GET', `/api/dashboard?from=${d}&to=${d}`);
   assert.equal(after.closing.cash, before);
   assert.equal(after.investments, ag(700));

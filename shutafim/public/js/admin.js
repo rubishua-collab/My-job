@@ -1,5 +1,6 @@
 // סגירת חשבון וחלוקה, מרכז התראות, הגדרות (טלפון, הזמנות, הרשאות, גיבויים), יומן ביקורת ותנועות.
-import { range, api, get, h, raw, $, $$, sheet, toast, S, ils, ilsT, dmy, dt, todayIL, toAg, pname, DAYS, bindSubmit, field, fileField, uploadFrom } from './core.js';
+import { range, api, get, h, raw, $, $$, sheet, toast, S, ils, ilsT, dmy, dt, todayIL, toAg, pname, DAYS, bindSubmit, field, fileField, uploadFrom, esc, segs } from './core.js';
+import { voidForm } from './forms.js';
 import { connectPhoneUI } from './push.js';
 import { inviteForm } from './auth.js';
 
@@ -13,7 +14,8 @@ export function moreView(main) {
     ${item('#/expenses', '📤', 'הוצאות', 'לפי שבוע או חודש, עם אסמכתאות')}
     ${item('#/closings', '📒', 'חשבונות וחלוקה', 'סגירת חשבון, חלוקה בין השותפים, גרסאות')}
     ${item('#/events', '🔔', 'מרכז התראות', O() ? 'כל שינוי שהשותף ביצע ומצב המסירה לטלפון' : 'הפעולות שלך')}
-    ${item('#/activity', '🧾', 'כל התנועות', 'כולל ביטולים ותיקונים עם סיבה')}
+    ${item('#/suppliers', '🚚', 'ספקים', 'רכישות, תשלומים, החזרות ויתרה פתוחה')}
+    ${item('#/activity', '🧾', 'יומן תנועות', 'כסף ומלאי, עם סינון לפי שותף, ספק, לקוח ומוצר')}
     ${O() ? item('#/audit', '🛡️', 'יומן ביקורת', 'מי שינה מה ומתי, הרשאות וכניסות חריגות') : ''}
     ${item('#/settings', '⚙️', 'הגדרות', O() ? 'חשבון, טלפון, הזמנות, הרשאות, גיבויים' : 'חשבון ואבטחה')}
   </ul></div>
@@ -280,9 +282,37 @@ export async function auditView(main) {
   let t; $('#q', main).oninput = () => { clearTimeout(t); t = setTimeout(load, 250); };
   load();
 }
-export async function activityView(main) {
-  const rows = await get('/api/txns');
-  main.innerHTML = h`<h1 style="margin-bottom:10px">כל התנועות</h1><p class="small muted">תנועה כספית לא נמחקת: תיקון נרשם כתנועת ביטול נגדית עם סיבה (↩︎).</p>
-    <div class="card"><ul class="list">${rows.map(r => h`<li ${r.link ? raw(`data-go="${r.link}" class="click"`) : ''}><div class="main"><b class="${r.reversed ? 'diff-from' : ''}">${dmy(r.date)} · ${r.kind} · ${ils(r.amount)}</b><span class="tiny muted">${r.memo} · ${r.by || ''} ${dt(r.at)}</span>${r.reason ? h`<span class="tiny warn">סיבה: ${r.reason}</span>` : ''}</div></li>`)}</ul></div>`;
-  $$('[data-go]', main).forEach(li => li.onclick = () => { location.hash = li.dataset.go; });
+export async function activityView(main, q = new URLSearchParams()) {
+  const keys = ['view', 'partner', 'supplier', 'customer', 'product', 'kind', 'from', 'to'];
+  const cur = Object.fromEntries(keys.map(k => [k, q.get(k) || '']));
+  if (!cur.view) cur.view = 'all';
+  const qs = new URLSearchParams(Object.entries(cur).filter(([, v]) => v)).toString();
+  const d = await get('/api/journal?' + qs);
+  const opt = (list, val, all) => `<option value="">${all}</option>` + list.map(x => `<option value="${x.id}" ${String(x.id) === String(val) ? 'selected' : ''}>${esc(x.name ?? x.label)}</option>`).join('');
+  const kinds = d.filters.kinds.filter(k => cur.view === 'all' || k.id.startsWith(cur.view === 'stock' ? 'stock:' : 'money:'));
+  const active = keys.slice(1).filter(k => cur[k]).length;
+  main.innerHTML = h`<h1 style="margin-bottom:10px">יומן תנועות</h1>
+    <div class="seg" id="vw">${[['all', 'הכול'], ['stock', 'מלאי'], ['money', 'כסף']].map(([k, l]) => h`<button data-v="${k}" class="${cur.view === k ? 'on' : ''}">${l}</button>`)}</div>
+    <details class="card filt" ${active ? raw('open') : ''}><summary>סינון${active ? ` (${active})` : ''}</summary>
+      <div class="grid2">
+        ${field('שותף', raw(`<select data-f="partner">${opt(S.partners, cur.partner, 'כל השותפים')}</select>`))}
+        ${field('ספק', raw(`<select data-f="supplier">${opt(d.filters.suppliers, cur.supplier, 'כל הספקים')}</select>`))}
+        ${field('לקוח', raw(`<select data-f="customer">${opt(d.filters.customers, cur.customer, 'כל הלקוחות')}</select>`))}
+        ${field('מוצר', raw(`<select data-f="product">${opt(d.filters.products, cur.product, 'כל המוצרים')}</select>`))}
+        ${field('סוג פעולה', raw(`<select data-f="kind">${opt(kinds, cur.kind, 'כל הסוגים')}</select>`))}
+        <div></div>
+        ${field('מתאריך', raw(`<input type="date" data-f="from" value="${esc(cur.from)}">`))}${field('עד תאריך', raw(`<input type="date" data-f="to" value="${esc(cur.to)}">`))}
+      </div>${active ? h`<button class="btn ghost sm" id="clr">ניקוי הסינון</button>` : ''}</details>
+    <p class="small muted">שום תנועה לא נמחקת: תיקון נרשם כתנועה נגדית עם סיבה (↩︎). ${d.rows.length} תנועות${d.more ? ' (מוצגות 500 האחרונות)' : ''}.</p>
+    <div class="card">${d.rows.length ? h`<ul class="list">${d.rows.map(r => h`<li ${r.link ? raw(`data-go="${esc(r.link)}" class="click"`) : ''}><div class="main">
+      <span class="tl-k">${dmy(r.date)} · ${r.type === 'stock' ? 'מלאי' : 'כסף'} · ${r.kind}${r.reversal ? ' ↩︎' : ''}</span>
+      <span class="${r.voided ? 'diff-from' : ''}">${segs(r.segs)}${r.type === 'money' ? h` · <b>${ils(r.amount)}</b>` : ''}</span>
+      <span class="tiny muted">${r.by || ''}${r.at ? ' · ' + dt(r.at) : ''}</span>${r.reason ? h`<span class="tiny warn">סיבה: ${r.reason}</span>` : ''}</div>
+      ${r.voidable && W() ? h`<button class="btn ghost sm" data-vo="${r.id}">ביטול</button>` : ''}</li>`)}</ul>` : h`<p class="muted">אין תנועות שמתאימות לסינון.</p>`}</div>`;
+  const go = (patch) => { const nx = { ...cur, ...patch }; location.hash = '#/activity?' + new URLSearchParams(Object.entries(nx).filter(([, v]) => v)).toString(); };
+  $$('[data-v]', main).forEach(b => b.onclick = () => go({ view: b.dataset.v, kind: '' }));
+  $$('[data-f]', main).forEach(el => el.onchange = () => go({ [el.dataset.f]: el.value }));
+  if ($('#clr', main)) $('#clr', main).onclick = () => go(Object.fromEntries(keys.slice(1).map(k => [k, ''])));
+  $$('[data-go]', main).forEach(li => li.onclick = (e) => { if (e.target.closest('a,button')) return; location.hash = li.dataset.go; });
+  $$('[data-vo]', main).forEach(b => b.onclick = () => voidForm({ title: 'ביטול תנועת מלאי', url: `/api/stock/ops/${b.dataset.vo}/void`, onDone: () => activityView(main, q) }));
 }

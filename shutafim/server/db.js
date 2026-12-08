@@ -8,7 +8,29 @@ export function openDb(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+// הוספת עמודות לטבלאות קיימות (מסד שנוצר לפני השדרוג) — בלי לגעת בנתונים
+function addCol(db, table, col, def) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+function migrate(db) {
+  addCol(db, 'purchases', 'supplier_id', 'INTEGER');
+  addCol(db, 'purchases', 'buyer_id', 'INTEGER');
+  addCol(db, 'purchases', 'location_id', 'INTEGER');
+  addCol(db, 'purchases', 'doc_no', 'TEXT');
+  addCol(db, 'purchases', 'supplier_due', 'INTEGER NOT NULL DEFAULT 0');
+  addCol(db, 'purchases', 'version', 'INTEGER NOT NULL DEFAULT 1');
+  addCol(db, 'sales', 'from_loc', 'INTEGER');
+  addCol(db, 'sale_returns', 'to_loc', 'INTEGER');
+  addCol(db, 'expenses', 'sale_id', 'INTEGER');
+  addCol(db, 'expenses', 'customer_id', 'INTEGER');
+  addCol(db, 'expenses', 'charge', 'INTEGER NOT NULL DEFAULT 0');
+  addCol(db, 'expenses', 'charge_txn_id', 'INTEGER');
+  addCol(db, 'expenses', 'charge_inst_id', 'INTEGER');
+  db.exec('CREATE INDEX IF NOT EXISTS expenses_sale ON expenses(sale_id)');
 }
 
 // הרצת פעולה בטרנזקציה אחת: או שהכול נשמר, או ששום דבר לא נשמר
@@ -103,7 +125,29 @@ CREATE TABLE IF NOT EXISTS push_subs(endpoint TEXT PRIMARY KEY, user_id INTEGER 
 CREATE TABLE IF NOT EXISTS deliveries(id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL, endpoint TEXT NOT NULL, label TEXT, status TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0, last_status INTEGER, last_error TEXT, next_at INTEGER, sent_at INTEGER, UNIQUE(event_id, endpoint));
 
+-- ספקים, מיקומי מלאי ומעקב אחר מקור היחידות (לפי רכישה). המעקב נפרד מחישוב העלות הממוצעת ביומן.
+CREATE TABLE IF NOT EXISTS suppliers(id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT, note TEXT, created_at INTEGER, updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS locations(id INTEGER PRIMARY KEY, name TEXT, partner_id INTEGER UNIQUE REFERENCES partners(id), active INTEGER NOT NULL DEFAULT 1, created_at INTEGER);
+-- פעולת מלאי אחת (קליטה, העברה, מכירה, החזרה, פחת, ספירה…) ותזוזות היחידות שלה לפי רכישת מקור
+CREATE TABLE IF NOT EXISTS stock_ops(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, product_id INTEGER NOT NULL, date TEXT NOT NULL, qty INTEGER NOT NULL,
+  from_loc INTEGER, to_loc INTEGER, purchase_id INTEGER, sale_id INTEGER, ref_type TEXT, ref_id INTEGER, txn_id INTEGER, reverses INTEGER REFERENCES stock_ops(id),
+  note TEXT, reason TEXT, voided_at INTEGER, created_by INTEGER, created_at INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS stock_ops_one_reversal ON stock_ops(reverses) WHERE reverses IS NOT NULL;
+CREATE INDEX IF NOT EXISTS stock_ops_sale ON stock_ops(sale_id);
+CREATE TRIGGER IF NOT EXISTS stock_ops_no_delete BEFORE DELETE ON stock_ops BEGIN SELECT RAISE(ABORT, 'רשומה נעולה למחיקה'); END;
+CREATE TRIGGER IF NOT EXISTS stock_ops_no_edit BEFORE UPDATE OF kind, product_id, date, qty, from_loc, to_loc, purchase_id, sale_id, reverses ON stock_ops BEGIN SELECT RAISE(ABORT, 'רשומה נעולה לעריכה'); END;
+CREATE TABLE IF NOT EXISTS stock_moves(id INTEGER PRIMARY KEY, op_id INTEGER NOT NULL REFERENCES stock_ops(id), product_id INTEGER NOT NULL, purchase_id INTEGER,
+  from_loc INTEGER, to_loc INTEGER, qty INTEGER NOT NULL CHECK(qty>0));
+CREATE INDEX IF NOT EXISTS stock_moves_lot ON stock_moves(purchase_id);
+CREATE INDEX IF NOT EXISTS stock_moves_op ON stock_moves(op_id);
+CREATE TABLE IF NOT EXISTS supplier_payments(id INTEGER PRIMARY KEY, supplier_id INTEGER NOT NULL, date TEXT NOT NULL, amount INTEGER NOT NULL, source TEXT NOT NULL,
+  method TEXT, note TEXT, attachment INTEGER, txn_id INTEGER, voided_at INTEGER, void_reason TEXT, created_by INTEGER, created_at INTEGER);
+CREATE TABLE IF NOT EXISTS supplier_allocs(id INTEGER PRIMARY KEY, payment_id INTEGER NOT NULL REFERENCES supplier_payments(id), purchase_id INTEGER NOT NULL, amount INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS supplier_returns(id INTEGER PRIMARY KEY, supplier_id INTEGER NOT NULL, purchase_id INTEGER NOT NULL, product_id INTEGER NOT NULL, date TEXT NOT NULL,
+  qty INTEGER NOT NULL, credit INTEGER NOT NULL, value_out INTEGER NOT NULL, applied INTEGER NOT NULL, from_loc INTEGER, op_id INTEGER, txn_id INTEGER, reason TEXT,
+  voided_at INTEGER, void_reason TEXT, created_by INTEGER, created_at INTEGER);
+
 CREATE TABLE IF NOT EXISTS idem(key TEXT PRIMARY KEY, user_id INTEGER, status INTEGER, body TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS backups(id INTEGER PRIMARY KEY, at INTEGER, file TEXT, size INTEGER, ok INTEGER, verify TEXT);
-${lock('txns')}${lock('entries')}${lock('inv_moves')}${lock('audit')}${lock('closing_versions')}${lock('allocations')}
+${lock('txns')}${lock('entries')}${lock('inv_moves')}${lock('audit')}${lock('closing_versions')}${lock('allocations')}${lock('stock_moves')}${lock('supplier_allocs')}
 `;

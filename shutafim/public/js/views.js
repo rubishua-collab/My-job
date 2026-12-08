@@ -1,6 +1,7 @@
 // מסכים: בית, פירוט סכום, לקוחות וכרטיס לקוח, מלאי ורכישות, שותפים, הוצאות.
-import { range, api, get, h, raw, $, $$, sheet, toast, S, ils, ilsT, n, dmy, dt, todayIL, addDays, addMonths, toAg, pname, STATUS, DAYS, bindSubmit, field } from './core.js';
-import { saleForm, receiptForm, investmentForm, expenseForm, purchaseForm, transferForm, payoutForm, voidForm, saleEditForm, scheduleForm, returnForm, customerForm } from './forms.js';
+import { range, api, get, h, raw, $, $$, sheet, toast, S, ils, ilsT, n, dmy, dt, todayIL, addDays, addMonths, toAg, pname, STATUS, DAYS, bindSubmit, field, segs } from './core.js';
+import { saleForm, receiptForm, investmentForm, expenseForm, purchaseForm, transferForm, payoutForm, voidForm, saleEditForm, scheduleForm, returnForm, customerForm,
+  purchaseDetailsForm, stockTransferForm, lossForm, countForm, supplierReturnForm, supplierPaymentForm, supplierForm } from './forms.js';
 
 const W = () => S.me?.canWrite;
 const wbtn = (html) => (W() ? html : '');
@@ -70,7 +71,7 @@ export async function homeView(main) {
     <div class="tiles three">
       ${tile('יחידות שנקנו', n(d.units.bought), 'units_bought', d.units.boughtPeriod ? `בתקופה: ${d.units.boughtPeriod}` : '')}
       ${tile('יחידות שנמכרו', n(d.units.sold), 'units_sold', d.units.soldPeriod ? `בתקופה: ${d.units.soldPeriod}` : '')}
-      ${tile('נשארו במלאי', n(d.units.left), 'units_left', raw(`שווי ${ilsT(d.inventoryValue)}`))}
+      ${tile('נשארו במלאי', n(d.units.left), 'units_left', raw(`שווי ${ilsT(d.inventoryValue)} · ליומן התנועות ›`))}
     </div>
     <div class="sec-title">השקעות השותפים</div>
     <div class="tiles">${d.partners.map(pp => tile(`${pp.name} השקיע`, ils(pp.invested), `invested:${pp.id}`, raw(`הוחזר לו ${ilsT(pp.returned)}`)))}</div>
@@ -94,7 +95,7 @@ export async function homeView(main) {
       ${tile('רווח שטרם הוקצה', ils(D.unallocated), 'unallocated')}
     </div>
     <div class="card" style="margin-top:12px"><h3>צפי רווח — מה אם?</h3><div id="whatif"></div></div>`;
-  $$('[data-drill]', main).forEach(b => b.onclick = () => drill(b.dataset.drill, p));
+  $$('[data-drill]', main).forEach(b => b.onclick = () => (b.dataset.drill === 'units_left' ? (location.hash = '#/activity?view=stock') : drill(b.dataset.drill, p)));
   whatIf($('#whatif', main), d.products, reload);
 }
 
@@ -160,14 +161,22 @@ export async function customerView(main, id) {
         <div class="line"><span>${sl.qty} × ${ils(sl.unitPrice)}${sl.discount ? ` − הנחה ${ilsT(sl.discount)}` : ''}</span><b>${ils(sl.net)}</b></div>
         ${sl.value !== sl.net ? h`<div class="line"><span>אחרי החזרות</span><b>${ils(sl.value)}</b></div>` : ''}
         <div class="line"><span>שולם</span>${ils(sl.paid)}</div><div class="line"><span>נשאר</span>${ils(sl.open)}</div>
-        <div class="line small muted"><span>עלות יחידה במועד המכירה ${ilsT(Math.round(sl.unitCost))} · רווח גולמי</span>${ils(sl.profit)}</div>
-        <div class="line small muted"><span>מוכר: ${sl.seller} · ${sl.payMode === 'full' ? 'תשלום מלא' : sl.payMode === 'credit' ? `קרדיט ${sl.creditDays} ימים · לפירעון ${dmy(sl.dueDate)}` : 'קרדיט בתשלומים'}</span></div>
+        <div class="line small muted"><span>מוכר: ${sl.seller}${sl.fromName ? ` · נמסר מ${sl.fromName}` : ''} · ${sl.payMode === 'full' ? 'תשלום מלא' : sl.payMode === 'credit' ? `קרדיט ${sl.creditDays} ימים · לפירעון ${dmy(sl.dueDate)}` : 'קרדיט בתשלומים'}</span></div>
+      </div>
+      ${sl.sources.length ? h`<div class="src-list"><span class="tiny muted">מקור הסחורה:</span> ${sl.sources.map(x => x.purchaseId ? h`<a class="chip src" href="#/purchase/${x.purchaseId}">רכישה ${x.purchaseId} · ${x.supplier} · ${x.qty} יח׳${x.returned ? ` (הוחזרו ${x.returned})` : ''}</a>` : h`<span class="chip">${x.qty} יח׳ ללא רכישת מקור</span>`)}</div>` : ''}
+      <div class="calc">
+        <div class="line"><span>סכום המכירה</span>${ils(sl.value)}</div>
+        <div class="line"><span>עלות היחידות שנמכרו (${ilsT(Math.round(sl.unitCost))} ליחידה)</span>${ils(-sl.cost)}</div>
+        <div class="line tot"><span>רווח גולמי</span>${ils(sl.grossProfit)}</div>
+        ${sl.directExpenses.map(e => h`<div class="line small"><span>${e.category}${e.description ? ' — ' + e.description : ''} · ${e.source === 'pocket' ? `שילם ${e.paidByName} מכיסו` : e.sourceName}${e.charge ? ' · חויב ללקוח' : ''}</span>${ils(-e.amount)}</div>`)}
+        ${sl.charges ? h`<div class="line small"><span>חיוב הלקוח בהוצאות</span>${ils(sl.charges)}</div>` : ''}
+        ${sl.directExpenses.length ? h`<div class="line tot"><span>רווח אחרי הוצאות ישירות</span>${ils(sl.netProfit)}</div>` : ''}
       </div>
       <table class="t"><thead><tr><th>מועד</th><th>סכום</th><th>שולם</th><th>מצב</th></tr></thead><tbody>
         ${sl.installments.map(i => h`<tr><td>${dmy(i.due_date)}${i.is_down ? h`<div class="tiny muted">${sl.payMode === 'full' ? 'תשלום מלא' : 'מקדמה'}</div>` : ''}</td><td>${ils(i.amount)}</td><td>${ils(i.paid)}</td><td><span class="chip ${i.status}">${STATUS[i.status]}</span></td></tr>`)}
       </tbody></table>
       ${sl.returns.length ? h`<p class="small warn">${sl.returns.map(r => `החזרה ${dmy(r.date)}: ${r.qty} יח׳, זיכוי ${ilsT(r.credit)}${r.refund ? `, הוחזר ללקוח ${ilsT(r.refund)}` : ''} (${r.reason})`).join(' · ')}</p>` : ''}
-      ${wbtn(h`<div class="row" style="margin-top:8px">${sl.units ? h`<button class="btn sm sec" data-ed="${sl.id}">תיקון</button><button class="btn sm sec" data-sc="${sl.id}">לוח תשלומים</button><button class="btn sm sec" data-rt="${sl.id}">החזרה / ביטול</button>` : ''}</div>`)}
+      ${wbtn(h`<div class="row" style="margin-top:8px">${sl.units ? h`<button class="btn sm sec" data-ed="${sl.id}">תיקון</button><button class="btn sm sec" data-sc="${sl.id}">לוח תשלומים</button><button class="btn sm sec" data-rt="${sl.id}">החזרה / ביטול</button>` : ''}<button class="btn sm sec" data-xe="${sl.id}">＋ הוצאה לעסקה</button></div>`)}
     </div>`)}
     <div class="card"><h3>תקבולים</h3>${c.receipts.length ? h`<ul class="list">${c.receipts.map(r => h`<li><div class="main"><b class="${r.voided_at ? 'diff-from' : ''}">${dmy(r.date)} · ${ils(r.amount)} · ${r.method}</b>
       <span class="tiny muted">קיבל: ${r.receivedByName} · ${r.dest === 'held' ? 'הכסף אצל השותף' : 'בקופה'}${r.voided_at ? ` · בוטל: ${r.void_reason}` : ''}${r.allocations.length ? ' · כיסה: ' + r.allocations.map(a => `${dmy(a.due_date)} ${ilsT(a.amount)}`).join(', ') : ''}</span>
@@ -181,43 +190,171 @@ export async function customerView(main, id) {
     $$('[data-ed]', main).forEach(b => b.onclick = () => saleEditForm(sale(b.dataset.ed), reload));
     $$('[data-sc]', main).forEach(b => b.onclick = () => scheduleForm(sale(b.dataset.sc), reload));
     $$('[data-rt]', main).forEach(b => b.onclick = () => returnForm(sale(b.dataset.rt), reload));
+    $$('[data-xe]', main).forEach(b => b.onclick = () => { const x = sale(b.dataset.xe); expenseForm({ sale: { id: x.id, label: `${c.name} (${dmy(x.date)})` }, onDone: reload }); });
     $$('[data-vr]', main).forEach(b => b.onclick = () => voidForm({ title: 'ביטול תקבול', url: `/api/void/receipts/${b.dataset.vr}`, onDone: reload }));
   }
 }
 
 // ---------- מלאי ורכישות ----------
+const supCell = (x) => x.supplier ? h`<b>${x.supplier}</b>` : h`<span class="chip warn">ספק טרם שויך</span>`;
 export async function stockView(main) {
-  const [products, purchases] = await Promise.all([get('/api/products'), get('/api/purchases')]);
+  const [products, purchases, stockRows] = await Promise.all([get('/api/products'), get('/api/purchases'), get('/api/stock')]);
   const reload = () => stockView(main);
   main.innerHTML = h`<div class="row" style="margin-bottom:10px"><h1 class="grow">מלאי ורכישות</h1>${wbtn(h`<button class="btn sm" id="np">＋ רכישת מלאי</button>`)}</div>
-    ${products.map(p => h`<div class="card"><h3><span class="grow">${p.name}</span></h3>
+    <div class="chips-row">${wbtn(h`<button class="btn sm sec" id="tr">⇄ העברת מלאי</button><button class="btn sm sec" id="ls">פגום / חסר</button><button class="btn sm sec" id="ct">ספירת מלאי</button>`)}
+      <a class="btn sm sec" href="#/suppliers">ספקים</a><a class="btn sm sec" href="#/activity?view=stock">יומן תנועות</a></div>
+    ${products.map(p => { const st = stockRows.find(x => x.productId === p.id) || { byLoc: [] }; const rows = purchases.filter(x => x.product_id === p.id); return h`<div class="card"><h3><span class="grow">${p.name}</span></h3>
       <div class="tiles three">
-        <div class="tile"><span class="k">נקנו</span><span class="v">${n(p.bought)}</span></div><div class="tile"><span class="k">נמכרו</span><span class="v">${n(p.sold)}</span></div><div class="tile"><span class="k">במלאי</span><span class="v">${n(p.qty)}</span></div>
+        <div class="tile"><span class="k">נקנו</span><span class="v">${n(p.bought)}</span></div><div class="tile"><span class="k">נמכרו</span><span class="v">${n(p.sold)}</span></div>
+        <a class="tile" href="#/activity?view=stock&product=${p.id}"><span class="k">במלאי</span><span class="v">${n(p.qty)}</span>${p.adjusted ? h`<span class="s">כולל פחת/ספירה ${p.adjusted}</span>` : h`<span class="s">ליומן ›</span>`}</a>
         <div class="tile"><span class="k">עלות ממוצעת משוקללת</span><span class="v">${ils(Math.round(p.avgCost))}</span></div><div class="tile"><span class="k">שווי המלאי</span><span class="v">${ils(p.value)}</span></div>
         <div class="tile"><span class="k">צפי רווח גולמי</span><span class="v" id="fc${p.id}">${ils(p.forecast)}</span></div>
       </div>
+      <h3 style="margin:14px 0 6px">איפה המלאי</h3>
+      <table class="t"><tbody>${st.byLoc.map(l => h`<tr><td>${l.partnerId ? 'אצל ' : ''}<b>${l.name}</b></td><td class="num-c">${n(l.qty)} יח׳</td><td class="num-c">${ils(l.value)}</td>
+        <td style="text-align:left">${W() && l.qty > 0 ? h`<button class="btn ghost sm" data-tl="${l.locId}" data-tp="${p.id}">העברה</button>` : ''}</td></tr>`)}</tbody></table>
       <div class="row" style="margin-top:10px"><label class="f grow" style="margin:0"><span>מחיר מכירה מתוכנן ליחידה</span><input data-pp="${p.id}" inputmode="decimal" value="${p.plannedPrice / 100}" ${W() ? '' : raw('disabled')}></label>${wbtn(h`<button class="btn sm" data-sp="${p.id}" style="margin-top:20px">שמירה</button>`)}</div>
-      <div class="hint">התחזית מתעדכנת מיד: כמות שנותרה × (מחיר מתוכנן − עלות ממוצעת)</div></div>`)}
-    ${wbtn(h`<button class="btn ghost sm" id="nprod">＋ מוצר נוסף</button>`)}
-    <div class="card"><h3>רכישות</h3>${purchases.length ? h`<ul class="list">${purchases.map(x => h`<li><div class="main"><b class="${x.voided_at ? 'diff-from' : ''}">${dmy(x.date)} · ${x.qty} יח׳ × ${ils(x.unit_cost)}${x.extra_cost ? h` + ${ils(x.extra_cost)}` : ''} = ${ils(x.total)}</b>
-      <span class="tiny muted">${x.product} · ${x.funding.map(f => f.source === 'partner' ? `${f.partnerName} מכיסו ${ilsT(f.amount)}` : f.source === 'held' ? `מכספי עסק אצל ${f.partnerName} ${ilsT(f.amount)}` : `מהקופה ${ilsT(f.amount)}`).join(' · ')}${x.voided_at ? ' · בוטל: ' + x.void_reason : ''}</span></div>
-      ${!x.voided_at && W() ? h`<button class="btn ghost sm" data-vp="${x.id}">ביטול</button>` : ''}</li>`)}</ul>` : h`<p class="muted small">אין רכישות עדיין.</p>`}</div>`;
+      <div class="hint">התחזית מתעדכנת מיד: כמות שנותרה × (מחיר מתוכנן − עלות ממוצעת)</div>
+      <h3 style="margin:14px 0 6px">רכישות המוצר</h3>
+      ${rows.length ? h`<ul class="list">${rows.map(x => h`<li class="click" data-pu="${x.id}"><div class="main pur-row">
+        <span class="pid">#${x.id}</span><span class="${x.voided_at ? 'diff-from' : ''}">${supCell(x)}</span><span class="end"><b>${ils(x.total)}</b></span>
+        <div class="nums"><span>${dmy(x.date)}</span><span><b>${x.qty}</b> יח׳ × ${ils(x.unit_cost)}</span><span>נשארו <b>${x.left}</b></span>${x.supplierPay.open > 0 ? h`<span class="warn">לתשלום לספק ${ils(x.supplierPay.open)}</span>` : ''}${x.voided_at ? h`<span class="chip void">בוטלה</span>` : ''}</div></div>
+        ${!x.supplier && W() && !x.voided_at ? h`<button class="btn sm" data-as="${x.id}">שיוך ספק</button>` : h`<span class="muted">‹</span>`}</li>`)}</ul>` : h`<p class="muted small">אין רכישות עדיין.</p>`}
+    </div>`; })}
+    ${wbtn(h`<button class="btn ghost sm" id="nprod">＋ מוצר נוסף</button> <button class="btn ghost sm" id="nloc">＋ מחסן / מיקום</button>`)}`;
   $$('[data-pp]', main).forEach(inp => inp.oninput = () => { const p = products.find(x => x.id === Number(inp.dataset.pp)); $('#fc' + p.id, main).innerHTML = ils(Math.round(p.qty * (toAg(inp.value) - p.avgCost))); });
+  $$('[data-pu]', main).forEach(li => li.onclick = (e) => { if (e.target.closest('[data-as]')) return; location.hash = '#/purchase/' + li.dataset.pu; });
   if (W()) {
-    $('#np', main).onclick = () => purchaseForm({ onDone: reload });
+    $('#np', main).onclick = () => purchaseForm({ onDone: (o) => { location.hash = '#/purchase/' + o.id; } });
+    $('#tr', main).onclick = () => stockTransferForm({ onDone: reload });
+    $('#ls', main).onclick = () => lossForm({ onDone: reload });
+    $('#ct', main).onclick = () => countForm({ onDone: reload });
+    $$('[data-tl]', main).forEach(b => b.onclick = () => stockTransferForm({ productId: b.dataset.tp, fromLoc: b.dataset.tl, onDone: reload }));
+    $$('[data-as]', main).forEach(b => b.onclick = async (e) => { e.stopPropagation(); purchaseDetailsForm(await get('/api/purchases/' + b.dataset.as), reload); });
     $$('[data-sp]', main).forEach(b => b.onclick = async () => { try { await api('POST', '/api/products/' + b.dataset.sp, { plannedPrice: $(`[data-pp="${b.dataset.sp}"]`, main).value }); toast('נשמר'); reload(); } catch (e) { toast(e.message, true); } });
-    $$('[data-vp]', main).forEach(b => b.onclick = () => voidForm({ title: 'ביטול רכישה', url: `/api/purchases/${b.dataset.vp}/void`, onDone: reload }));
     $('#nprod', main).onclick = () => { const s = sheet('מוצר נוסף', h`${field('שם', raw('<input id="nm">'))}${field('מחיר מכירה מתוכנן', raw('<input id="pp" inputmode="decimal">'))}<button class="btn block" id="sv">שמירה</button>`); bindSubmit(s.el, '#sv', async (k) => { await api('POST', '/api/products', { name: $('#nm', s.el).value, plannedPrice: $('#pp', s.el).value }, { idem: k }); s.close(true); reload(); }); };
+    $('#nloc', main).onclick = () => { const s = sheet('מחסן או מיקום מלאי', h`<p class="small muted">לכל שותף יש מיקום משלו. כאן מוסיפים מחסן או מקום נוסף.</p>${field('שם המיקום', raw('<input id="nm" placeholder="מחסן">'))}<button class="btn block" id="sv">שמירה</button>`); bindSubmit(s.el, '#sv', async (k) => { await api('POST', '/api/locations', { name: $('#nm', s.el).value }, { idem: k }); s.close(true); reload(); }); };
   }
+}
+
+// ---------- כרטיס רכישה ----------
+const SUM_LABELS = [['received', 'התקבלו'], ['sold', 'נמכרו'], ['returnedFromCustomers', 'הוחזרו מלקוחות'], ['returnedToSupplier', 'הוחזרו לספק'], ['damaged', 'פגומים'], ['missing', 'חסרים'], ['countAdj', 'תיקון ספירה']];
+export async function purchaseView(main, id) {
+  const x = await get('/api/purchases/' + id);
+  const reload = () => purchaseView(main, id);
+  const sm = x.summary;
+  main.innerHTML = h`
+    <div class="row" style="margin-bottom:10px"><a class="btn ghost sm" href="#/stock">→ מלאי</a><h1 class="grow">רכישה ${x.id}</h1>${x.voided_at ? h`<span class="chip void">בוטלה</span>` : ''}</div>
+    <div class="card">
+      <div class="calc">
+        <div class="line"><span>ספק</span>${x.supplier ? h`<a href="${x.supplierLink}"><b>${x.supplier}</b></a>` : h`<span class="chip warn">ספק טרם שויך</span>`}</div>
+        <div class="line"><span>מוצר · תאריך</span><b>${x.product} · ${dmy(x.date)}</b></div>
+        <div class="line"><span>${x.qty} יח׳ × ${ils(x.unit_cost)}${x.extra_cost ? h` + נלוות ${ils(x.extra_cost)}` : ''}</span><b>${ils(x.total)}</b></div>
+        <div class="line"><span>מי ביצע את הרכישה</span><b>${x.buyer || '—'}</b></div>
+        <div class="line"><span>מי קיבל את הסחורה</span><b>${x.location || '—'}</b></div>
+        ${x.doc_no ? h`<div class="line"><span>אסמכתה</span><b>${x.doc_no}</b></div>` : ''}
+        ${x.note ? h`<div class="line small"><span>הערה</span><span>${x.note}</span></div>` : ''}
+        ${x.attachment ? h`<div class="line"><span>מסמך</span><a href="/api/files/${x.attachment}" target="_blank">צילום המסמך</a></div>` : ''}
+      </div>
+      <h3>מי מימן</h3>
+      <div class="calc">${x.funding.map(f => h`<div class="line"><span>${f.label}</span>${ils(f.amount)}</div>`)}
+        ${x.supplierPay.due ? h`<div class="line small"><span>לספק: שולם ${ilsT(x.supplierPay.paid)}${x.supplierPay.returned ? ` · זיכוי החזרה ${ilsT(x.supplierPay.returned)}` : ''}</span><b class="${x.supplierPay.open > 0 ? 'warn' : 'good'}">נשאר ${ils(x.supplierPay.open)}</b></div>` : ''}</div>
+      ${wbtn(h`<div class="row">${!x.voided_at ? h`<button class="btn sm sec" id="ed">${x.supplier ? 'תיקון פרטים' : 'שיוך ספק'}</button>` : ''}
+        ${sm.left > 0 && !x.voided_at ? h`<button class="btn sm sec" id="mv">⇄ העברה</button>` : ''}
+        ${sm.left > 0 && x.supplier && !x.voided_at ? h`<button class="btn sm sec" id="rs">החזרה לספק</button>` : ''}
+        ${!x.voided_at ? h`<button class="btn sm ghost" id="vd">ביטול רכישה</button>` : ''}</div>`)}
+    </div>
+    <div class="sec-title">מה קרה ליחידות</div>
+    <div class="tiles three">${SUM_LABELS.filter(([k]) => k === 'received' || k === 'sold' || sm[k]).map(([k, l]) => h`<div class="tile"><span class="k">${l}</span><span class="v">${n(sm[k])}</span></div>`)}
+      <div class="tile hero-s"><span class="k">נשארו</span><span class="v">${n(sm.left)}</span><span class="s">${ilsT(x.leftValue)} לפי עלות ממוצעת</span></div></div>
+    <div class="card" style="margin-top:12px"><h3>איפה נשארו היחידות</h3>
+      ${x.byLoc.length ? h`<table class="t"><tbody>${x.byLoc.map(l => h`<tr><td><b>${l.name}</b></td><td class="num-c">${n(l.qty)} יח׳</td></tr>`)}</tbody></table>` : h`<p class="muted small">לא נשארו יחידות מהרכישה הזו.</p>`}</div>
+    <div class="card"><h3>תנועות לפי סדר הזמן</h3><ul class="list tl">${x.timeline.map(t => h`<li><div class="main">
+      <span class="tl-k">${dmy(t.date)} · ${t.kind}</span><span class="${t.voided ? 'diff-from' : ''}">${segs(t.segs)}</span>
+      <span class="tiny muted">${t.by || ''}${t.at ? ' · ' + dt(t.at) : ''}${t.note && !t.reversal ? ' · ' + t.note : ''}</span>${t.reason ? h`<span class="tiny warn">סיבה: ${t.reason}</span>` : ''}</div>
+      ${t.voidable && W() ? h`<button class="btn ghost sm" data-vo="${t.opId}">ביטול</button>` : ''}</li>`)}</ul></div>
+    ${x.history.length > 1 ? h`<div class="card"><h3>היסטוריית תיקונים</h3><ul class="list">${x.history.slice(1).map(a => h`<li><div class="main"><b>${a.action}</b><span class="tiny muted">${a.by} · ${dt(a.at)}</span>
+      ${(a.after?.changes || []).map(z => h`<span class="tiny" style="display:block">${z.label}: <span class="diff-from">${z.from}</span> ← <span class="diff-to">${z.to}</span></span>`)}
+      ${a.after && !a.after.changes ? h`<span class="tiny" style="display:block">${Object.entries(a.after).map(([k2, v2]) => `${k2}: ${typeof v2 === 'object' ? JSON.stringify(v2) : v2}`).join(' · ')}</span>` : ''}</div></li>`)}</ul></div>` : ''}`;
+  $$('[data-vo]', main).forEach(b => b.onclick = () => voidForm({ title: 'ביטול תנועת מלאי', url: `/api/stock/ops/${b.dataset.vo}/void`, onDone: reload }));
+  if (!W() || x.voided_at) return;
+  $('#ed', main).onclick = () => purchaseDetailsForm(x, reload);
+  if ($('#mv', main)) $('#mv', main).onclick = () => stockTransferForm({ productId: x.product_id, fromLoc: x.byLoc[0]?.locId, onDone: reload });
+  if ($('#rs', main)) $('#rs', main).onclick = () => supplierReturnForm(x, reload);
+  $('#vd', main).onclick = () => {
+    if (x.dependents.length) {
+      sheet(`אי אפשר לבטל את רכישה ${x.id}`, h`<p class="small">יש ${x.dependents.length} תנועות שתלויות ברכישה הזו. כדי לבטל אותה יש לבטל אותן קודם, או לרשום החזרה לספק או תיקון ספירה:</p>
+        <ul class="list">${x.dependents.map(d => h`<li><div class="main"><b>${dmy(d.date)} · ${d.kind}</b><span class="tiny">${d.text}</span></div></li>`)}</ul>`);
+      return;
+    }
+    voidForm({ title: `ביטול רכישה ${x.id}`, url: `/api/purchases/${x.id}/void`, onDone: reload });
+  };
+}
+
+// ---------- ספקים ----------
+export async function suppliersView(main) {
+  main.innerHTML = h`<div class="row" style="margin-bottom:10px"><a class="btn ghost sm" href="#/stock">→ מלאי</a><h1 class="grow">ספקים</h1>${wbtn(h`<button class="btn sm" id="ns">＋ ספק</button>`)}</div>
+    <div class="search"><input id="q" placeholder="חיפוש לפי שם או טלפון"></div><div class="card" id="sl"><p class="muted">טוען…</p></div>`;
+  const load = async () => {
+    const rows = await get('/api/suppliers?q=' + encodeURIComponent($('#q', main).value));
+    $('#sl', main).innerHTML = rows.length ? h`<ul class="list">${rows.map(x => h`<li class="click" data-s="${x.id}"><div class="main cust-row"><b>${x.name}</b>
+      <span class="end">${x.balance > 0 ? h`<b class="warn">לתשלום ${ils(x.balance)}</b>` : x.balance < 0 ? h`<span class="chip paid">זיכוי ${ils(-x.balance)}</span>` : h`<span class="chip paid">אין יתרה</span>`}</span>
+      <div class="nums"><span class="num">${x.phone || ''}</span><span>רכישות <b>${x.purchases}</b></span><span>סה״כ <b>${ils(x.bought)}</b></span></div></div></li>`)}</ul>` : h`<p class="muted">אין ספקים.</p>`;
+    $$('[data-s]', main).forEach(li => li.onclick = () => { location.hash = '#/supplier/' + li.dataset.s; });
+  };
+  let t; $('#q', main).oninput = () => { clearTimeout(t); t = setTimeout(load, 200); };
+  if (W()) $('#ns', main).onclick = () => supplierForm(null, (o) => { location.hash = '#/supplier/' + o.id; });
+  load();
+}
+export async function supplierView(main, id) {
+  const x = await get('/api/suppliers/' + id);
+  const reload = () => supplierView(main, id);
+  main.innerHTML = h`
+    <div class="row" style="margin-bottom:10px"><a class="btn ghost sm" href="#/suppliers">→ ספקים</a><h1 class="grow">${x.name}</h1>${wbtn(h`<button class="btn ghost sm" id="ed">עריכה</button>`)}</div>
+    ${x.phone ? h`<p><a href="tel:${x.phone}" class="num">${x.phone}</a></p>` : ''}
+    <div class="tiles" style="margin-bottom:12px">
+      <div class="tile"><span class="k">רכישות</span><span class="v">${n(x.purchases)}</span><span class="s">${ilsT(x.bought)}</span></div>
+      <div class="tile ${x.balance > 0 ? 'warn' : ''}"><span class="k">יתרה פתוחה לספק</span><span class="v">${ils(Math.max(x.balance, 0))}</span>${x.balance < 0 ? h`<span class="s">הספק חייב לנו ${ilsT(-x.balance)} (זיכוי)</span>` : ''}</div>
+    </div>
+    ${wbtn(x.openDue > 0 ? h`<button class="btn block" id="pay" style="margin-bottom:12px">תשלום לספק</button>` : '')}
+    <div class="card"><h3>רכישות</h3>${x.purchasesList.length ? h`<ul class="list">${x.purchasesList.map(p => h`<li class="click" data-go="#/purchase/${p.id}"><div class="main"><b class="${p.voided ? 'diff-from' : ''}">רכישה ${p.id} · ${dmy(p.date)} · ${p.qty} יח׳ · ${ils(p.total)}</b>
+      <span class="tiny muted">${p.product}${p.docNo ? ' · ' + p.docNo : ''}${p.due ? ` · לספק: ${ilsT(p.due)}, שולם ${ilsT(p.paid)}${p.returned ? `, זיכוי ${ilsT(p.returned)}` : ''}` : ' · שולם במלואו ברכישה'}</span></div>
+      ${p.open > 0 ? h`<b class="warn">${ils(p.open)}</b>` : h`<span class="muted">‹</span>`}</li>`)}</ul>` : h`<p class="muted small">אין רכישות.</p>`}</div>
+    <div class="card"><h3>תשלומים</h3>${x.payments.length ? h`<ul class="list">${x.payments.map(p => h`<li><div class="main"><b class="${p.voided_at ? 'diff-from' : ''}">${dmy(p.date)} · ${ils(p.amount)} · ${p.sourceName}</b>
+      <span class="tiny muted">${p.method || ''}${p.allocations.length ? ' · שויך ל: ' + p.allocations.map(a => `רכישה ${a.purchaseId} ${ilsT(a.amount)}`).join(', ') : ''}${p.voided_at ? ' · בוטל: ' + p.void_reason : ''}</span></div>
+      ${!p.voided_at && W() ? h`<button class="btn ghost sm" data-vp="${p.id}">ביטול</button>` : ''}</li>`)}</ul>` : h`<p class="muted small">אין תשלומים.</p>`}</div>
+    <div class="card"><h3>החזרות לספק</h3>${x.returns.length ? h`<ul class="list">${x.returns.map(r => h`<li class="click" data-go="#/purchase/${r.purchase_id}"><div class="main"><b>${dmy(r.date)} · ${r.qty} יח׳ · זיכוי ${ils(r.credit)}</b>
+      <span class="tiny muted">רכישה ${r.purchase_id} · מ${r.fromName} · ${r.reason}</span></div></li>`)}</ul>` : h`<p class="muted small">אין החזרות.</p>`}</div>`;
+  $$('[data-go]', main).forEach(li => li.onclick = () => { location.hash = li.dataset.go; });
+  if (!W()) return;
+  $('#ed', main).onclick = () => supplierForm(x, reload);
+  if ($('#pay', main)) $('#pay', main).onclick = () => supplierPaymentForm(x, reload);
+  $$('[data-vp]', main).forEach(b => b.onclick = () => voidForm({ title: 'ביטול תשלום לספק', url: `/api/void/supplier_payments/${b.dataset.vp}`, onDone: reload }));
 }
 
 // ---------- שותפים ----------
 export async function partnersView(main) {
-  const [parts, invs, pays] = await Promise.all([get('/api/partners'), get('/api/investments'), get('/api/payouts')]);
+  const [full, invs, pays] = await Promise.all([get('/api/partners/full'), get('/api/investments'), get('/api/payouts')]);
+  const parts = full.partners, settlement = full.settlement;
   const reload = () => partnersView(main);
   const line = (label, v, key, cls = '') => h`<div class="line ${cls}" data-drill="${key}" style="cursor:pointer"><span>${label}</span>${ils(v)}</div>`;
   main.innerHTML = h`<div class="row" style="margin-bottom:10px"><h1 class="grow">שותפים</h1>${wbtn(h`<button class="btn sm" id="ni">＋ השקעה</button>`)}</div>
+    <div class="card settle"><h3>מי צריך להעביר למי</h3>
+      ${settlement.length ? h`<ul class="list">${settlement.map((x, i) => h`<li><div class="main"><b>${x.text}</b><span class="tiny muted">${x.why}</span>
+        <div class="row" style="margin-top:6px">${wbtn(h`<button class="btn sm" data-st="${i}">רישום ההעברה</button>${x.alt ? h`<button class="btn sm sec" data-sa="${i}">או: החזר השקעה ל${x.alt.toName}</button>` : ''}`)}
+        <button class="btn ghost sm" data-drill="settle:${x.from ?? x.to}">פירוט התנועות</button></div></div></li>`)}</ul>`
+        : h`<p class="small good">אין כרגע העברות פתוחות בין השותפים לבין העסק.</p>`}
+      ${full.unallocated ? h`<p class="tiny muted">רווח שטרם חולק בסגירה: ${ilsT(full.unallocated)}. החלק של כל שותף מוצג בכרטיס שלו לפי האחוזים.</p>` : ''}</div>
     ${parts.map(p => h`<div class="card"><h2><span class="grow">${p.name}</span><span class="chip">${p.investPct}% מההשקעה</span><span class="chip planned">${p.profitPct}% מהרווח</span></h2>
+      <div class="calc">
+        <div class="line" style="cursor:pointer" data-go="#/activity?view=stock&partner=${p.id}"><span>מלאי שבידיו (${n(p.stockUnits)} יח׳)</span>${ils(p.stockValue)}</div>
+        ${line('שילם מכיסו עבור העסק', p.paidForBusiness, 'paid_business:' + p.id)}
+        <div class="line small muted"><span>מתוכו: מלאי ${ilsT(p.paidForStock)} · הוצאות ${ilsT(p.pocketExpenses)}</span></div>
+        ${line('כספי לקוחות שקיבל', p.receivedFromCustomers, 'received:' + p.id)}
+        ${line('העביר לקופה', -p.transferredToCash, 'transferred:' + p.id)}
+        ${line('החזרים ותשלומים שקיבל מהעסק', p.refundsReceived, 'refunds:' + p.id)}
+        <div class="line small muted"><span>חלקו ברווח שטרם חולק (${p.profitPct}%)</span>${ils(p.profitShare)}</div>
+      </div>
       <div class="calc">
         ${line('השקעות', p.invested, 'invested:' + p.id)}${line('החזרי השקעה', -p.returned, 'returned:' + p.id)}
         <div class="line tot"><span>הון בעסק</span>${ils(p.capital)}</div>
@@ -244,6 +381,7 @@ export async function partnersView(main) {
     <div class="card"><h3>תשלומים לשותפים</h3>${pays.length ? h`<ul class="list">${pays.map(x => h`<li><div class="main"><b class="${x.voided_at ? 'diff-from' : ''}">${dmy(x.date)} · ${x.kindName} · ${x.partnerName} · ${ils(x.amount)}</b><span class="tiny muted">מ${x.sourceName}${x.voided_at ? ' · בוטל: ' + x.void_reason : ''}</span></div>
       ${!x.voided_at && W() ? h`<button class="btn ghost sm" data-vy="${x.id}">ביטול</button>` : ''}</li>`)}</ul>` : h`<p class="muted small">אין.</p>`}</div>`;
   $$('[data-drill]', main).forEach(b => b.onclick = () => drill(b.dataset.drill));
+  $$('[data-go]', main).forEach(b => b.onclick = () => { location.hash = b.dataset.go; });
   const psum = () => { const t = $$('[data-pct]', main).reduce((a, i) => a + Number(i.value || 0), 0); const el = $('#psum', main); el.textContent = Math.round(t * 100) / 100 + '%'; el.classList.toggle('badsum', Math.abs(t - 100) > 1e-9); };
   $$('[data-pct]', main).forEach(i => i.oninput = psum); psum();
   if (W()) {
@@ -251,6 +389,11 @@ export async function partnersView(main) {
     $('#spct', main).onclick = async () => { try { await api('POST', '/api/partners/pcts', { pcts: Object.fromEntries($$('[data-pct]', main).map(i => [i.dataset.pct, i.value])) }); toast('האחוזים נשמרו'); reload(); } catch (e) { toast(e.message, true); } };
     $$('[data-pay]', main).forEach(b => b.onclick = () => payoutForm({ kind: b.dataset.pay, partnerId: b.dataset.p, amount: Number(b.dataset.a) || undefined, onDone: reload }));
     $$('[data-tr]', main).forEach(b => b.onclick = () => transferForm({ partnerId: b.dataset.tr, max: Number(b.dataset.a), onDone: reload }));
+    $$('[data-st]', main).forEach(b => b.onclick = () => { const x = settlement[Number(b.dataset.st)];
+      if (x.to == null) transferForm({ partnerId: x.from, max: x.amount, onDone: reload });
+      else payoutForm({ kind: x.kind, partnerId: x.to, amount: x.amount, source: x.from == null ? 'cash' : `held:${x.from}`, note: x.from == null ? '' : `העברה מ${x.fromName} ל${x.toName}`, onDone: reload }); });
+    $$('[data-sa]', main).forEach(b => b.onclick = () => { const x = settlement[Number(b.dataset.sa)];
+      payoutForm({ kind: 'capital_return', partnerId: x.alt.to, amount: x.alt.max, source: `held:${x.from}`, note: `החזר השקעה ל${x.alt.toName} מכספי העסק שאצל ${x.fromName}`, onDone: reload }); });
     $$('[data-ei]', main).forEach(b => b.onclick = () => investmentForm({ edit: invs.find(i => i.id === Number(b.dataset.ei)), onDone: reload }));
     $$('[data-vi]', main).forEach(b => b.onclick = () => voidForm({ title: 'ביטול השקעה', url: `/api/void/investments/${b.dataset.vi}`, onDone: reload }));
     $$('[data-vy]', main).forEach(b => b.onclick = () => voidForm({ title: 'ביטול תשלום לשותף', url: `/api/void/payouts/${b.dataset.vy}`, onDone: reload }));

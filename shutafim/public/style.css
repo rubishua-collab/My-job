@@ -138,3 +138,32 @@ ol.steps-ios { padding-inline-start: 20px; margin: 6px 0; } ol.steps-ios li { ma
 .pct-sum { font-weight: 800; } .pct-sum.badsum { color: var(--bad); }
 .thumb { max-width: 100%; border-radius: 10px; margin-top: 6px; }
 @media (min-width: 700px) { .tiles { grid-template-columns: repeat(4, minmax(0,1fr)); } .tile.hero { grid-column: span 2; } }
+
+/* ---------- רכישות, ספקים ומלאי לפי מיקום ---------- */
+label.f.req > span { color: var(--ink); }
+.picked { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--brand-soft); border: 1px solid #cfe3d5; border-radius: 10px; padding: 8px 10px; }
+.pick-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.pick-list button { text-align: start; font: inherit; background: #faf9f6; border: 1px solid var(--line); border-radius: 10px; padding: 10px 11px; color: var(--ink); cursor: pointer; min-height: 44px; }
+.pick-list button:active { background: var(--brand-soft); }
+.pick-list button.add { background: var(--brand-soft); border-color: #cfe3d5; color: var(--brand); }
+.lots { background: #faf9f6; border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin: 6px 0 12px; }
+.lots .t td { padding: 6px 4px; }
+.fund-row { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; background: #faf9f6; }
+.chips-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.pur-row { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; align-items: baseline; }
+.pur-row .pid { color: var(--muted); font-size: .8rem; font-weight: 700; }
+.pur-row .nums { grid-column: 1 / -1; display: flex; gap: 10px; flex-wrap: wrap; font-size: .8rem; color: var(--muted); }
+.pur-row .nums b { color: var(--ink); }
+.src-list { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
+.chip.src { background: var(--info-soft); color: var(--info); text-decoration: none; padding: 4px 10px; }
+.tl-k { display: block; font-size: .74rem; font-weight: 700; color: var(--muted); }
+.list.tl li { align-items: flex-start; }
+.list.tl a, .list a { font-weight: 700; }
+.tiles.three .tile.hero-s { background: var(--brand-soft); border-color: #cfe3d5; }
+.card.settle { border-inline-start: 4px solid var(--accent); }
+details.filt summary { font-weight: 700; cursor: pointer; padding: 2px 0; }
+details.filt[open] summary { margin-bottom: 10px; }
+#vw { margin-bottom: 10px; display: flex; } #vw button { flex: 1; }
+.num-c { text-align: end; white-space: nowrap; }
+a.tile { text-decoration: none; }
+.list.tl .main > .tiny, .list .main > .tl-k + span + .tiny { display: block; margin-top: 2px; }

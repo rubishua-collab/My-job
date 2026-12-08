@@ -121,3 +121,6 @@ export async function uploadFrom(root, id) {
   $('#' + id + '-st', root).textContent = 'צורף ✓';
   return out.id;
 }
+
+// תיאור תנועה מהשרת: קטעי טקסט, חלקם קישורים לכרטיס (לקוח, ספק, רכישה)
+export const segs = (arr = []) => raw(arr.map(s => s.href && /^#\/[\w/?=&.-]*$/.test(s.href) ? `<a href="${esc(s.href)}">${esc(s.t)}</a>` : esc(s.t)).join(''));

@@ -14,6 +14,7 @@ import { registerReports } from './reports.js';
 import { registerClosings } from './closings.js';
 import { registerFiles } from './files.js';
 import { registerBackup } from './backup.js';
+import { makeStock, registerStock, migrateLots } from './stock.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -29,15 +30,19 @@ export function createApp({ dataDir = process.env.DATA_DIR || path.join(here, '.
   const db = openDb(path.join(dataDir, 'shutafim.sqlite'));
   const ledger = makeLedger(db);
   const core = makeCore({ db, publicDir: path.join(here, '..', 'public') });
-  const app = { db, ledger, dataDir, fileKey: loadKey(dataDir), ...core };
+  const app = { db, ledger, dataDir, fileKey: loadKey(dataDir), stock: makeStock(db), ...core };
   app.notifyOwner = () => {};
   registerNotify(app);
   registerAuth(app);
   registerBusiness(app);
   registerReports(app);
+  registerStock(app);
   registerClosings(app);
   registerFiles(app);
   registerBackup(app);
+  // רכישות ומכירות שנרשמו לפני השדרוג: שיוך היחידות לרכישת המקור (פעם אחת)
+  app.migrateLots = () => migrateLots(app);
+  try { const m = app.migrateLots(); if (m && m.legacyLoc) console.log('הסבת מלאי קודם:', JSON.stringify(m)); } catch (e) { console.error('הסבת המלאי נכשלה', e); }
   app.r.get('/api/health', () => ({ ok: true }), { public: true });
   // ניקוי מפתחות חד-פעמיים ישנים וחיבורים שפג תוקפם
   setInterval(() => { db.prepare('DELETE FROM idem WHERE at<?').run(Date.now() - 7 * 864e5); db.prepare('DELETE FROM sessions WHERE last_at<?').run(Date.now() - 14 * 864e5); }, 3600e3).unref();
