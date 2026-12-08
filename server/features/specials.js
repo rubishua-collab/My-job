@@ -53,16 +53,16 @@ export async function register(ctx) {
       const prev = pub(date), old = getDoc('specials', docId(date)), od = old && !old.deleted ? old.data : null;
       if (edit) {
         // אין עדיין רשימה לתאריך (או שנוקתה) — שורות שנוספו ידנית יוצרות אותה
-        if (!od) { putDoc('specials', docId(date), { date, file: '', at: now(), by: user.name || '', splitId: body.splitId || null, cols: null, rows, editedAt: now(), editedBy: user.name || '' }, { user, action: 'גביות מיוחדות — שורות ידניות', note: `${date} · ${rows.length} רשומות` }); return pub(date); }
+        if (!od) { putDoc('specials', docId(date), { date, file: '', at: now(), by: user.name || '', splitId: body.splitId || null, cols: null, rows, editedAt: now(), editedBy: user.name || '' }, { user, action: 'גביות מיוחדות — שורות ידניות', note: `${date} · ${rows.length} רשומות` }); return (ctx.spSync && ctx.spSync(date, user), pub(date)); }
         if (body.baseVersion != null && +body.baseVersion !== old.version) throw Object.assign(err(409, 'הרשימה עודכנה בינתיים במקום אחר (למשל הועלה קובץ חדש). רענן את הדף ונסה שוב.'), { extra: { current: prev } });
         putDoc('specials', docId(date), { ...od, rows, editedAt: now(), editedBy: user.name || '' }, { user, action: 'עריכת גביות מיוחדות', note: `${date} · ${rows.length} רשומות` });
-        return pub(date);
+        return (ctx.spSync && ctx.spSync(date, user), pub(date));
       }
       if (!rows.length) throw err(400, 'לא נמצאו בקובץ שמות לקוחות. בדוק שבחרת את עמודת השם.');
       putDoc('specials', docId(date), { date, file: String(body.file || '').slice(0, 200), at: now(), by: user.name || '', splitId: body.splitId || null, cols: body.cols || null, rows },
         { user, action: prev.file ? 'החלפת קובץ גביות מיוחדות' : 'קובץ גביות מיוחדות', note: `${date} · ${rows.length} רשומות` });
       if (prev.file) logAudit({ user, action: 'החלפת קובץ גביות מיוחדות', col: 'specials', doc_id: docId(date), before: { file: prev.file, count: prev.count, total: prev.total } });
-      return pub(date);
+      return (ctx.spSync && ctx.spSync(date, user), pub(date));
     });
   });
 }

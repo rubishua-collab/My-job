@@ -48,7 +48,9 @@ r.get('/api/me', (req, res, { user }) => ({ user, can: { finance: can.finance(us
 // ---- חשבונות ----
 r.get('/api/accounts', (req, res, { user, q }) => listAccounts(user, q.get('kind')));
 r.get('/api/accounts/:id', (req, res, { user, params }) => {
-  const d = getDoc('accounts', params.id); if (!d || d.deleted) throw err(404, 'החשבון לא נמצא');
+  let d = getDoc('accounts', params.id); if (!d || d.deleted) throw err(404, 'החשבון לא נמצא');
+  // איסוף יום: ״גבייה מיוחדת״ מהפיצול של אותו תאריך (גם לחובות שנשמרו לפני התיקון) — server/features/sp-work.js
+  if (d.data.kind === 'work' && featureCtx.spSync && featureCtx.spSync(d.data.date)) d = getDoc('accounts', params.id);
   const a = filterForUser(user, { id: d.id, ...d.data }); if (!a) throw err(403, 'אין לך הרשאה לחשבון הזה');
   const extra = {};
   if (a.kind === 'morning') { const p = prevMorning(listDocs('accounts').map(x => ({ id: x.id, ...x.data })), a.date, a.id); extra.prev = p; }
@@ -177,7 +179,7 @@ r.post('/api/accounts/:id/part', (req, res, { user, params, body }) => {
     if (!(x > 0)) throw err(400, 'הזן סכום גדול מ-0');
     const clean = (v) => { const c = cleanColl(v); if (!c || c === 'לשנות' || c === 'ללא גובה') throw err(400, 'בחר גובה מהרשימה'); return c; };
     const t = now(), dg = e.dg || ('d' + newId()), dgA = e.dgA != null ? e.dgA : open;
-    const base = { n: e.n, ...(e.p ? { p: e.p } : {}), ...(e.t ? { t: e.t } : {}), ...(e.h ? { h: e.h } : {}), ...(e.sid ? { sid: e.sid, spl: e.spl } : {}), ...(e.pg ? { pg: e.pg, pp: e.pp } : {}), ...(Array.isArray(e.sn) ? { sn: e.sn } : {}), dg, dgA };
+    const base = { n: e.n, ...(e.p ? { p: e.p } : {}), ...(e.t ? { t: e.t } : {}), ...(e.h ? { h: e.h } : {}), ...(e.sid ? { sid: e.sid, spl: e.spl } : {}), ...(e.pg ? { pg: e.pg, pp: e.pp } : {}), ...(Array.isArray(e.sn) ? { sn: e.sn } : {}), ...(e.sp ? { sp: 1, spk: e.spk || e._k } : {}), dg, dgA }; // גבייה מיוחדת: החלק החדש נשאר במקטע של אותו לקוח
     let note, added = null;
     if (body.op === 'pay') {
       if (x > open) throw err(400, `הסכום גבוה מהיתרה הפתוחה (${open.toLocaleString('he-IL')} ₪)`);

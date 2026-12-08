@@ -34,7 +34,7 @@ export async function register(ctx) {
         const snapId = snap(user, d, scope, 'עותק לפני ניקוי דף');
         const act = 'ניקוי דף — ' + SCOPES[scope];
         const acc = scope !== 'special' ? clearDaily(user, d, act) : d;
-        if (scope !== 'daily') clearSpecial(user, d.data.date, act);
+        if (scope !== 'daily') { clearSpecial(user, d.data.date, act); if (ctx.spSync) ctx.spSync(d.data.date, user); } // ״גבייה מיוחדת״ באיסוף היום מתעדכנת
         return { ok: true, snapId, version: acc.version };
       });
     });
@@ -68,6 +68,7 @@ export async function register(ctx) {
         if (scope !== 'daily') {
           if (S.specials) { const cur = spOf(d.data.date); putDoc('specials', 'sp-' + d.data.date, { ...S.specials, restoredAt: now() }, { user, baseVersion: cur ? cur.version : undefined, action: 'שחזור מעותק — ' + SCOPES.special }); }
           else clearSpecial(user, d.data.date, 'שחזור מעותק — ' + SCOPES.special);
+          if (ctx.spSync) ctx.spSync(d.data.date, user);
         }
         return { ok: true, snapId, version: acc.version };
       });

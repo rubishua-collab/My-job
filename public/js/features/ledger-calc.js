@@ -117,7 +117,8 @@ function lgStCode(k,e){
 function lgMkRec(e,ref,src){
   const k=src.k, rc=cleanColl(e.c), st=lgStCode(k,e);
   const got=k==='c'?num(e.a):((st==='full'||st==='part')?(lgHasV(e.ga)?num(e.ga):num(e.a)):0);
-  const due=k==='c'?(lgHasV(e.due)?num(e.due):num(e.a)):num(e.a), by=lgByNorm(e.by,rc);
+  // גבייה מיוחדת (e.sp): רק מה שנגבה בפועל נספר — יתרת החוב המיוחד לא נכנסת ל״צפוי״ של הגובה
+  const due=k==='c'?(lgHasV(e.due)?num(e.due):num(e.a)):(e.sp?got:num(e.a)), by=lgByNorm(e.by,rc);
   return {id:'r'+(++LG.seq),kind:'rec',refs:[ref],srcs:[k],date:src.date,dates:[src.date],draft:src.draft,
     n:String(e.n||'').trim()||'(ללא שם)',rc,rck:collKey(rc),by,byk:lgByKey(by),t:lgT(e.t),st,got:r2(got),due:r2(due),hasDue:k==='c'&&lgHasV(e.due),
     p:cleanPh(e.p),pmt:String(e.pmt||''),nt:String(e.nt||''),lk:String(e.lk||''),pp:e.pp||'',ord:ref.i};
@@ -364,10 +365,11 @@ export function buildLedger(accounts, transfers) {
   return lgLedger();
 }
 // רשימת הנמענים להודעות הבוקר ליום מסוים, בדיוק כמו mbRecipients (app.html 9635). split = {date,records,xstash}, work = {date,entries}
+// ״גבייה מיוחדת״ (e.sp) — לא נכללת בנמעני הודעות הבוקר (החובות האלה לא נשלחים ללקוח אוטומטית)
 export function morningRecipients({ date, split, work }) {
   TODAY = date;
   S.sp = { records: (split && split.records) || [], xstash: (split && split.xstash) || [], date: (split && split.date) || '' };
-  S.w = { entries: (work && work.entries) || [], expenses: (work && work.expenses) || [], date: (work && work.date) || '', editId: null };
+  S.w = { entries: ((work && work.entries) || []).filter(e => !(e && e.sp)), expenses: (work && work.expenses) || [], date: (work && work.date) || '', editId: null };
   try { return mbRecipients(); } finally { TODAY = ''; S.sp = { records: [], xstash: [], date: '' }; S.w = { entries: [], expenses: [], editId: null, date: '', stale: false }; }
 }
 // בחירת קובץ הפיצול והרשימה של היום (במקום הטאב הפתוח במקור): הפיצול השמור של היום (האחרון), ושורות שהועברו לאיסוף (xstash)

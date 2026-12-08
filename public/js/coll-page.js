@@ -78,11 +78,35 @@ function sorted() {
   return S.es.slice().sort((x, y) => { const a = x.t ? timeMin(x.t) : 1e9, b = y.t ? timeMin(y.t) : 1e9; return a - b || (S.order.get(x._k) - S.order.get(y._k)); });
 }
 function totals() {
-  const exp = r2(S.es.reduce((s, e) => s + num(e.a), 0)), got = r2(S.es.reduce((s, e) => s + (e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0), 0));
+  // ״גבייה מיוחדת״ (sp): לא נכנסת ל״סה״כ לגבייה״ / ״נשאר״ / מספר הלקוחות — רק מה שנאסף בפועל נוסף ל״נאסף״ ולנטו
+  const R = S.es.filter(e => !e.sp);
+  const exp = r2(R.reduce((s, e) => s + num(e.a), 0)), got = r2(S.es.reduce((s, e) => s + (e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0), 0));
   const xp = r2(S.x.reduce((s, x) => s + num(x.a), 0));
   // נטו למסירה = מה שנאסף בפועל (כולל גביות חלקיות) פחות ההוצאות של הגובה באותו יום. ״נשאר״ = מה שהלקוחות עוד צריכים לשלם
-  const left = r2(S.es.reduce((s, e) => s + Math.max(0, num(e.a) - gotOf(e)), 0)); // לפי כל לקוח — תשלום עודף לא מקטין את מה שנשאר אצל אחרים
-  return { exp, got, left, xp, net: r2(got - xp), n: S.es.length, nGot: S.es.filter(e => e.s === GOT).length };
+  const left = r2(R.reduce((s, e) => s + Math.max(0, num(e.a) - gotOf(e)), 0)); // לפי כל לקוח — תשלום עודף לא מקטין את מה שנשאר אצל אחרים
+  return { exp, got, left, xp, net: r2(got - xp), n: R.length, nGot: R.filter(e => e.s === GOT).length };
+}
+// ״גבייה מיוחדת״: שורה לכל לקוח (השורה מהרשימה + תשלומים חלקיים שנרשמו עליה — spk), עם לגבייה / נאסף / יתרה ופירוט החובות
+function spGroups(list) {
+  const G = new Map();
+  for (const e of list) { if (!e.sp) continue; const id = e.spk || e._k; if (!G.has(id)) G.set(id, { id, all: [] }); const g = G.get(id); if (!e.spk || e._k === id) g.all.unshift(e); else g.all.push(e); }
+  return [...G.values()].map(g => { const m = g.all[0]; return { ...g, m, c: cleanColl(m.c), n: m.n || '', spd: m.spd || [], due: r2(g.all.reduce((t, o) => t + (o.pay ? gotOf(o) : num(o.a)), 0)), got: r2(g.all.reduce((t, o) => t + gotOf(o), 0)), left: r2(g.all.filter(o => !o.pay).reduce((t, o) => t + Math.max(0, num(o.a) - gotOf(o)), 0)) }; })
+    .sort((p, q) => p.n.localeCompare(q.n, 'he'));
+}
+function spCustHTML(g) {
+  const det = g.spd.length ? `<details class="cp-spdet"><summary>פירוט החובות (${g.spd.length})</summary>${g.spd.map(x => `<div>${esc(x.n)} · ${x.a == null ? 'לא צוין' : fmt(x.a) + ' ₪'}${x.note ? ` · <span class="small">${esc(x.note)}</span>` : ''}</div>`).join('')}</details>` : '';
+  const pays = g.all.filter(o => o.pay);
+  return `<div class="cp-spc" data-spg="${esc(g.id)}"><div class="cp-sph"><b>${esc(g.n)}</b>${g.spd.length > 1 ? ` <span class="pill acc">${g.spd.length} חובות</span>` : ''}<span class="cp-spa">לגבייה <b class="num" data-sp-due>${fmt(g.due)} ₪</b> · נאסף <b class="num" data-sp-got>${fmt(g.got)} ₪</b> · יתרה <b class="num" data-sp-left>${fmt(g.left)} ₪</b></span></div>${det}
+    ${pays.map(o => `<div class="small">שולם ${fmt(gotOf(o))} ₪</div>`).join('')}<div class="cp-list">${g.all.filter(o => !o.pay).map(rowHTML).join('')}</div></div>`;
+}
+function spSecHTML(list, byColl) {
+  const G = spGroups(list), T = { due: r2(G.reduce((t, g) => t + g.due, 0)), got: r2(G.reduce((t, g) => t + g.got, 0)), left: r2(G.reduce((t, g) => t + g.left, 0)) };
+  let body;
+  if (!G.length) body = '<div class="empty cp-empty" id="cp-sp-empty">אין גבייה מיוחדת לתאריך ולסינון שנבחרו</div>';
+  else if (!byColl) body = G.map(spCustHTML).join('');
+  else { const C = new Map(); G.forEach(g => { const k = collKey(g.c) || '~'; if (!C.has(k)) C.set(k, { c: g.c || NOC, gs: [] }); C.get(k).gs.push(g); });
+    body = [...C.values()].sort((p, q) => (p.c === NOC) - (q.c === NOC) || p.c.localeCompare(q.c, 'he')).map(B => `<div class="cp-spb" data-spc="${esc(B.c)}"><div class="cp-bh"><h3>${esc(B.c)}</h3><span>גבייה מיוחדת ${fmt(r2(B.gs.reduce((t, g) => t + g.due, 0)))} ₪ · נאסף ${fmt(r2(B.gs.reduce((t, g) => t + g.got, 0)))} ₪ · יתרה ${fmt(r2(B.gs.reduce((t, g) => t + g.left, 0)))} ₪</span></div>${B.gs.map(spCustHTML).join('')}</div>`).join(''); }
+  return `<section class="cp-sp" id="cp-sp"><div class="cp-bh"><h2>גבייה מיוחדת</h2>${G.length ? `<span>לגבייה ${fmt(T.due)} ₪ · נאסף ${fmt(T.got)} ₪ · יתרה ${fmt(T.left)} ₪</span>` : ''}</div>${body}</section>`;
 }
 const gotOf = (e) => e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0;
 const LOCK = 'המשרד כבר בדק את הגבייה הזו — אי אפשר לבטל אותה או להקטין את הסכום מכאן. לשינוי: ״החשבון בינינו״ ← ״בקש תיקון״, או פנה למשרד.';
@@ -127,7 +151,7 @@ function render() {
   const root = $('#cp'); if (!root) return;
   if (S.state === 'err') { root.innerHTML = backHTML() + (S.err === 'login' ? `<div class="cp-hd"><div class="cp-my">איסוף כללי</div><h1>צריך להתחבר</h1></div><div class="note warn" style="margin-top:12px">הדף הכללי פתוח רק למנהל. התחבר לתוכנה ואז פתח שוב את הקישור.</div><a class="btn" style="margin-top:10px;display:inline-flex" href="/#/login">כניסה לתוכנה</a>` : `<div class="cp-hd"><h1>${ALL ? 'איסוף כללי' : 'דף הגבייה'}</h1></div><div class="note err" style="margin-top:12px">${esc(S.err)}</div>`); return; }
   if (ALL) return renderAll();
-  const T = totals(), list = sorted(), y = window.scrollY;
+  const T = totals(), list = sorted().filter(e => !e.sp), y = window.scrollY;
   const ae = document.activeElement, fid = ae && (ae.id === 'cp-xa' || ae.id === 'cp-xn') ? ae.id : '', sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
   const ank = anchorGet(); // שמירת מקום הגלילה (העדכון מופיע מעל הרשימה — השורות לא זזות)
   root.innerHTML = `<div class="cp-hd">${bellHTML()}${S.perm ? '<div class="cp-my">הגבייה שלי</div>' : ''}<h1>${esc(S.c)}</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))} · ${T.nGot} מתוך ${T.n} נאספו</div></div>
@@ -138,6 +162,7 @@ function render() {
     ${xpHTML(T)}
     ${S.stale ? `<div class="note err cp-stale" role="alert">אין חיבור לעדכון דף הגבייה. הדף המוצג הוא של ${esc(dmy(S.date))} — אי אפשר לרשום עליו גבייה. נסה שוב כשיש קליטה.</div>` : ''}
     <div class="cp-list">${list.map(rowHTML).join('') || (S.perm && !S.published ? `<div class="empty cp-empty cp-unpub">טרם פורסם דף גבייה להיום<br><span class="small">${esc(wday(S.date))} ${esc(dmy(S.date))}</span></div>` : '<div class="empty cp-empty">עדיין לא שובצו לך גביות להיום</div>')}</div>
+    ${spSecHTML(S.es, false)}
     <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ במלואו (לחיצה נוספת מבטלת). ״נגבה חלקית״ — כשהתקבל פחות מהמתוכנן. לחיצה על השעה — תיקון השעה. לחיצה על הסכום — בקשה לשינוי הסכום (המשרד מאשר).</p>`;
   if (!anchorSet(ank)) window.scrollTo(0, y);
   if (fid) { const i = document.getElementById(fid); if (i) { i.focus(); try { i.setSelectionRange(sel[0], sel[1]); } catch { /* */ } } }
@@ -195,7 +220,7 @@ async function mevSeen(id) {
 // ---- ״איסוף כללי״: סיכום היום, ובלוק לכל גובה (הלקוחות לפי שעה, ההוצאות שלו ונטו למסירה) ----
 function groups() {
   const G = new Map(); const g = (c) => { const k = collKey(c) || '~'; if (!G.has(k)) G.set(k, { c: c || NOC, es: [], x: [] }); return G.get(k); };
-  sorted().forEach(e => g(cleanColl(e.c)).es.push(e)); S.x.forEach(x => g(cleanColl(x.c)).x.push(x));
+  sorted().filter(e => !e.sp).forEach(e => g(cleanColl(e.c)).es.push(e)); S.x.forEach(x => g(cleanColl(x.c)).x.push(x));
   return [...G.values()].map(B => { const exp = r2(B.es.reduce((s, e) => s + num(e.a), 0)), got = r2(B.es.reduce((s, e) => s + gotOf(e), 0)), xp = r2(B.x.reduce((s, x) => s + num(x.a), 0));
     return { ...B, exp, got, xp, net: r2(got - xp), left: r2(B.es.reduce((s, e) => s + Math.max(0, num(e.a) - gotOf(e)), 0)), nGot: B.es.filter(e => e.s === GOT).length };
   }).sort((p, q) => (p.c === NOC) - (q.c === NOC) || p.c.localeCompare(q.c, 'he'));
@@ -307,7 +332,7 @@ function renderAll() {
     <div class="cp-sum"><div><span>סה״כ לגבייה</span><b id="cp-s-exp">${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b id="cp-s-got">${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b id="cp-s-left">${fmt(T.left)} ₪</b></div></div>
     <div class="cp-sum cp-sum2"><div><span>סה״כ הוצאות</span><b id="cp-s-xp">${fmt(T.xp)} ₪</b></div><div class="g"><span>נטו למסירה</span><b id="cp-s-net">${fmt(T.net)} ₪</b></div></div>
     <div id="cp-groups" ${srch ? 'hidden' : ''}>${groups().map(B => `<section class="cp-blk" data-c="${esc(B.c)}"><div class="cp-bh"><h2>${esc(B.c)}</h2><span>${B.es.length} לקוחות · נאסף ${fmt(B.got)} ₪ מתוך ${fmt(B.exp)} ₪ · נשאר ${fmt(B.left)} ₪</span></div>
-      <div class="cp-list">${B.es.map(rowHTML).join('') || '<div class="small muted">אין גביות</div>'}</div>${xpHTML(null, B)}</section>`).join('') || '<div class="empty cp-empty">אין עדיין גביות ברשימה של היום</div>'}</div>
+      <div class="cp-list">${B.es.map(rowHTML).join('') || '<div class="small muted">אין גביות</div>'}</div>${xpHTML(null, B)}</section>`).join('') || '<div class="empty cp-empty">אין עדיין גביות ברשימה של היום</div>'}${spSecHTML(S.es, true)}</div>
     <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ (לחיצה נוספת מבטלת). לחיצה על השעה — תיקון השעה. לחיצה על הסכום — תיקון הסכום הצפוי או הסכום שנגבה בפועל. כל עריכה נשמרת מיד ומופיעה אצל הגובה.</p>${mvHTML()}`;
   window.scrollTo(0, y);
   if (fid) { const i = document.getElementById(fid); if (i) { i.focus(); try { i.setSelectionRange(sel[0], sel[1]); } catch { /* */ } } }

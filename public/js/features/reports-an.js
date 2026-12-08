@@ -63,7 +63,7 @@ export function anCollectors(from,to){
   const W=new Map(), C=new Map();
   const g=(m,c)=>{const k=c||'ללא גובה';if(!m.has(k))m.set(k,{c:k,lists:new Set(),n:0,total:0,got:0,gotA:0,pass:0,exp:0});return m.get(k);};
   for(const a of ws){
-    for(const e of a.entries||[]){const x=g(W,cleanColl(e.c));x.lists.add(a.date);x.n++;x.total=r2(x.total+num(e.a));
+    for(const e of a.entries||[]){const x=g(W,cleanColl(e.c));x.lists.add(a.date);if(e&&e.sp){/* גבייה מיוחדת: רק מה שנגבה */const s0=normStatus(e.s);if(s0===ST_GOT){x.got++;x.gotA=r2(x.gotA+((e.ga!==undefined&&e.ga!==null&&e.ga!=='')?num(e.ga):num(e.a)));}continue;}x.n++;x.total=r2(x.total+num(e.a));
       const s=normStatus(e.s);if(s===ST_GOT){x.got++;x.gotA=r2(x.gotA+((e.ga!==undefined&&e.ga!==null&&e.ga!=='')?num(e.ga):num(e.a)));}else if(s===ST_PASS)x.pass++;else if(s===ST_NOT){x.ng=(x.ng||0)+1;}}
     for(const e of a.expenses||[]){const x=g(W,cleanColl(e.c));x.lists.add(a.date);x.exp=r2(x.exp+num(e.a));}
   }

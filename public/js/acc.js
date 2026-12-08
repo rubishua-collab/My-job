@@ -193,7 +193,7 @@ function itemsOf(ctx) {
     }
     return out;
   }
-  if (a.kind === 'work') return (a.entries || []).filter(e => e.n || e.a).map(e => ({ ref: e._k, name: e.n, phone: e.p, amount: num(e.a), time: normStatus(e.s) ? '' : (e.t || ''), collector: cleanColl(e.c), date: dmy(a.date), s: normStatus(e.s), by: e.by }));
+  if (a.kind === 'work') return (a.entries || []).filter(e => e.n || e.a).map(e => ({ ref: e._k, ...(e.sp ? { sp: 1 } : {}), name: e.n, phone: e.p, amount: num(e.a), time: normStatus(e.s) ? '' : (e.t || ''), collector: cleanColl(e.c), date: dmy(a.date), s: normStatus(e.s), by: e.by }));
   if (a.kind === 'collectors') return (a.entries || []).filter(e => e.k !== 'e').map(e => ({ ref: e._k, name: e.n, phone: '', amount: num(e.a), time: e.t || '', collector: (e.c || '').trim(), date: dmy(a.date), by: e.by }));
   if (isM(a.kind)) return (a.rows || []).map(r => ({ ref: r._k, name: r.n, phone: '', amount: r2((+r.i || 0) + (+r.p || 0)), time: '', collector: '', date: dmy(a.date), i: r.i, p: r.p }));
   return [];
@@ -207,7 +207,8 @@ function draw(ctx) {
   if (ctx.nav !== undefined && ctx.nav !== App.nav) return; // רענון מאוחר של מסך שכבר עזבנו (למשל אחרי מעבר לעריכה) — לא מציירים מעל המסך הנוכחי
   const { a, view } = ctx;
   const all = itemsOf(ctx); ctx.items = all;
-  const vis = all.filter(it => matches(it, ctx.filter) && (!ctx.coll || collKey(it.collector) === collKey(ctx.coll)));
+  // ״גבייה מיוחדת״ (sp) מוצגת במקטע משלה (features/work-special.js) — לא ברשימה הרגילה ולא ב״בחר הכול״ של הוואטסאפ
+  const vis = all.filter(it => !it.sp && matches(it, ctx.filter) && (!ctx.coll || collKey(it.collector) === collKey(ctx.coll)));
   ctx.visible = new Set(vis.map(v => v.ref));
   const xc = a.kind === 'work' ? (a.expenses || []).map(x => cleanColl(x.c)) : a.kind === 'split' && a._day ? a._day.exp.map(x => cleanColl(x.c)) : [];
   const colls = [...new Set((a.kind === 'split' ? (a.records || []).map(r => String(r.c || '').trim()).concat(ctx.xcolls || []) : all.map(i => i.collector)).concat(xc).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'he'));
@@ -496,10 +497,11 @@ function workView(ctx, vis) {
     const gx = expOf(g.name);
     const keepForExp = gx.length && !ctx.filter && (!ctx.coll || collKey(ctx.coll) === collKey(g.name));
     if (!rows.length && (ctx.filter || ctx.coll) && !keepForExp) return '';
+    if (g.name && !g.calc.count && !gx.length && !g.calc.spGot) return ''; // גובה שיש לו רק גבייה מיוחדת (עוד בלי גבייה) — מוצג רק במקטע ״גבייה מיוחדת״
     // נטו למסירה = נגבה בפועל פחות ההוצאות של הגובה באותו יום. הצפוי והנשאר — חובות הלקוחות בלבד
     const netGot = r2(g.calc.gotTotal - g.expTotal);
     return `<div class="card wgcard" data-wg="${esc(g.name)}"><div class="row sp"><h2>${esc(g.name || 'איסוף')}</h2><span class="muted small">${g.calc.count} לקוחות</span></div>
-    <div class="grid" style="margin-bottom:8px"><div><div class="muted small">גבייה ברוטו (צפוי)</div><b>${money(g.calc.total)}</b></div><div><div class="muted small">נגבה בפועל</div><b class="wg-got">${money(g.calc.gotTotal)}</b></div><div><div class="muted small">נשאר</div><b>${money(g.calc.left)}</b></div>
+    <div class="grid" style="margin-bottom:8px"><div><div class="muted small">גבייה ברוטו (צפוי)</div><b>${money(g.calc.total)}</b></div><div><div class="muted small">נגבה בפועל</div><b class="wg-got">${money(g.calc.gotTotal)}</b>${g.calc.spGot ? `<div class="small muted wg-spgot">כולל גבייה מיוחדת ${money(g.calc.spGot)}</div>` : ''}</div><div><div class="muted small">נשאר</div><b>${money(g.calc.left)}</b></div>
     ${App.can.finance ? `<div><div class="muted small">סה״כ הוצאות</div><b class="wg-exp">${money(g.expTotal)}</b></div><div class="wg-netbox"><div class="muted small">נטו למסירה</div><b class="wg-net">${money(netGot)}</b></div>` : ''}</div>
     <div class="list">${rows.map(e => workRow(ctx, e, g.name)).join('')}</div>
     ${gx.length && App.can.finance ? `<div class="wg-x"><h3 style="margin:10px 0 4px">הוצאות</h3><div class="list">${gx.map(x => `<div class="li noc"><div class="t">${x.t ? `<span class="num">${esc(x.t)}</span> · ` : ''}${esc(String(x.n || '').trim() || 'הוצאה')}</div><div class="a">${money(num(x.a))}</div></div>`).join('')}</div></div>` : ''}
@@ -510,10 +512,10 @@ function workView(ctx, vis) {
   ${html}${App.can.finance ? '<p class="small muted">״נטו למסירה״ = נגבה בפועל פחות ההוצאות של הגובה באותו יום. ״גבייה ברוטו (צפוי)״ ו״נשאר״ — חובות הלקוחות בלבד.</p>' : ''}
   <button class="btn ghost no-print" id="hist">היסטוריית סימונים ותיקונים</button>`;
 }
-function workRow(ctx, e, gname) {
+export function workRow(ctx, e, gname) {
   const s = normStatus(e.s); const mk = ctx.mk && ctx.mk.get(e._k); const busy = mk && mk.st === 'saving';
   const courier = e.by && e.by !== '@' ? `<span>גובה אחראי: <b>${esc(cleanColl(e.c) || gname)}</b> · אסף בפועל: <b>${esc(e.by)}</b></span>` : (e.by === '@' ? `<span>נאסף ע״י הגובה</span>` : '');
-  return `<div class="li ${s === 'נאסף' ? 'got' : ''} ${ctx.sel.has(e._k) ? 'sel' : ''} link" data-row="${esc(e._k)}" data-key="${esc(e._k)}">${ck(ctx, e._k)}
+  return `<div class="li ${s === 'נאסף' ? 'got' : ''} ${ctx.sel.has(e._k) ? 'sel' : ''} link" data-row="${esc(e._k)}" data-key="${esc(e._k)}">${e.sp ? '' : ck(ctx, e._k)}
     <div class="t">${e.t ? (App.can.finance ? `<button type="button" class="ef num" data-ef="t" data-efk="${esc(e._k)}" aria-label="עריכת השעה ${esc(e.t)} של ${esc(e.n)}">${esc(e.t)}</button> · ` : `<span class="num">${esc(e.t)}</span> · `) : ''}${esc(e.n)} ${s ? `<span class="pill ${s === 'נאסף' ? 'ok' : s === 'לא נאסף' ? 'err' : s === 'לא ענו' ? 'acc' : 'warn'}">${esc(s)}</span>` : ''}${e.h === 'קשה' ? ' <span class="pill err">קשה</span>' : ''}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</div>
     ${e.cn ? `<div class="wnote cnote" data-cn="${esc(e._k)}">הערה לגובה: ${esc(e.cn)}</div>` : ''}
     ${(e._notes || []).length ? `<div class="wnotes">${e._notes.map(t => `<div class="wnote">✎ ${esc(t)}</div>`).join('')}</div>` : ''}

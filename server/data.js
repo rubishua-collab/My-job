@@ -136,15 +136,17 @@ export function today(u, date) {
   const accs = listDocs('accounts').filter(r => r.data.date === date);
   const works = accs.filter(r => r.data.kind === 'work').map(r => ({ id: r.id, version: r.version, ...filterForUser(u, { id: r.id, ...r.data }) }));
   const items = [];
+  let spGot = 0; // ״גבייה מיוחדת״ (e.sp): לא ברשימת היום ולא ב״צפוי״ — רק מה שנגבה בפועל נוסף ל״נגבה״
   for (const w of works) for (const e of w.entries || []) {
     if (!(e.n || e.a)) continue;
     const s = normStatus(e.s);
+    if (e.sp) { if (s === ST_GOT) spGot = r2(spGot + (e.ga != null && e.ga !== '' ? +e.ga : +e.a || 0)); continue; }
     items.push({ acc: w.id, title: w.title, key: e._k, n: e.n, a: +e.a || 0, got: s === ST_GOT ? (e.ga != null && e.ga !== '' ? +e.ga : +e.a || 0) : 0, t: s ? '' : normTime(e.t), rawT: e.t, tt: normTime(e.t) || '', s, c: cleanColl(e.c), p: e.p, by: e.by || '', h: e.h || '', cn: e.cn || '', nt: e.nt || '' });
   }
   items.sort((x, y) => (x.t ? timeMin(x.t) : 9999) - (y.t ? timeMin(y.t) : 9999) || String(x.c).localeCompare(String(y.c), 'he'));
   const expenses = works.flatMap(w => wExpList(w).map(x => ({ ...x, acc: w.id })));
   const groups = works.map(w => ({ acc: w.id, title: w.title, groups: (workGroups(w.entries, wExpList(w)) || []).map(g => ({ name: g.name, total: g.calc.total, got: g.calc.gotTotal, left: g.calc.left, notTotal: g.calc.notTotal, exp: g.expTotal, net: g.net, count: g.calc.count })) }));
-  const expected = sum(items.map(i => i.a)), got = sum(items.map(i => i.got));
+  const expected = sum(items.map(i => i.a)), got = spGot ? r2(sum(items.map(i => i.got)) + spGot) : sum(items.map(i => i.got));
   return {
     date, works: works.map(w => ({ id: w.id, title: w.title, version: w.version })),
     splits: accs.filter(r => r.data.kind === 'split').map(r => ({ id: r.id, title: r.data.title })),
