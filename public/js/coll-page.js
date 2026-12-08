@@ -105,8 +105,8 @@ function spSecHTML(list, byColl) {
   if (!G.length) body = '<div class="empty cp-empty" id="cp-sp-empty">אין גבייה מיוחדת לתאריך ולסינון שנבחרו</div>';
   else if (!byColl) body = G.map(spCustHTML).join('');
   else { const C = new Map(); G.forEach(g => { const k = collKey(g.c) || '~'; if (!C.has(k)) C.set(k, { c: g.c || NOC, gs: [] }); C.get(k).gs.push(g); });
-    body = [...C.values()].sort((p, q) => (p.c === NOC) - (q.c === NOC) || p.c.localeCompare(q.c, 'he')).map(B => `<div class="cp-spb" data-spc="${esc(B.c)}"><div class="cp-bh"><h3>${esc(B.c)}</h3><span>גבייה מיוחדת ${fmt(r2(B.gs.reduce((t, g) => t + g.due, 0)))} ₪ · נאסף ${fmt(r2(B.gs.reduce((t, g) => t + g.got, 0)))} ₪ · יתרה ${fmt(r2(B.gs.reduce((t, g) => t + g.left, 0)))} ₪</span></div>${B.gs.map(spCustHTML).join('')}</div>`).join(''); }
-  return `<section class="cp-sp" id="cp-sp"><div class="cp-bh"><h2>גבייה מיוחדת</h2>${G.length ? `<span>לגבייה ${fmt(T.due)} ₪ · נאסף ${fmt(T.got)} ₪ · יתרה ${fmt(T.left)} ₪</span>` : ''}</div>${body}</section>`;
+    body = [...C.values()].sort((p, q) => (p.c === NOC) - (q.c === NOC) || p.c.localeCompare(q.c, 'he')).map(B => `<div class="cp-spb" data-spc="${esc(B.c)}"><div class="cp-spbh"><h3>${esc(B.c)}</h3><span>גבייה מיוחדת ${fmt(r2(B.gs.reduce((t, g) => t + g.due, 0)))} ₪ · נאסף ${fmt(r2(B.gs.reduce((t, g) => t + g.got, 0)))} ₪ · יתרה ${fmt(r2(B.gs.reduce((t, g) => t + g.left, 0)))} ₪</span></div>${B.gs.map(spCustHTML).join('')}</div>`).join(''); }
+  return `<section class="cp-sp" id="cp-sp"><div class="cp-spbh"><h2>גבייה מיוחדת</h2>${G.length ? `<span>לגבייה ${fmt(T.due)} ₪ · נאסף ${fmt(T.got)} ₪ · יתרה ${fmt(T.left)} ₪</span>` : ''}</div>${body}</section>`;
 }
 const gotOf = (e) => e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0;
 const LOCK = 'המשרד כבר בדק את הגבייה הזו — אי אפשר לבטל אותה או להקטין את הסכום מכאן. לשינוי: ״החשבון בינינו״ ← ״בקש תיקון״, או פנה למשרד.';
