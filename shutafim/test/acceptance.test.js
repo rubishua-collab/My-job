@@ -1,7 +1,7 @@
 // בדיקת הקבלה מסעיף 9 — מריצה את הדוגמה מקצה לקצה מול השרת האמיתי ובודקת את היתרות בפועל.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, client, secretOf, code, fakePushDevice, wait } from './helpers.js';
+import { startServer, client, secretOf, code, fakePushDevice, wait, inviteAndActivate } from './helpers.js';
 import { todayIL, addMonths, totpNow } from '../server/util.js';
 
 const ag = (n) => Math.round(n * 100);
@@ -53,20 +53,8 @@ test('אדם ללא הזמנה חסום', async () => {
 });
 
 test('הזמנת השותף: אישית, חד-פעמית, מוגבלת בזמן וקשורה לפרטי הקשר', async () => {
-  const inv = await owner.ok('POST', '/api/invites', { partnerId: P['שותף ב׳'], contactType: 'email', contact: 'Partner@Example.com', hours: 48 });
-  const token = inv.link.split('/join/')[1];
-  const info = await partner.ok('GET', `/api/join/${token}`);
-  assert.equal(info.contactType, 'email');
-  // פרטי קשר אחרים לא מקבלים קוד
-  assert.equal((await partner.post(`/api/join/${token}/send`, { contact: 'other@example.com' })).status, 400);
-  const sent = await partner.ok('POST', `/api/join/${token}/send`, { contact: 'partner@example.com' });
-  assert.equal(sent.manual, true); // אין שירות דוא״ל בבדיקה — הקוד מוצג רק למנהל
-  const list = await owner.ok('GET', '/api/invites');
-  const mc = list.find(i => i.id === inv.id).manualCode;
-  assert.match(mc, /^\d{6}$/);
-  assert.equal((await partner.post(`/api/join/${token}/complete`, { password: 'PartnerPass99' })).status, 400); // בלי אימות
-  await partner.ok('POST', `/api/join/${token}/verify`, { code: mc });
-  await partner.ok('POST', `/api/join/${token}/complete`, { password: 'PartnerPass99', name: 'שותף ב׳' });
+  const { inv, token } = await inviteAndActivate(S, owner, partner, { email: 'Partner@Example.com', name: 'שותף ב׳', partnerId: P['שותף ב׳'], username: 'partner.b', password: 'PartnerPass99' });
+  assert.equal(S.mail.last().to, 'partner@example.com');
   const t = await partner.ok('POST', '/api/auth/totp/start');
   partnerSecret = secretOf(t.secret);
   await partner.ok('POST', '/api/auth/totp/confirm', { code: code(partnerSecret) });
@@ -79,7 +67,7 @@ test('הזמנת השותף: אישית, חד-פעמית, מוגבלת בזמן 
   assert.equal((await partner.get('/api/push/key')).status, 200);
   assert.equal((await partner.post('/api/push/subscribe', { sub: device.sub })).status, 403);
   assert.equal((await partner.get('/api/users')).status, 403);
-  assert.equal((await partner.post('/api/invites', { contactType: 'email', contact: 'z@z.co' })).status, 403);
+  assert.equal((await partner.post('/api/invites', { email: 'z@z.co' })).status, 403);
   assert.equal((await partner.get('/api/dashboard')).status, 200);
 });
 

@@ -3,7 +3,6 @@
 import crypto from 'node:crypto';
 import { err, rid, sha256, hashPassword, checkPassword, strongPassword, b32enc, totpMatch, clean, toAg } from './util.js';
 import { tx } from './db.js';
-import { sendCode, sendInvite } from './delivery.js';
 
 const normEmail = (s) => String(s || '').trim().toLowerCase();
 const normPhone = (s) => { let d = String(s || '').replace(/\D/g, ''); if (d.startsWith('972')) d = '0' + d.slice(3); return d; };
@@ -235,124 +234,14 @@ export function registerAuth(app) {
     return { ok: true };
   });
 
-  // ---------- הזמנת שותף (מנהל ראשי בלבד) ----------
-  const inviteView = (i) => {
-    const now = Date.now();
-    const status = i.used_at ? 'used' : i.revoked_at ? 'revoked' : i.expires_at < now ? 'expired' : i.verified_at ? 'verified' : 'pending';
-    return { id: i.id, name: i.name, partnerId: i.partner_id, contactType: i.contact_type, contact: i.contact, createdAt: i.created_at, expiresAt: i.expires_at,
-      usedAt: i.used_at, revokedAt: i.revoked_at, verifiedAt: i.verified_at, status, delivery: i.delivery,
-      manualCode: status === 'pending' && i.manual_code && i.code_at && now - i.code_at < 15 * 60e3 ? i.manual_code : null };
-  };
-  r.get('/api/invites', (ctx) => { need(isOwner(ctx.user), 'רק המנהל הראשי מנהל הזמנות'); return db.prepare('SELECT * FROM invites ORDER BY id DESC').all().map(inviteView); });
-
-  function createInvite(ctx, b) {
-    const type = b.contactType === 'phone' ? 'phone' : 'email';
-    const contact = normContact(type, b.contact);
-    if (type === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact)) throw err(400, 'כתובת דוא״ל לא תקינה');
-    if (type === 'phone' && !/^0\d{8,9}$/.test(contact)) throw err(400, 'מספר טלפון לא תקין');
-    if (db.prepare('SELECT 1 FROM users WHERE login=?').get(contact)) throw err(409, 'כבר קיים משתמש עם פרטי הקשר האלה');
-    const partner = db.prepare('SELECT * FROM partners WHERE id=?').get(Number(b.partnerId)) || db.prepare('SELECT * FROM partners ORDER BY sort LIMIT 1 OFFSET 1').get();
-    if (db.prepare('SELECT 1 FROM users WHERE partner_id=?').get(partner.id)) throw err(409, 'לשותף הזה כבר יש משתמש פעיל');
-    const hours = Math.min(Math.max(Number(b.hours) || 48, 1), 168);
-    // הזמנה חדשה לאותה כתובת מבטלת את הקודמת
-    db.prepare('UPDATE invites SET revoked_at=? WHERE contact=? AND used_at IS NULL AND revoked_at IS NULL').run(Date.now(), contact);
-    const token = rid(24);
-    const id = Number(db.prepare('INSERT INTO invites(token_hash,contact_type,contact,name,partner_id,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)')
-      .run(sha256('inv:' + token), type, contact, clean(b.name, 60) || partner.name, partner.id, ctx.user.id, Date.now(), Date.now() + hours * 3600e3).lastInsertRowid);
-    auditPlain(ctx, 'יצירת הזמנה לשותף', { entity: 'invite', id, after: { contact, hours } });
-    const link = `${(process.env.PUBLIC_URL || '').replace(/\/$/, '')}/#/join/${token}`;
-    return { id, token, link, expiresAt: Date.now() + hours * 3600e3, contactType: type };
-  }
-  // שליחת ההזמנה בדוא״ל (כשמוגדר שירות דוא״ל). אחרת הקישור מוצג למנהל כדי שישלח אותו בעצמו.
-  async function deliverInvite(out, b) {
-    if (out.contactType !== 'email') return { ...out, sent: 'manual' };
-    const via = await sendInvite(normEmail(b.contact), clean(b.name, 60), out.link, out.expiresAt);
-    db.prepare('UPDATE invites SET delivery=? WHERE id=?').run(via, out.id);
-    return { ...out, sent: via };
-  }
-  r.post('/api/invites', async (ctx) => { need(isOwner(ctx.user), 'רק המנהל הראשי יכול להזמין משתמשים'); return deliverInvite(createInvite(ctx, ctx.body), ctx.body); });
-  r.post('/api/invites/:id/revoke', (ctx) => {
-    need(isOwner(ctx.user), 'רק המנהל הראשי מנהל הזמנות');
-    const i = db.prepare('SELECT * FROM invites WHERE id=?').get(Number(ctx.params.id)); if (!i) throw err(404, 'ההזמנה לא נמצאה');
-    if (i.used_at) throw err(409, 'ההזמנה כבר נוצלה. לביטול הגישה השתמש במסך ההרשאות');
-    db.prepare('UPDATE invites SET revoked_at=? WHERE id=? AND revoked_at IS NULL').run(Date.now(), i.id);
-    auditPlain(ctx, 'ביטול הזמנה', { entity: 'invite', id: i.id });
-    return { ok: true };
-  });
-  r.post('/api/invites/:id/reissue', async (ctx) => {
-    need(isOwner(ctx.user), 'רק המנהל הראשי מנהל הזמנות');
-    const i = db.prepare('SELECT * FROM invites WHERE id=?').get(Number(ctx.params.id)); if (!i) throw err(404, 'ההזמנה לא נמצאה');
-    if (i.used_at) throw err(409, 'ההזמנה כבר נוצלה');
-    db.prepare('UPDATE invites SET revoked_at=? WHERE id=? AND revoked_at IS NULL').run(Date.now(), i.id);
-    const b = { contactType: i.contact_type, contact: i.contact, name: i.name, partnerId: i.partner_id, hours: ctx.body.hours };
-    return deliverInvite(createInvite(ctx, b), b);
-  });
-
-  // ---------- קבלת הזמנה (ציבורי, עם האסימון בלבד) ----------
-  const inviteByToken = (ctx) => {
-    const i = db.prepare('SELECT * FROM invites WHERE token_hash=?').get(sha256('inv:' + String(ctx.params.token || '')));
-    const v = i && inviteView(i);
-    if (!v || !['pending', 'verified'].includes(v.status)) {
-      noteFail(ctx, 'invite', i ? 'שימוש בהזמנה לא בתוקף (' + (v?.status) + ')' : 'אסימון הזמנה לא קיים');
-      throw err(404, 'ההזמנה לא בתוקף. בקש מהמנהל הראשי הזמנה חדשה.');
-    }
-    return i;
-  };
-  r.get('/api/join/:token', (ctx) => {
-    if (blocked(ctx, 'invite')) throw err(429, 'יותר מדי ניסיונות');
-    const i = inviteByToken(ctx);
-    return { name: i.name, contactType: i.contact_type, contactMasked: mask(i.contact_type, i.contact), verified: !!i.verified_at };
-  }, { public: true });
-  r.post('/api/join/:token/send', async (ctx) => {
-    if (blocked(ctx, 'invite')) throw err(429, 'יותר מדי ניסיונות');
-    const i = inviteByToken(ctx);
-    if (normContact(i.contact_type, ctx.body.contact) !== i.contact) { noteFail(ctx, 'invite', 'פרטי קשר שלא תואמים להזמנה'); throw err(400, 'פרטי הקשר לא תואמים להזמנה'); }
-    if (i.code_at && Date.now() - i.code_at < 30e3) throw err(429, 'קוד נשלח זה עתה. המתן חצי דקה');
-    const code = crypto.randomInt(0, 1e6).toString().padStart(6, '0');
-    const sent = await sendCode(i.contact_type, i.contact, code);
-    db.prepare('UPDATE invites SET code_hash=?, code_at=?, code_tries=0, delivery=?, manual_code=? WHERE id=?').run(sha256('code:' + i.id + ':' + code), Date.now(), sent.via, sent.manual ? code : null, i.id);
-    if (sent.manual) notifyOwner({ short: 'השותף מאמת את פרטי הקשר', detail: `השותף מבקש קוד אימות. הקוד מוצג אצלך במסך ״הזמנות״ למשך 15 דקות. מסור אותו רק לשותף עצמו.`, kind: 'invite', link: '#/settings' });
-    return { ok: true, via: sent.via, manual: !!sent.manual };
-  }, { public: true });
-  r.post('/api/join/:token/verify', (ctx) => {
-    const i = inviteByToken(ctx);
-    if (!i.code_hash || Date.now() - i.code_at > 15 * 60e3) throw err(400, 'הקוד פג תוקף. בקש קוד חדש');
-    if (i.code_tries >= 5) throw err(429, 'יותר מדי ניסיונות. בקש קוד חדש');
-    if (sha256('code:' + i.id + ':' + String(ctx.body.code || '').trim()) !== i.code_hash) {
-      db.prepare('UPDATE invites SET code_tries=code_tries+1 WHERE id=?').run(i.id); noteFail(ctx, 'invite', 'קוד אימות הזמנה שגוי'); throw err(400, 'הקוד שגוי');
-    }
-    db.prepare('UPDATE invites SET verified_at=?, manual_code=NULL WHERE id=?').run(Date.now(), i.id);
-    return { ok: true };
-  }, { public: true });
-  r.post('/api/join/:token/complete', (ctx) => {
-    const i = inviteByToken(ctx);
-    if (!i.verified_at || Date.now() - i.verified_at > 30 * 60e3) throw err(400, 'יש לאמת קודם את פרטי הקשר');
-    strongPassword(ctx.body.password);
-    const name = clean(ctx.body.name, 60) || i.name;
-    const uname = String(ctx.body.username || '').trim().toLowerCase();
-    if (uname && !/^[a-z0-9][a-z0-9._-]{2,29}$/.test(uname)) throw err(400, 'שם משתמש: 3–30 תווים באנגלית, ספרות, נקודה, מקף או קו תחתון');
-    if (uname && db.prepare('SELECT 1 FROM users WHERE username=? OR login=?').get(uname, uname)) throw err(409, 'שם המשתמש תפוס');
-    const user = tx(db, () => {
-      const fresh = db.prepare('SELECT used_at, revoked_at FROM invites WHERE id=?').get(i.id);
-      if (fresh.used_at || fresh.revoked_at) throw err(409, 'ההזמנה כבר נוצלה');
-      if (db.prepare('SELECT 1 FROM users WHERE login=? OR partner_id=?').get(i.contact, i.partner_id)) throw err(409, 'המשתמש כבר קיים');
-      const uid = Number(db.prepare('INSERT INTO users(name,email,phone,login,role,partner_id,pw,created_at,username) VALUES(?,?,?,?,?,?,?,?,?)')
-        .run(name, i.contact_type === 'email' ? i.contact : null, i.contact_type === 'phone' ? i.contact : null, i.contact, 'partner', i.partner_id, hashPassword(ctx.body.password), Date.now(), uname || null).lastInsertRowid);
-      db.prepare('UPDATE invites SET used_at=?, used_by=? WHERE id=?').run(Date.now(), uid, i.id);
-      db.prepare('UPDATE partners SET name=? WHERE id=?').run(name, i.partner_id);
-      return db.prepare('SELECT * FROM users WHERE id=?').get(uid);
-    });
-    auditPlain({ ...ctx, user }, 'הפעלת חשבון שותף מהזמנה', { entity: 'user', id: user.id });
-    notifyOwner({ short: 'השותף הפעיל את החשבון', detail: `${user.name} השלים את ההרשמה מההזמנה. ההרשאה ההתחלתית: צפייה בלבד.`, kind: 'invite', link: '#/settings' });
-    newSession(ctx, user, 'enroll');
-    return { ok: true, me: meOf(user, { stage: 'enroll' }) };
-  }, { public: true });
+  // הזמנות: server/invites.js
+  app.authKit = { newSession, meOf, noteFail, blocked, clearFails: (login) => fails.delete('u:' + login) };
 
   // ---------- משתמשים והרשאות (מנהל ראשי בלבד) ----------
   r.get('/api/users', (ctx) => {
     need(isOwner(ctx.user), 'רק המנהל הראשי מנהל הרשאות');
     return db.prepare('SELECT id,name,login,username,role,partner_id,secondary_admin,active,totp_on,created_at FROM users ORDER BY id').all().map(u => ({
-      ...u, sessions: sessionsOf(u.id, ctx) }));
+      ...u, roleLabel: u.role === 'owner' ? 'מנהל ראשי' : u.secondary_admin ? 'אדמין משני בפיקוח' : 'צפייה בלבד', origin: app.accountOrigin ? app.accountOrigin(u) : null, sessions: sessionsOf(u.id, ctx) }));
   });
   // ---------- מי מחובר עכשיו ----------
   const ONLINE = 75e3, ACTIVE = 2 * 60e3;

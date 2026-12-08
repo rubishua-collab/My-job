@@ -44,28 +44,28 @@ test('א. אין גישה בלי הזמנה; הזמנה שבוטלה או נוצ
   assert.equal((await anon.get('/api/customers')).status, 401);
   assert.equal((await anon.get('/api/receipts/1/doc')).status, 401);
   // הזמנה ראשונה מבוטלת → לא נפתחת
-  const i1 = await owner.ok('POST', '/api/invites', { partnerId: P['שותף ב׳'], contactType: 'email', contact: 'partner@example.com', name: 'שותף ב׳', hours: 48 });
+  const i1 = await owner.ok('POST', '/api/invites', { partnerId: P['שותף ב׳'], email: 'partner@example.com', name: 'שותף ב׳' });
+  const t1 = S.mail.tokenOf(S.mail.last('partner@example.com'));
   await owner.ok('POST', `/api/invites/${i1.id}/revoke`);
-  assert.equal((await anon.get(`/api/join/${i1.token}`)).status, 404);
+  assert.equal((await anon.get(`/api/join/${t1}`)).status, 404);
   // הזמנה חדשה לאותה כתובת מבטלת את הקודמת שעוד ממתינה
-  const i2 = await owner.ok('POST', '/api/invites', { partnerId: P['שותף ב׳'], contactType: 'email', contact: 'partner@example.com', name: 'שותף ב׳', hours: 48 });
-  const i3 = await owner.ok('POST', '/api/invites', { partnerId: P['שותף ב׳'], contactType: 'email', contact: 'partner@example.com', name: 'שותף ב׳', hours: 48 });
-  assert.equal((await anon.get(`/api/join/${i2.token}`)).status, 404, 'הזמנה קודמת בוטלה אוטומטית');
+  const i2 = await owner.ok('POST', '/api/invites', { partnerId: P['שותף ב׳'], email: 'partner@example.com', name: 'שותף ב׳' });
+  const t2 = S.mail.tokenOf(S.mail.last('partner@example.com'));
+  const i3 = await owner.ok('POST', '/api/invites', { partnerId: P['שותף ב׳'], email: 'partner@example.com', name: 'שותף ב׳' });
+  const m3 = S.mail.last('partner@example.com'), t3 = S.mail.tokenOf(m3);
+  assert.equal((await anon.get(`/api/join/${t2}`)).status, 404, 'הזמנה קודמת בוטלה אוטומטית');
   const list = await owner.ok('GET', '/api/invites');
   assert.equal(list.find(x => x.id === i1.id).status, 'revoked');
   assert.equal(list.find(x => x.id === i3.id).status, 'pending');
-  // אימות הדוא״ל המוזמן ואז שם משתמש + סיסמה
-  await partner.ok('POST', `/api/join/${i3.token}/send`, { contact: 'partner@example.com' });
-  const mc = (await owner.ok('GET', '/api/invites')).find(x => x.id === i3.id).manualCode;
-  assert.equal((await partner.post(`/api/join/${i3.token}/complete`, { password: 'PartnerPass99', username: 'maor.b' })).status, 400, 'בלי אימות הדוא״ל אין הפעלה');
-  await partner.ok('POST', `/api/join/${i3.token}/verify`, { code: mc });
-  await partner.ok('POST', `/api/join/${i3.token}/complete`, { password: 'PartnerPass99', name: 'שותף ב׳', username: 'partner.b' });
+  // בלי הקוד מהדוא״ל אין הפעלה
+  assert.equal((await partner.post(`/api/join/${t3}/complete`, { password: 'PartnerPass99', username: 'maor.b' })).status, 400, 'בלי קוד אין הפעלה');
+  await partner.ok('POST', `/api/join/${t3}/complete`, { code: S.mail.codeOf(m3), password: 'PartnerPass99', name: 'שותף ב׳', username: 'partner.b' });
   const t = await partner.ok('POST', '/api/auth/totp/start');
   partnerSecret = secretOf(t.secret);
   const cf = await partner.ok('POST', '/api/auth/totp/confirm', { code: code(partnerSecret) });
   partnerRecovery = cf.recovery;
   // הזמנה שנוצלה לא נפתחת שוב
-  assert.equal((await anon.get(`/api/join/${i3.token}`)).status, 404);
+  assert.equal((await anon.get(`/api/join/${t3}`)).status, 404);
   assert.equal((await owner.ok('GET', '/api/invites')).find(x => x.id === i3.id).status, 'used');
   // ״למחרת״: חיבור חדש — שם משתמש + סיסמה + קוד מאפליקציית האימות
   const nextDay = client(S.base);
@@ -268,7 +268,7 @@ test('ד. השותף משנה סכום אחרי שהמנהל פתח → אישו
   assert.equal((await owner.ok('GET', `/api/sales/${maorSale}`)).direct, d0 + ag(50));
   // השותף לא משנה נתונים ישירות ולא נוגע בהרשאות
   assert.equal((await partner.post(`/api/users/${partnerUserId}/secondary`, { on: true })).status, 403);
-  assert.equal((await partner.post('/api/invites', { contactType: 'email', contact: 'z@z.co' })).status, 403);
+  assert.equal((await partner.post('/api/invites', { email: 'z@z.co' })).status, 403);
   assert.equal((await partner.get('/api/online')).status, 403);
   assert.equal((await partner.get('/api/audit')).status, 403);
 });

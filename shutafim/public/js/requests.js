@@ -155,33 +155,51 @@ export async function onlineView(main) {
 // ---------- ניהול משתמשים והזמנות ----------
 export async function usersView(main) {
   const [list, invs] = await Promise.all([get('/api/users'), get('/api/invites')]);
-  const IS = { pending: ['ממתינה', 'planned'], verified: ['ממתינה · הדוא״ל אומת', 'planned'], used: ['נוצלה', 'paid'], expired: ['פגה', 'void'], revoked: ['בוטלה', 'void'] };
+  const IS = { pending: 'planned', used: 'paid', expired: 'void', revoked: 'void' };
+  const MS = { delivered: 'paid', sent: 'planned', delayed: 'planned', failed: 'overdue', bounced: 'overdue', complained: 'overdue', not_configured: 'overdue' };
+  const review = list.filter(u => u.origin?.review);
   main.innerHTML = h`<h1 style="margin-bottom:10px">ניהול משתמשים והזמנות</h1>
-    <p class="small muted">הכניסה רק בהזמנה אישית שלך. אין הרשמה ציבורית. הזמנה היא חד-פעמית ומוגבלת בזמן, ומחייבת אימות של הדוא״ל שהוזמן.</p>
-    <div class="card"><h3>משתמשים</h3><ul class="list">${list.map(u => h`<li><div class="main"><b>${u.name}${u.role === 'owner' ? ' · מנהל ראשי (בעלים)' : ''}</b>
-      <span class="tiny muted">${u.username ? 'שם משתמש: ' + u.username + ' · ' : ''}${u.login} · אימות דו-שלבי ${u.totp_on ? 'פעיל' : 'לא הוגדר'}${u.active ? '' : ' · מושהה'}</span>
-      ${u.role !== 'owner' ? h`<label class="row tiny" style="margin:6px 0"><input type="radio" name="r${u.id}" data-role="${u.id}" value="0" ${!u.secondary_admin ? raw('checked') : ''}> צפייה בלבד
-        <input type="radio" name="r${u.id}" data-role="${u.id}" value="1" ${u.secondary_admin ? raw('checked') : ''}> אדמין משני בפיקוח</label>
-        <span class="tiny muted">${u.secondary_admin ? 'עובד בכל המסכים; כל שינוי נשלח אליך לאישור לפני שהוא נכנס לחשבון.' : 'רואה נתונים בלבד.'}</span>
-        <div class="row" style="margin-top:6px"><button class="btn sm sec" data-rl="${u.id}">קישור איפוס סיסמה</button><button class="btn sm ghost" data-r2="${u.id}">איפוס אימות דו-שלבי</button></div>` : ''}
-    </div></li>`)}</ul></div>
+    <p class="small muted">חשבון חדש נפתח רק מהזמנה אישית שלך, אחרי שהמוזמן הזין את הקוד שנשלח לדוא״ל שהזמנת. אין הרשמה ציבורית.</p>
+    <div class="card"><h3>הזמן משתמש</h3><div id="newinv"></div></div>
+    ${review.length ? h`<div class="card"><h3>⚠️ חשבונות לבדיקה (${review.length})</h3>
+      <p class="small">לחשבונות האלה אין הזמנה מאומתת בדוא״ל במנגנון החדש. הגישה שלהם <b>לא שונתה</b>. בדוק כל אחד והחלט אם להשאיר או לחסום (במסך המשתמשים למטה).</p>
+      <ul class="list">${review.map(u => h`<li><div class="main"><b>${u.name}</b><span class="tiny muted">${u.login}${u.username ? ' · ' + u.username : ''} · נוצר ${dt(u.created_at)} · ${u.origin.label}${u.active ? '' : ' · חסום'}</span></div></li>`)}</ul></div>` : ''}
     <div class="card"><h3>הזמנות</h3>
-      ${invs.length ? h`<ul class="list">${invs.map(i => h`<li><div class="main"><b>${i.name} · <span class="num">${i.contact}</span></b>
-        <span class="tiny muted">נוצרה ${dt(i.createdAt)} · בתוקף עד ${dt(i.expiresAt)}${i.usedAt ? ' · נוצלה ' + dt(i.usedAt) : ''}</span>
-        ${i.manualCode ? h`<div class="note-box small">קוד האימות שהשותף ביקש: <b class="num">${i.manualCode}</b> — מסור אותו בשיחה ישירה.</div>` : ''}</div>
-        <span class="chip ${IS[i.status][1]}">${IS[i.status][0]}</span>
-        ${['pending', 'verified'].includes(i.status) ? h`<button class="btn ghost sm" data-rv="${i.id}">ביטול</button>` : ''}${i.status !== 'used' ? h`<button class="btn ghost sm" data-ri="${i.id}">שליחה מחדש</button>` : ''}</li>`)}</ul>` : h`<p class="muted small">אין הזמנות.</p>`}
-      <button class="btn sm" id="ni">＋ הזמנה חדשה</button></div>`;
+      ${invs.length ? h`<ul class="list">${invs.map(i => h`<li><div class="main"><b><span class="num ltr">${i.email}</span> · ${i.roleLabel}</b>
+        <span class="tiny muted">${i.name ? i.name + ' · ' : ''}נשלחה ${dt(i.sentAt)} · בתוקף עד ${dt(i.expiresAt)}${i.usedAt ? ' · נוצלה ' + dt(i.usedAt) : ''}${i.revokedAt ? ' · בוטלה ' + dt(i.revokedAt) : ''}</span>
+        <span class="tiny" style="display:block;margin-top:4px">הזמנה: <span class="chip ${IS[i.status]}">${i.statusLabel}</span><br>דוא״ל: <span class="chip wrap ${MS[i.mail] || ''}">${i.mailLabel}</span></span>
+        ${i.mailError ? h`<span class="tiny bad" style="display:block">סיבה: ${i.mailError}</span>` : ''}
+        ${i.mailNote ? h`<span class="tiny muted" style="display:block">${i.mailNote}</span>` : ''}</div>
+        <div class="row" style="gap:6px">${i.canResend ? h`<button class="btn sm sec" data-rs="${i.id}">שלח מחדש</button>` : ''}${i.canRevoke ? h`<button class="btn ghost sm" data-rv="${i.id}">ביטול</button>` : ''}</div></li>`)}</ul>
+        <p class="tiny muted">״שלח מחדש״ שולח קישור וקוד חדשים ומחדש את התוקף ל-48 שעות; הקישור והקוד הקודמים מפסיקים לעבוד. ״נמסר״ מוצג רק לפי אישור מסירה מספק הדיוור.</p>` : h`<p class="muted small">אין הזמנות.</p>`}
+      <button class="btn ghost sm" id="rf">רענון מצב המסירה</button></div>
+    <div class="card"><h3>משתמשים</h3><ul class="list">${list.map(u => h`<li><div class="main"><b>${u.name} · ${u.roleLabel}</b>
+      <span class="tiny muted">${u.username ? 'שם משתמש: ' + u.username + ' · ' : ''}${u.login} · אימות דו-שלבי ${u.totp_on ? 'פעיל' : 'לא הוגדר'} · חיבורים: ${u.sessions.length}</span>
+      <span class="tiny muted" style="display:block">מקור: ${u.origin?.label || '—'}</span>
+      ${u.active ? '' : h`<span class="chip overdue">חסום</span>`}
+      ${u.role !== 'owner' ? h`<label class="row tiny" style="margin:6px 0"><input type="radio" name="r${u.id}" data-role="${u.id}" value="0" ${!u.secondary_admin ? raw('checked') : ''} ${u.active ? '' : raw('disabled')}> צפייה בלבד
+        <input type="radio" name="r${u.id}" data-role="${u.id}" value="1" ${u.secondary_admin ? raw('checked') : ''} ${u.active ? '' : raw('disabled')}> אדמין משני בפיקוח</label>
+        <div class="row" style="margin-top:6px;gap:6px">${u.active ? h`<button class="btn sm danger" data-off="${u.id}">חסימה</button>` : h`<button class="btn sm" data-on="${u.id}">ביטול חסימה</button>`}
+        <button class="btn sm sec" data-rl="${u.id}">קישור איפוס סיסמה</button><button class="btn sm ghost" data-r2="${u.id}">איפוס אימות דו-שלבי</button></div>` : ''}
+    </div></li>`)}</ul><p class="tiny muted">חסימה מנתקת מיד את כל המכשירים של המשתמש, כולל מכשיר שכבר מחובר: הבקשה הבאה שלו נדחית בשרת.</p></div>`;
   const reload = () => usersView(main);
-  const showLink = (title, o, extra = '') => {
-    const link = o.link.startsWith('http') ? o.link : location.origin + '/' + o.link.replace(/^\//, '');
-    sheet(title, h`${extra ? h`<p>${extra}</p>` : ''}${o.sent === 'email' ? h`<p class="good">נשלח בדוא״ל.</p>` : ''}<p class="code">${link}</p><p class="tiny muted">הקישור אישי וחד-פעמי, בתוקף עד ${dt(o.expiresAt)}. אל תפרסם אותו בקבוצה.</p>
-      <a class="btn sm" href="https://wa.me/?text=${encodeURIComponent(title + ': ' + link)}" target="_blank" rel="noopener">שליחה בוואטסאפ</a>`);
-  };
-  $$('[data-role]', main).forEach(x => x.onchange = async () => { try { await api('POST', `/api/users/${x.dataset.role}/secondary`, { on: x.value === '1' }); toast('ההרשאה עודכנה'); } catch (e) { toast(e.message, true); } reload(); });
-  $$('[data-rl]', main).forEach(b => b.onclick = async () => { try { showLink('קישור לאיפוס סיסמה', await api('POST', `/api/users/${b.dataset.rl}/reset-link`, {}), 'התפקיד וההרשאות נשמרים. כל החיבורים של המשתמש ינותקו אחרי האיפוס.'); } catch (e) { toast(e.message, true); } });
-  $$('[data-r2]', main).forEach(b => b.onclick = async () => { if (!confirm('לאפס את האימות הדו-שלבי? המשתמש ינותק ויגדיר מחדש.')) return; try { await api('POST', `/api/users/${b.dataset.r2}/reset-2fa`, {}); toast('אופס'); } catch (e) { toast(e.message, true); } });
-  $$('[data-rv]', main).forEach(b => b.onclick = async () => { await api('POST', `/api/invites/${b.dataset.rv}/revoke`, {}); reload(); });
-  $$('[data-ri]', main).forEach(b => b.onclick = async () => { try { showLink('הזמנה לחשבון שותפים', await api('POST', `/api/invites/${b.dataset.ri}/reissue`, {}), 'ההזמנה הקודמת בוטלה.'); reload(); } catch (e) { toast(e.message, true); } });
-  $('#ni', main).onclick = () => { const s = sheet('הזמנה אישית', h`<div id="f"></div>`); inviteForm($('#f', s.el), () => { reload(); }); };
+  inviteForm($('#newinv', main), () => setTimeout(reload, 1500));
+  const doit = async (url, body, msg) => { try { await api('POST', url, body); toast(msg); } catch (e) { toast(e.message, true); } reload(); };
+  $('#rf', main).onclick = reload;
+  $$('[data-role]', main).forEach(x => x.onchange = () => doit(`/api/users/${x.dataset.role}/secondary`, { on: x.value === '1' }, 'ההרשאה עודכנה'));
+  $$('[data-off]', main).forEach(b => b.onclick = () => confirm('לחסום את המשתמש? כל המכשירים שלו ינותקו מיד.') && doit(`/api/users/${b.dataset.off}/active`, { on: false }, 'המשתמש נחסם וכל המכשירים נותקו'));
+  $$('[data-on]', main).forEach(b => b.onclick = () => doit(`/api/users/${b.dataset.on}/active`, { on: true }, 'החסימה בוטלה'));
+  $$('[data-rl]', main).forEach(b => b.onclick = async () => {
+    try {
+      const o = await api('POST', `/api/users/${b.dataset.rl}/reset-link`, {}); const link = o.link.startsWith('http') ? o.link : location.origin + '/' + o.link.replace(/^\//, '');
+      sheet('קישור לאיפוס סיסמה', h`<p>התפקיד וההרשאות נשמרים. כל החיבורים של המשתמש ינותקו אחרי האיפוס.</p><p class="code">${link}</p><p class="tiny muted">הקישור אישי וחד-פעמי, בתוקף עד ${dt(o.expiresAt)}. מסור אותו בערוץ פרטי בלבד.</p>`);
+    } catch (e) { toast(e.message, true); }
+  });
+  $$('[data-r2]', main).forEach(b => b.onclick = () => confirm('לאפס את האימות הדו-שלבי? המשתמש ינותק ויגדיר מחדש.') && doit(`/api/users/${b.dataset.r2}/reset-2fa`, {}, 'אופס'));
+  $$('[data-rv]', main).forEach(b => b.onclick = () => confirm('לבטל את ההזמנה? הקישור והקוד יפסיקו לעבוד מיד.') && doit(`/api/invites/${b.dataset.rv}/revoke`, {}, 'ההזמנה בוטלה'));
+  $$('[data-rs]', main).forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { const o = await api('POST', `/api/invites/${b.dataset.rs}/resend`, {}); toast(o.mail === 'sent' ? 'נשלחו קישור וקוד חדשים' : 'השליחה נכשלה: ' + (o.mailError || o.mailLabel), o.mail !== 'sent'); } catch (e) { toast(e.message, true); }
+    reload();
+  });
 }

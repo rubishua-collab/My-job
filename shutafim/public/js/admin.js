@@ -2,7 +2,6 @@
 import { range, api, get, h, raw, $, $$, sheet, toast, S, ils, ilsT, dmy, dt, todayIL, toAg, pname, DAYS, bindSubmit, field, fileField, uploadFrom, esc, segs } from './core.js';
 import { voidForm } from './forms.js';
 import { connectPhoneUI } from './push.js';
-import { inviteForm } from './auth.js';
 
 const W = () => S.me?.canWrite;
 const O = () => S.me?.isOwner;
@@ -222,8 +221,7 @@ export async function settingsView(main, reloadMe) {
       ${W() ? h`<button class="btn sm" id="ss">שמירה</button>` : ''}</div>
     <div class="card"><h3>🔔 חיבור האייפון שלי</h3><p class="small muted">${O() ? 'כל בקשה חדשה, שינוי או משיכה של בקשה, כניסה ממכשיר חדש, ניסיונות כניסה חריגים ושינויי הרשאות שולחים התראה לאייפון הזה. במסך הנעילה מופיע נוסח כללי בלבד; הפרטים נפתחים אחרי כניסה. רק המנהל הראשי משנה את המכשיר שמקבל התראות מנהל.' : 'תקבל התראה כשבקשה שלך אושרה, נדחתה או הוחזרה לתיקון.'}</p><div id="push"></div></div>
     ${O() ? h`
-      <div class="card"><h3>שותפים והרשאות</h3><div id="users"></div></div>
-      <div class="card"><h3>הזמנות</h3><div id="invs"></div><button class="btn sm sec" id="ni">＋ הזמנה חדשה</button></div>
+      <div class="card"><h3>משתמשים והזמנות</h3><p class="small muted">הזמנת משתמשים בדוא״ל, מעקב מסירה, הרשאות וחסימה — במסך אחד.</p><a class="btn sm" href="#/users">למסך ניהול משתמשים והזמנות</a></div>
       <div class="card"><h3>גיבויים</h3><div id="bk"></div></div>` : ''}
     <div class="card"><h3>האבטחה שלי</h3>
       <p class="small">אימות דו-שלבי: <b class="good">פעיל</b> · שם משתמש: <b>${S.me.username || 'לא הוגדר'}</b></p>
@@ -243,38 +241,6 @@ export async function settingsView(main, reloadMe) {
   $('#chp', main).onclick = async () => { try { await api('POST', '/api/auth/password', { current: $('#cp', main).value, password: $('#np', main).value }); toast('הסיסמה שונתה. שאר החיבורים נותקו.'); } catch (e) { toast(e.message, true); } };
   connectPhoneUI($('#push', main));
   if (!O()) return;
-  const users = async () => {
-    const list = await get('/api/users');
-    const el = $('#users', main);
-    el.innerHTML = list.filter(u => u.role === 'partner').map(u => h`<div style="margin-bottom:10px"><b>${u.name}</b> <span class="tiny muted">${u.login}</span>
-      ${u.active ? '' : h` <span class="chip overdue">גישה בוטלה</span>`}
-      <label class="row" style="margin:8px 0"><input type="checkbox" data-sec="${u.id}" ${u.secondary_admin ? raw('checked') : ''} ${u.active ? '' : raw('disabled')}> <b>אדמין משני בפיקוח</b></label>
-      <p class="tiny muted">${u.secondary_admin ? 'אדמין משני בפיקוח: עובד בכל המסכים ומכין שינויים, וכל שינוי נשלח אליך לאישור לפני שהוא נכנס לחשבון.' : 'צפייה בלבד.'} בעלות באתר, הזמנות, הרשאות והטלפון להתראות — רק אצלך.</p>
-      <p class="tiny muted">חיבורים פעילים: ${u.sessions.length}${u.sessions[0] ? ` · אחרון ${dt(u.sessions[0].last_at)}` : ''} · אימות דו-שלבי: ${u.totp_on ? 'פעיל' : 'לא הוגדר'}</p>
-      <div class="row">${u.active ? h`<button class="btn sm danger" data-off="${u.id}">ביטול הרשאה מיידי</button><button class="btn sm sec" data-lo="${u.id}">ניתוק כל החיבורים</button>` : h`<button class="btn sm" data-on="${u.id}">החזרת גישה</button>`}
-      <button class="btn sm ghost" data-r2="${u.id}">איפוס אימות דו-שלבי</button></div></div>`).join('') || '<p class="muted small">השותף עדיין לא הצטרף. שלח לו הזמנה.</p>';
-    const doit = async (url, body, msg) => { try { await api('POST', url, body); toast(msg); users(); } catch (e) { toast(e.message, true); users(); } };
-    $$('[data-sec]', el).forEach(c => c.onchange = () => doit(`/api/users/${c.dataset.sec}/secondary`, { on: c.checked }, c.checked ? 'השותף הוא עכשיו אדמין משני' : 'השותף חזר לצפייה בלבד'));
-    $$('[data-off]', el).forEach(b => b.onclick = () => confirm('לבטל את הגישה של השותף ולנתק אותו מיד?') && doit(`/api/users/${b.dataset.off}/active`, { on: false }, 'הגישה בוטלה וכל החיבורים נותקו'));
-    $$('[data-on]', el).forEach(b => b.onclick = () => doit(`/api/users/${b.dataset.on}/active`, { on: true }, 'הגישה הוחזרה'));
-    $$('[data-lo]', el).forEach(b => b.onclick = () => doit(`/api/users/${b.dataset.lo}/logout-all`, {}, 'כל החיבורים נותקו'));
-    $$('[data-r2]', el).forEach(b => b.onclick = () => confirm('לאפס את האימות הדו-שלבי של השותף? הוא ינותק ויידרש להגדיר אותו מחדש.') && doit(`/api/users/${b.dataset.r2}/reset-2fa`, {}, 'האימות אופס'));
-  };
-  const invs = async () => {
-    const list = await get('/api/invites');
-    const ST = { pending: ['ממתינה', 'planned'], verified: ['פרטי הקשר אומתו', 'planned'], used: ['נוצלה', 'paid'], expired: ['פג תוקף', 'void'], revoked: ['בוטלה', 'void'] };
-    $('#invs', main).innerHTML = list.length ? h`<ul class="list">${list.map(i => h`<li><div class="main"><b>${i.name} · <span class="num">${i.contact}</span></b>
-      <span class="tiny muted">נוצרה ${dt(i.createdAt)} · בתוקף עד ${dt(i.expiresAt)}${i.usedAt ? ' · נוצלה ' + dt(i.usedAt) : ''}</span>
-      ${i.manualCode ? h`<div class="note-box small">קוד האימות שהשותף ביקש: <b class="num">${i.manualCode}</b> — מסור אותו לשותף עצמו בשיחה ישירה.</div>` : ''}</div>
-      <span class="chip ${ST[i.status][1]}">${ST[i.status][0]}</span>
-      ${['pending', 'verified'].includes(i.status) ? h`<button class="btn ghost sm" data-rv="${i.id}">ביטול</button>` : ''}${i.status !== 'used' ? h`<button class="btn ghost sm" data-ri="${i.id}">הנפקה מחדש</button>` : ''}</li>`)}</ul>` : h`<p class="muted small">אין הזמנות.</p>`;
-    $$('[data-rv]', main).forEach(b => b.onclick = async () => { await api('POST', `/api/invites/${b.dataset.rv}/revoke`, {}); invs(); });
-    $$('[data-ri]', main).forEach(b => b.onclick = async () => {
-      try { const o = await api('POST', `/api/invites/${b.dataset.ri}/reissue`, {}); const link = o.link.startsWith('http') ? o.link : location.origin + '/' + o.link.replace(/^\//, ''); sheet('הזמנה חדשה', h`<p>ההזמנה הקודמת בוטלה. הקישור החדש:</p><p class="code">${link}</p><a class="btn sm" href="https://wa.me/?text=${encodeURIComponent('הזמנה לחשבון שותפים: ' + link)}" target="_blank">שליחה בוואטסאפ</a>`); invs(); }
-      catch (e) { toast(e.message, true); }
-    });
-  };
-  $('#ni', main).onclick = () => { const s = sheet('הזמנת שותף', h`<div id="f"></div>`); inviteForm($('#f', s.el), invs); };
   const bk = async () => {
     const list = await get('/api/backups');
     $('#bk', main).innerHTML = h`<p class="small muted">גיבוי אוטומטי מוצפן פעם ביום, ומיד אחריו בדיקת שחזור (פתיחת העותק, בדיקת תקינות והשוואת רשומות ויתרות).</p>
@@ -282,7 +248,7 @@ export async function settingsView(main, reloadMe) {
       <button class="btn sm sec" id="bn">גיבוי ובדיקת שחזור עכשיו</button>`;
     $('#bn', main).onclick = async () => { try { const o = await api('POST', '/api/backups', {}); toast(o.ok ? 'הגיבוי נוצר והשחזור נבדק' : 'בדיקת השחזור נכשלה', !o.ok); bk(); } catch (e) { toast(e.message, true); } };
   };
-  users(); invs(); bk();
+  bk();
 }
 
 // ---------- יומן ביקורת ותנועות ----------

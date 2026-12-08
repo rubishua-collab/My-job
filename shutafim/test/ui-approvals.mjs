@@ -11,6 +11,9 @@ import { totpNow, todayIL } from '../server/util.js';
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const shots = process.argv[2] || path.join(os.tmpdir(), 'shutafim-shots-approvals');
 fs.mkdirSync(shots, { recursive: true });
+import { fakeMailbox } from './helpers.js';
+const mail = await fakeMailbox();
+process.env.RESEND_API_URL = mail.url; process.env.RESEND_API_KEY = 're_test_dummy'; process.env.MAIL_FROM = 'חשבון שותפים <invites@test.local>';
 process.env.SETUP_CODE = 'ui-setup-code';
 process.env.PUSH_ALLOW_ANY = '1';
 const dataDir = fs.mkdtempSync(path.join(process.env.TEST_TMP || os.tmpdir(), 'shutafim-ui2-'));
@@ -76,13 +79,10 @@ const pdf = fs.readFileSync(pdfPath);
 ok(pdf.subarray(0, 5).toString() === '%PDF-' && pdf.length > 20000 && /%%EOF$/.test(pdf.toString('latin1').trim()), `קובץ PDF תקין (${Math.round(pdf.length / 1024)}KB)`);
 
 // ---- השותף: הזמנה → הפעלה עם שם משתמש → אדמין משני בפיקוח ----
-const inv = await R.api('POST', '/api/invites', { partnerId: P['שותף ב׳'], contactType: 'email', contact: 'partner@example.com', name: 'שותף ב׳', hours: 48 });
+await R.api('POST', '/api/invites', { partnerId: P['שותף ב׳'], email: 'partner@example.com', name: 'שותף ב׳' });
 const B = await phone('partner');
-const tok = inv.link.split('/join/')[1];
-await B.api('POST', `/api/join/${tok}/send`, { contact: 'partner@example.com' });
-const mc = (await R.api('GET', '/api/invites')).find(x => x.id === inv.id).manualCode;
-await B.api('POST', `/api/join/${tok}/verify`, { code: mc });
-await B.api('POST', `/api/join/${tok}/complete`, { password: 'PartnerPass99', name: 'שותף ב׳', username: 'partner.b' });
+const pm = mail.last('partner@example.com');
+await B.api('POST', `/api/join/${mail.tokenOf(pm)}/complete`, { code: mail.codeOf(pm), password: 'PartnerPass99', name: 'שותף ב׳', username: 'partner.b' });
 const pt = await B.api('POST', '/api/auth/totp/start'); const pSecret = pt.secret.replace(/\s/g, '');
 await B.api('POST', '/api/auth/totp/confirm', { code: totpNow(pSecret) });
 const pu = (await R.api('GET', '/api/users')).find(u => u.role === 'partner');

@@ -6,6 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { totpNow, todayIL, addMonths } from '../server/util.js';
+import { fakeMailbox } from './helpers.js';
+const mail = await fakeMailbox();
+process.env.RESEND_API_URL = mail.url; process.env.RESEND_API_KEY = 're_test_dummy'; process.env.MAIL_FROM = 'חשבון שותפים <invites@test.local>';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const shots = process.argv[2] || path.join(os.tmpdir(), 'shutafim-shots');
@@ -51,9 +54,10 @@ await page.check('#saved'); await page.click('#cont');
 await page.waitForSelector('#pc');
 await shot('setup-3-phone');
 await page.click('#skip');
-await page.waitForSelector('#ic');
-await page.fill('#ic', 'dani@example.com'); await page.click('#ig');
+await page.waitForSelector('#ie');
+await page.fill('#ie', 'dani@example.com'); await page.click('#ig');
 await page.waitForSelector('#io .ok-box');
+if (!mail.last('dani@example.com')) throw new Error('דוא״ל ההזמנה לא הגיע לתיבת הבדיקה');
 await shot('setup-4-invite');
 await page.click('#fin');
 await page.waitForSelector('.quick');
@@ -160,18 +164,15 @@ for (let i = 0; i < 2; i++) {
 await shot('closing-paid');
 
 // השותף מצטרף ומשנה אחוזים כאדמין משני — יוצר התראה
-const inv = (await api('GET', '/api/invites'))[0];
 const pctx = await browser.newContext({ ...devices['iPhone 13'], locale: 'he-IL', timezoneId: 'Asia/Jerusalem' });
 const pp = await pctx.newPage();
 pp.on('pageerror', e => errors.push('partner: ' + e.message));
-const reissue = await api('POST', `/api/invites/${inv.id}/reissue`, {});
-await pp.goto(base + '/#/join/' + reissue.link.split('/join/')[1]);
-await pp.waitForSelector('#ct'); await pp.fill('#ct', 'dani@example.com'); await pp.click('#js');
+const msg = mail.last('dani@example.com');
+await pp.goto(base + '/#/join/' + mail.tokenOf(msg));
 await pp.waitForSelector('#vc');
+await pp.fill('#vc', mail.codeOf(msg)); await pp.fill('#un', 'dani'); await pp.fill('#pw', 'PartnerPass99'); await pp.fill('#pw2', 'PartnerPass99');
 await pp.screenshot({ path: path.join(shots, `${String(++n).padStart(2, '0')}-partner-join-code.png`), fullPage: true });
-const code = (await api('GET', '/api/invites')).find(i => i.status === 'pending').manualCode;
-await pp.fill('#vc', code); await pp.click('#jv');
-await pp.waitForSelector('#pw'); await pp.fill('#pw', 'PartnerPass99'); await pp.click('#jc2');
+await pp.click('#go');
 await pp.waitForSelector('#tc');
 const ps = (await pp.textContent('.code')).replace(/\s/g, '');
 await pp.fill('#tc', totpNow(ps)); await pp.click('#tg');
@@ -180,9 +181,11 @@ await pp.waitForSelector('.note-box');
 await pp.screenshot({ path: path.join(shots, `${String(++n).padStart(2, '0')}-partner-viewer-home.png`), fullPage: true });
 
 // המנהל מפעיל ״אדמין משני״ מההגדרות (עם אימות חוזר)
-await page.goto(base + '/#/settings'); await page.waitForSelector('[data-sec]');
+await page.goto(base + '/#/settings'); await page.waitForSelector('text=חיבור האייפון שלי');
 await shot('settings');
-await page.check('[data-sec]');
+await page.goto(base + '/#/users'); await page.waitForSelector('[data-role][value="1"]');
+await shot('users');
+await page.check('[data-role][value="1"]');
 await page.waitForTimeout(800);
 if (await page.$('#ra-code')) { await page.fill('#ra-code', totpNow(secret, Date.now() + 30000)); await page.click('#ra-ok'); }
 await page.waitForTimeout(600);

@@ -81,7 +81,8 @@ label.f > span { display: block; font-size: .82rem; font-weight: 700; color: var
 input, select, textarea { width: 100%; font: inherit; padding: 10px 11px; border: 1px solid #d6d1c6; border-radius: 10px; background: #fff; color: var(--ink); }
 input[type=number], input[inputmode=decimal], input[inputmode=numeric], input[type=tel], input.ltr { direction: ltr; text-align: right; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand-2); outline-offset: -1px; }
-input[type=checkbox] { width: auto; }
+input[type=checkbox], input[type=radio] { width: auto; flex: none; margin: 0 0 0 6px; }
+.chip.wrap { white-space: normal; display: inline-block; line-height: 1.4; }
 .hint { font-size: .8rem; color: var(--muted); margin-top: 3px; }
 .err-box { background: var(--bad-soft); color: var(--bad); border-radius: 10px; padding: 9px 11px; margin: 8px 0; font-size: .9rem; white-space: pre-line; }
 .ok-box { background: var(--good-soft); color: var(--good); border-radius: 10px; padding: 9px 11px; margin: 8px 0; font-size: .9rem; }

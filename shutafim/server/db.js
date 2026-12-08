@@ -28,6 +28,9 @@ function migrate(db) {
   addCol(db, 'supplier_returns', 'attachment', 'INTEGER');
   // קבלות, הרשאות, בקשות אישור ומעקב חיבורים
   addCol(db, 'receipts', 'paid_at', 'INTEGER');
+  // הזמנות בדוא״ל עם קוד: תפקיד, תוקף הקוד, מכסת שליחות ומעקב מסירה מול ספק הדיוור
+  for (const [c, d] of [['role', 'TEXT'], ['code_expires', 'INTEGER'], ['sends', 'TEXT'], ['mail_status', 'TEXT'], ['mail_id', 'TEXT'], ['mail_error', 'TEXT'], ['mail_note', 'TEXT'], ['mail_at', 'INTEGER'], ['mail_checked', 'INTEGER']]) addCol(db, 'invites', c, d);
+  db.exec('UPDATE invites SET manual_code=NULL WHERE manual_code IS NOT NULL');
   addCol(db, 'users', 'username', 'TEXT');
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_username ON users(username) WHERE username IS NOT NULL");
   addCol(db, 'sessions', 'active_at', 'INTEGER');
