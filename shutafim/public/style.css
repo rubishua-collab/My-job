@@ -200,3 +200,27 @@ details > summary { cursor: pointer; padding: 4px 0; }
 /* שדה קוד האימות מהדוא״ל: גדול, ספרות בלבד, משמאל לימין */
 input.otp { font-family: ui-monospace, Menlo, monospace; font-size: 28px; letter-spacing: .35em; text-align: center; direction: ltr; padding: 12px 8px; }
 input.otp::placeholder { letter-spacing: .35em; color: #c9c3b8; }
+/* תפריט ⋮, חלון אישור, הודעת ביטול, בחירה מרובה, החלקה למחיקה */
+.kebab { border: 0; background: transparent; font-size: 1.35rem; line-height: 1; width: 36px; height: 36px; border-radius: 99px; color: var(--muted); cursor: pointer; flex: none; }
+.kebab:hover, .kebab:focus-visible { background: #ebe8e1; color: var(--ink); }
+.kmenu { position: absolute; z-index: 70; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 30px rgba(20,30,25,.18); padding: 6px; min-width: 200px; animation: fade .12s; }
+.kmenu button { display: flex; gap: 10px; align-items: center; width: 100%; border: 0; background: none; font: inherit; padding: 10px 12px; border-radius: 8px; text-align: start; cursor: pointer; color: var(--ink); }
+.kmenu button:hover, .kmenu button:focus-visible { background: var(--brand-soft); outline: none; }
+.kmenu button.danger { color: var(--bad); } .kmenu button.danger:hover { background: var(--bad-soft); }
+.kmenu button.good { color: var(--good); }
+.toast.undo { display: flex; gap: 10px; align-items: center; }
+.toast.undo .btn { background: #fff; color: var(--ink); }
+ul.bullets { padding-inline-start: 18px; margin: 4px 0 10px; }
+.btn.good { background: var(--good); }
+.sel-bar { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--brand-soft); border-radius: 12px; padding: 8px 10px; margin-bottom: 8px; }
+.ev-row { position: relative; overflow: hidden; touch-action: pan-y; padding: 0 !important; }
+.ev-row .ev-in { position: relative; background: var(--card); transition: transform .18s; display: flex; gap: 8px; align-items: flex-start; padding: 10px 4px; z-index: 1; }
+.ev-row .ev-del { position: absolute; inset-block: 0; inset-inline-end: 0; width: 96px; background: var(--bad); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.ev-row.unread b.t::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 99px; background: var(--info); margin-inline-end: 6px; vertical-align: middle; }
+.icon-btn { border: 0; background: transparent; font-size: 1.05rem; width: 34px; height: 34px; border-radius: 99px; cursor: pointer; flex: none; }
+.icon-btn:hover { background: var(--bad-soft); }
+.chip.arch { background: #ebe8e1; color: var(--muted); }
+.ev-row input[type=checkbox], .pick { width: 22px; height: 22px; margin-top: 2px; flex: none; accent-color: var(--brand); }
+.ev-row .ev-main { min-width: 0; } .ev-row .ev-main > span { display: block; overflow-wrap: anywhere; }
+.list li .main { min-width: 0; }
+.list li.ev-row { display: block; } .ev-row .ev-in { width: 100%; box-sizing: border-box; align-items: center; }

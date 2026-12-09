@@ -1,5 +1,5 @@
 // סגירת חשבון וחלוקה, מרכז התראות, הגדרות (טלפון, הזמנות, הרשאות, גיבויים), יומן ביקורת ותנועות.
-import { range, api, get, h, raw, $, $$, sheet, toast, S, ils, ilsT, dmy, dt, todayIL, toAg, pname, DAYS, bindSubmit, field, codeBox, fileField, uploadFrom, esc, segs } from './core.js';
+import { range, api, get, h, raw, $, $$, sheet, toast, S, ils, ilsT, dmy, dt, todayIL, toAg, pname, DAYS, bindSubmit, field, codeBox, fileField, uploadFrom, esc, segs, kebab, setUnseen, undoToast, refresh, confirmAction, historySheet } from './core.js';
 import { voidForm } from './forms.js';
 import { connectPhoneUI } from './push.js';
 
@@ -19,6 +19,7 @@ export function moreView(main) {
     ${item('#/suppliers', '🚚', 'ספקים', 'רכישות, תשלומים, החזרות ויתרה פתוחה')}
     ${item('#/activity', '🧾', 'יומן תנועות', 'כסף ומלאי, עם סינון לפי שותף, ספק, לקוח ומוצר')}
     ${O() ? item('#/audit', '🛡️', 'יומן פעילות', 'כניסות, צפיות, ייצוא, בקשות, החלטות ושינויים — מוגן מעריכה') : ''}
+    ${O() ? item('#/bin', '♻️', 'סל מחזור', 'שחזור לקוחות, מוצרים, ספקים, משתמשים והזמנות שנמחקו') : ''}
     ${item('#/settings', '⚙️', 'הגדרות', O() ? 'חשבון, טלפון, הזמנות, הרשאות, גיבויים' : 'חשבון ואבטחה')}
   </ul></div>
   <button class="btn sec block" id="lo">יציאה</button>`;
@@ -183,19 +184,12 @@ export async function closingView(main, id) {
 
 // ---------- מרכז התראות ----------
 const DELIV = { sent: ['נמסר לטלפון', 'paid'], retry: ['ממתין לשליחה חוזרת', 'warn'], failed: ['המסירה נכשלה', 'overdue'], none: ['לא חובר טלפון', ''] };
-export async function eventsView(main) {
-  const d = await get('/api/events');
-  main.innerHTML = h`<div class="row" style="margin-bottom:10px"><h1 class="grow">מרכז התראות</h1>${O() && d.unseen ? h`<button class="btn sm sec" id="sa">סימון הכול כנקרא</button>` : ''}</div>
-    ${O() ? '' : h`<div class="note-box small">כל פעולה שאתה שומר נשלחת גם למנהל הראשי. אי אפשר להשתיק או למחוק את ההיסטוריה.</div>`}
-    <div class="card">${d.items.length ? h`<ul class="list">${d.items.map(e => h`<li class="click" data-go="#/events/${e.id}"><div class="main"><b style="${e.seen || !O() ? '' : 'color:var(--brand)'}">${e.seen || !O() ? '' : '● '}${e.short}</b>
-      <span class="tiny muted">${e.when} · ${e.actor || ''}</span><span class="tiny">${String(e.detail || '').split('\n')[0]}</span></div>
-      ${O() ? h`<span class="chip ${DELIV[e.delivery][1]}">${DELIV[e.delivery][0]}</span>` : ''}</li>`)}</ul>` : h`<p class="muted">אין התראות.</p>`}</div>`;
-  $$('[data-go]', main).forEach(li => li.onclick = () => { location.hash = li.dataset.go; });
-  if ($('#sa', main)) $('#sa', main).onclick = async () => { await api('POST', '/api/events/seen-all', {}); eventsView(main); };
-}
 export async function eventView(main, id) {
   const e = await get('/api/events/' + id);
-  main.innerHTML = h`<div class="row" style="margin-bottom:10px"><a class="btn ghost sm" href="#/events">→</a><h1 class="grow">${e.short}</h1></div>
+  main.innerHTML = h`<div class="row" style="margin-bottom:10px;align-items:center"><a class="btn ghost sm" href="#/events">→</a><h1 class="grow">${e.short}</h1>${kebab([
+      { icon: '●', label: 'סימון כלא נקראה', fn: async () => { const r = await api('POST', '/api/events/seen', { ids: [e.id], seen: false }); setUnseen(r.unseen); location.hash = '#/events'; } },
+      { icon: '🗑️', label: 'מחיקת ההתראה', danger: true, fn: async () => { const r = await api('POST', '/api/events/delete', { ids: [e.id] }); setUnseen(r.unseen); location.hash = '#/events'; undoToast('ההתראה נמחקה', async () => { const x = await api('POST', '/api/events/restore', { ids: r.ids }); setUnseen(x.unseen); if (location.hash === '#/events') refresh(); }); } },
+    ], { label: 'פעולות על ההתראה' })}</div>
     <div class="card"><p class="muted small">${e.when} · בוצע ע״י <b>${e.actor || 'המערכת'}</b></p>
       ${e.changes.length ? h`<table class="t"><tbody>${e.changes.map(c => h`<tr><td>${c.label}</td><td>${c.from ? h`<span class="diff-from">${c.from}</span> ← ` : ''}<span class="diff-to">${c.to}</span></td></tr>`)}</tbody></table>` : ''}
       <p style="white-space:pre-line">${e.detail}</p>

@@ -1,5 +1,5 @@
 // מרכז האישורים: בקשות של השותף, החלטות המנהל, מחוברים עכשיו, ניהול משתמשים והזמנות.
-import { api, get, h, raw, $, $$, sheet, toast, S, ils, ilsT, n, dmy, dt, field, esc } from './core.js';
+import { api, get, h, raw, $, $$, sheet, toast, S, ils, ilsT, n, dmy, dt, field, esc, kebab, confirmAction, historySheet, refresh, bindSubmit } from './core.js';
 import { inviteForm } from './auth.js';
 
 const O = () => S.me?.isOwner;
@@ -170,35 +170,102 @@ export async function usersView(main) {
         <span class="tiny" style="display:block;margin-top:4px">הזמנה: <span class="chip ${IS[i.status]}">${i.statusLabel}</span><br>דוא״ל: <span class="chip wrap ${MS[i.mail] || ''}">${i.mailLabel}</span></span>
         ${i.mailError ? h`<span class="tiny bad" style="display:block">סיבה: ${i.mailError}</span>` : ''}
         ${i.mailNote ? h`<span class="tiny muted" style="display:block">${i.mailNote}</span>` : ''}</div>
-        <div class="row" style="gap:6px">${i.canResend ? h`<button class="btn sm sec" data-rs="${i.id}">שלח מחדש</button>` : ''}${i.canRevoke ? h`<button class="btn ghost sm" data-rv="${i.id}">ביטול</button>` : ''}</div></li>`)}</ul>
+        ${kebab([
+          { icon: '📨', label: 'שליחה מחדש (קישור וקוד חדשים)', hide: !i.canResend, fn: () => resendInv(i.id) },
+          { icon: '✏️', label: 'תיקון פרטי ההזמנה', hide: !i.canEdit, fn: () => editInvite(i, reload) },
+          { icon: '⛔', label: 'ביטול ההזמנה', hide: !i.canRevoke, danger: true, fn: () => revokeInv(i) },
+          { icon: '🗑️', label: 'מחיקת ההזמנה', hide: !i.canDelete, danger: true, fn: () => deleteInv(i) },
+        ], { label: 'פעולות על ההזמנה' })}</li>`)}</ul>
+        ${invs.some(i => i.canDelete) ? h`<button class="btn ghost sm" id="inv-clean">🧹 מחיקת הזמנות ישנות (שנוצלו, בוטלו או פגו)</button>` : ''}
         <p class="tiny muted">״שלח מחדש״ שולח קישור וקוד חדשים ומחדש את התוקף ל-48 שעות; הקישור והקוד הקודמים מפסיקים לעבוד. ״נמסר״ מוצג רק לפי אישור מסירה מספק הדיוור.</p>` : h`<p class="muted small">אין הזמנות.</p>`}
       <button class="btn ghost sm" id="rf">רענון מצב המסירה</button></div>
     <div class="card"><h3>משתמשים</h3><ul class="list">${list.map(u => h`<li><div class="main"><b>${u.name} · ${u.roleLabel}</b>
+      <span class="tiny">${u.status && u.status !== 'active' ? h`<span class="chip overdue">${u.statusLabel}</span> ` : ''}${u.partnerName ? h`שותף: ${u.partnerName} · ` : ''}התחברות אחרונה: ${u.last_login_at ? dt(u.last_login_at) : 'עוד לא התחבר'}</span>
+      ${u.block_reason ? h`<span class="tiny muted" style="display:block">סיבה: ${u.block_reason}</span>` : ''}
       <span class="tiny muted">${u.username ? 'שם משתמש: ' + u.username + ' · ' : ''}${u.login} · דוא״ל לקודי אימות: ${u.email || '—'} (${u.email_verified_at ? 'מאומת' : 'טרם אומת — יאומת בכניסה הבאה'}) · חיבורים: ${u.sessions.length}</span>
       <span class="tiny muted" style="display:block">מקור: ${u.origin?.label || '—'}</span>
-      ${u.active ? '' : h`<span class="chip overdue">חסום</span>`}
       ${u.role !== 'owner' ? h`<label class="row tiny" style="margin:6px 0"><input type="radio" name="r${u.id}" data-role="${u.id}" value="0" ${!u.secondary_admin ? raw('checked') : ''} ${u.active ? '' : raw('disabled')}> צפייה בלבד
         <input type="radio" name="r${u.id}" data-role="${u.id}" value="1" ${u.secondary_admin ? raw('checked') : ''} ${u.active ? '' : raw('disabled')}> אדמין משני בפיקוח</label>
-        <div class="row" style="margin-top:6px;gap:6px">${u.active ? h`<button class="btn sm danger" data-off="${u.id}">חסימה</button>` : h`<button class="btn sm" data-on="${u.id}">ביטול חסימה</button>`}
-        <button class="btn sm sec" data-rl="${u.id}">קישור איפוס סיסמה</button></div>` : ''}
-    </div></li>`)}</ul><p class="tiny muted">חסימה מנתקת מיד את כל המכשירים של המשתמש, כולל מכשיר שכבר מחובר: הבקשה הבאה שלו נדחית בשרת.</p></div>`;
-  const reload = () => usersView(main);
+        ` : ''}
+    </div>${kebab([
+      { icon: '✏️', label: 'עריכת פרטים והרשאה', hide: u.role === 'owner', fn: () => editUser(u, reload) },
+      { icon: '🔑', label: 'קישור איפוס סיסמה', hide: u.role === 'owner', fn: () => resetLink(u.id) },
+      { icon: '📴', label: 'ניתוק מכל המכשירים', hide: u.role === 'owner' || !u.sessions.length, fn: () => logoutAll(u) },
+      { icon: '⏸️', label: 'השעיה זמנית', hide: u.role === 'owner' || u.status !== 'active', fn: () => setStatus(u, 'suspended') },
+      { icon: '🚫', label: 'חסימה', hide: u.role === 'owner' || u.status === 'blocked', danger: true, fn: () => setStatus(u, 'blocked') },
+      { icon: '▶️', label: 'החזרה לפעילות', hide: u.role === 'owner' || u.status === 'active', good: true, fn: () => setStatus(u, 'active') },
+      { icon: '📜', label: 'היסטוריית שינויים', fn: () => historySheet('user', u.id, `היסטוריה · ${u.name}`) },
+      { icon: '🗑️', label: 'מחיקת משתמש', hide: u.role === 'owner', danger: true, fn: () => deleteUser(u) },
+    ], { label: 'פעולות על המשתמש' })}</li>`)}</ul><p class="tiny muted">השעיה או חסימה מנתקות מיד את כל המכשירים של המשתמש, כולל מכשיר שכבר מחובר: הבקשה הבאה שלו נדחית בשרת. מחיקת משתמש לא מוחקת את הפעולות שעשה — ההיסטוריה העסקית ויומן הפעילות נשמרים, והמשתמש עובר לסל המחזור.</p></div>`.s;
+  const reload = () => refresh();
   inviteForm($('#newinv', main), () => setTimeout(reload, 1500));
-  const doit = async (url, body, msg) => { try { await api('POST', url, body); toast(msg); } catch (e) { toast(e.message, true); } reload(); };
+  const doit = async (url, body, msg) => { try { await api('POST', url, body); toast(msg); } catch (e) { toast(e.message, true); } refresh(); };
   $('#rf', main).onclick = reload;
   $$('[data-role]', main).forEach(x => x.onchange = () => doit(`/api/users/${x.dataset.role}/secondary`, { on: x.value === '1' }, 'ההרשאה עודכנה'));
-  $$('[data-off]', main).forEach(b => b.onclick = () => confirm('לחסום את המשתמש? כל המכשירים שלו ינותקו מיד.') && doit(`/api/users/${b.dataset.off}/active`, { on: false }, 'המשתמש נחסם וכל המכשירים נותקו'));
-  $$('[data-on]', main).forEach(b => b.onclick = () => doit(`/api/users/${b.dataset.on}/active`, { on: true }, 'החסימה בוטלה'));
-  $$('[data-rl]', main).forEach(b => b.onclick = async () => {
-    try {
-      const o = await api('POST', `/api/users/${b.dataset.rl}/reset-link`, {}); const link = o.link.startsWith('http') ? o.link : location.origin + '/' + o.link.replace(/^\//, '');
-      sheet('קישור לאיפוס סיסמה', h`<p>התפקיד וההרשאות נשמרים. כל החיבורים של המשתמש ינותקו אחרי האיפוס.</p><p class="code">${link}</p><p class="tiny muted">הקישור אישי וחד-פעמי, בתוקף עד ${dt(o.expiresAt)}. מסור אותו בערוץ פרטי בלבד.</p>`);
-    } catch (e) { toast(e.message, true); }
+  if ($('#inv-clean', main)) $('#inv-clean', main).onclick = async () => {
+    const ok = await confirmAction({ title: 'מחיקת הזמנות ישנות', what: 'כל ההזמנות שנוצלו, בוטלו או שפג תוקפן', needReason: false, okLabel: 'מחיקה', restorable: true, effects: ['הזמנות ממתינות לא נמחקות', 'החשבונות שנפתחו מההזמנות לא מושפעים'] });
+    if (ok === null) return; await doit('/api/invites/cleanup', {}, 'ההזמנות הישנות נמחקו');
+  };
+  async function resendInv(id) {
+    const o = await api('POST', `/api/invites/${id}/resend`, {}); toast(o.mail === 'sent' ? 'נשלחו קישור וקוד חדשים' : 'השליחה נכשלה: ' + (o.mailError || o.mailLabel), o.mail !== 'sent'); refresh();
+  }
+  async function revokeInv(i) {
+    const ok = await confirmAction({ title: 'ביטול הזמנה', what: 'הזמנה', name: i.email, needReason: false, okLabel: 'ביטול ההזמנה', effects: ['הקישור והקוד יפסיקו לעבוד מיד'] });
+    if (ok !== null) await doit(`/api/invites/${i.id}/revoke`, {}, 'ההזמנה בוטלה');
+  }
+  async function deleteInv(i) {
+    const ok = await confirmAction({ what: 'הזמנה', name: i.email, needReason: false, restorable: true, effects: ['ההזמנה תוסר מהרשימה ותעבור לסל המחזור'] });
+    if (ok !== null) await doit(`/api/invites/${i.id}/delete`, {}, 'ההזמנה נמחקה');
+  }
+  async function resetLink(id) {
+    const o = await api('POST', `/api/users/${id}/reset-link`, {}); const link = o.link.startsWith('http') ? o.link : location.origin + '/' + o.link.replace(/^\//, '');
+    sheet('קישור לאיפוס סיסמה', h`<p>התפקיד וההרשאות נשמרים. כל החיבורים של המשתמש ינותקו אחרי האיפוס.</p><p class="code">${link}</p><p class="tiny muted">הקישור אישי וחד-פעמי, בתוקף עד ${dt(o.expiresAt)}. מסור אותו בערוץ פרטי בלבד.</p>`);
+  }
+  async function logoutAll(u) {
+    const ok = await confirmAction({ title: 'ניתוק מכל המכשירים', what: 'משתמש', name: u.name, needReason: false, danger: false, okLabel: 'ניתוק', effects: [`${u.sessions.length} חיבורים פעילים ינותקו מיד`, 'המשתמש יוכל להתחבר שוב עם קוד מהדוא״ל'] });
+    if (ok !== null) await doit(`/api/users/${u.id}/logout-all`, {}, 'המשתמש נותק מכל המכשירים');
+  }
+  async function setStatus(u, st) {
+    const T = { suspended: ['השעיה זמנית', 'השעיה', ['כל המכשירים ינותקו מיד', 'ההרשאות והשיוך נשמרים — אפשר להחזיר לפעילות בכל רגע']], blocked: ['חסימת משתמש', 'חסימה', ['כל המכשירים ינותקו מיד', 'הזמנות ממתינות לכתובת שלו יבוטלו', 'ההיסטוריה נשמרת']], active: ['החזרה לפעילות', 'החזרה לפעילות', ['המשתמש יוכל להתחבר שוב (נדרש אימות בקוד מהדוא״ל שלך)']] }[st];
+    const r = await confirmAction({ title: T[0], what: 'משתמש', name: u.name, needReason: st !== 'active', danger: st !== 'active', okLabel: T[1], effects: T[2] });
+    if (r !== null) await doit(`/api/users/${u.id}/status`, { status: st, reason: r }, st === 'active' ? 'המשתמש הוחזר לפעילות' : `${T[1]} בוצעה — המשתמש נותק מכל המכשירים`);
+  }
+  async function deleteUser(u) {
+    const r = await confirmAction({ title: 'מחיקת משתמש', what: 'משתמש', name: `${u.name} (${u.email || u.login})`, restorable: true,
+      effects: ['הגישה נחסמת וכל המכשירים מתנתקים מיד', 'הפעולות שעשה, הבקשות, הקבלות ויומן הפעילות נשמרים ולא נמחקים', `השותף ${u.partnerName || ''} מתפנה לשיוך חדש`, 'שחזור מסל המחזור מחזיר את המשתמש במצב מושעה'] });
+    if (r !== null) await doit(`/api/users/${u.id}/delete`, { reason: r }, 'המשתמש נמחק ועבר לסל המחזור');
+  }
+}
+
+
+// עריכת משתמש: שם, שם משתמש, דוא״ל (שינוי מחייב אימות מחדש), שותף משויך והרשאה
+async function editUser(u, done) {
+  const meta = await get('/api/invites/meta');
+  const s = sheet(`עריכת משתמש · ${u.name}`, h`
+    ${field('שם', raw(`<input id="eu-n" value="${esc(u.name)}" maxlength="60">`))}
+    ${field('שם משתמש', raw(`<input id="eu-u" class="ltr" value="${esc(u.username || '')}" autocapitalize="off">`))}
+    ${field('דוא״ל לקודי אימות', raw(`<input id="eu-e" class="ltr" type="email" value="${esc(u.email || '')}">`), 'שינוי הכתובת מנתק את המשתמש, והכתובת החדשה תאומת בקוד בכניסה הבאה')}
+    ${field('שותף משויך', raw(`<select id="eu-p">${meta.partners.map(p => `<option value="${p.id}" ${p.id === u.partner_id ? 'selected' : ''} ${!p.free && p.id !== u.partner_id ? 'disabled' : ''}>${esc(p.name)}${!p.free && p.id !== u.partner_id ? ' (משויך)' : ''}</option>`).join('')}</select>`))}
+    ${field('הרשאה', raw(`<select id="eu-r"><option value="viewer" ${!u.secondary_admin ? 'selected' : ''}>צפייה בלבד</option><option value="secondary" ${u.secondary_admin ? 'selected' : ''}>אדמין משני בפיקוח</option></select>`))}
+    <p class="tiny muted">שמירה דורשת אימות בקוד מהדוא״ל שלך.</p>
+    <button class="btn block good" id="eu-ok">שמירה</button>`);
+  bindSubmit(s.el, '#eu-ok', async () => {
+    await api('POST', `/api/users/${u.id}/edit`, { name: $('#eu-n', s.el).value, username: $('#eu-u', s.el).value, email: $('#eu-e', s.el).value, partnerId: Number($('#eu-p', s.el).value), role: $('#eu-r', s.el).value });
+    s.close(true); toast('פרטי המשתמש עודכנו'); done();
   });
-  $$('[data-rv]', main).forEach(b => b.onclick = () => confirm('לבטל את ההזמנה? הקישור והקוד יפסיקו לעבוד מיד.') && doit(`/api/invites/${b.dataset.rv}/revoke`, {}, 'ההזמנה בוטלה'));
-  $$('[data-rs]', main).forEach(b => b.onclick = async () => {
-    b.disabled = true;
-    try { const o = await api('POST', `/api/invites/${b.dataset.rs}/resend`, {}); toast(o.mail === 'sent' ? 'נשלחו קישור וקוד חדשים' : 'השליחה נכשלה: ' + (o.mailError || o.mailLabel), o.mail !== 'sent'); } catch (e) { toast(e.message, true); }
-    reload();
+}
+// תיקון הזמנה שטרם נוצלה: הקישור והקוד הקודמים מבוטלים ונשלחים חדשים
+async function editInvite(i, done) {
+  const meta = await get('/api/invites/meta');
+  const s = sheet('תיקון פרטי הזמנה', h`
+    <div class="note-box small">שמירה מבטלת מיד את הקישור והקוד שנשלחו, ושולחת הזמנה חדשה לכתובת המעודכנת.</div>
+    ${field('דוא״ל המוזמן', raw(`<input id="ei-e" class="ltr" type="email" value="${esc(i.email)}">`))}
+    ${field('שם (לא חובה)', raw(`<input id="ei-n" value="${esc(i.name || '')}">`))}
+    ${field('שותף משויך', raw(`<select id="ei-p">${meta.partners.map(p => `<option value="${p.id}" ${p.id === i.partnerId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`))}
+    ${field('הרשאה', raw(`<select id="ei-r">${meta.roles.map(r => `<option value="${r.v}" ${r.v === i.role ? 'selected' : ''}>${r.label}</option>`).join('')}</select>`))}
+    <button class="btn block good" id="ei-ok">שמירה ושליחה מחדש</button>`);
+  bindSubmit(s.el, '#ei-ok', async () => {
+    const o = await api('POST', `/api/invites/${i.id}/edit`, { email: $('#ei-e', s.el).value, name: $('#ei-n', s.el).value, partnerId: Number($('#ei-p', s.el).value), role: $('#ei-r', s.el).value });
+    s.close(true); toast(o.mail === 'sent' || o.view?.mail === 'sent' ? 'ההזמנה עודכנה ונשלחה מחדש' : 'ההזמנה עודכנה'); done();
   });
 }

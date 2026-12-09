@@ -219,3 +219,96 @@ export async function uploadFrom(root, id) {
 
 // תיאור תנועה מהשרת: קטעי טקסט, חלקם קישורים לכרטיס (לקוח, ספק, רכישה)
 export const segs = (arr = []) => raw(arr.map(s => s.href && /^#\/[\w/?=&.-]*$/.test(s.href) ? `<a href="${esc(s.href)}">${esc(s.t)}</a>` : esc(s.t)).join(''));
+
+// ---------- כלים אחידים לניהול רשומות ----------
+// רענון המסך הנוכחי בלי לאבד את מיקום הגלילה (אחרי עריכה, מחיקה או שחזור)
+export async function refresh() { const y = window.scrollY; S.keepScroll = true; try { await S.route?.(); } finally { S.keepScroll = false; } window.scrollTo(0, y); }
+// מונה הפעמון: מתעדכן מיד מתשובת השרת
+export function setUnseen(n) { S.unseen = n; const b = document.getElementById('unseen'); if (b) { b.textContent = n; b.classList.toggle('hidden', !n); } }
+
+// תפריט ⋮: פריטים [{ icon, label, fn, danger, good, hide }]. נפתח ליד הכפתור, נסגר בלחיצה בחוץ, בגלילה או ב־Esc.
+const KEBABS = new Map();
+export function kebab(items, { label = 'פעולות' } = {}) {
+  const list = items.filter(x => x && !x.hide);
+  if (!list.length) return raw('');
+  const id = 'k' + Math.random().toString(36).slice(2, 9);
+  KEBABS.set(id, list);
+  if (KEBABS.size > 400) KEBABS.delete(KEBABS.keys().next().value);
+  return raw(`<button class="kebab" type="button" data-kebab="${id}" aria-label="${esc(label)}" aria-haspopup="menu">⋮</button>`);
+}
+function closeMenus() { $$('.kmenu').forEach(m => m.remove()); }
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-kebab]');
+  if (!b) { if (!e.target.closest?.('.kmenu')) closeMenus(); return; }
+  e.preventDefault(); e.stopPropagation();
+  const open = $('.kmenu'); closeMenus(); if (open && open.dataset.for === b.dataset.kebab) return;
+  const items = KEBABS.get(b.dataset.kebab) || [];
+  const m = document.createElement('div'); m.className = 'kmenu'; m.setAttribute('role', 'menu'); m.dataset.for = b.dataset.kebab;
+  m.innerHTML = items.map((x, i) => `<button type="button" role="menuitem" data-i="${i}" class="${x.danger ? 'danger' : x.good ? 'good' : ''}"><span>${esc(x.icon || '')}</span>${esc(x.label)}</button>`).join('');
+  document.body.appendChild(m);
+  const r = b.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+  const left = Math.max(8, Math.min(window.innerWidth - mw - 8, r.right - mw));
+  const top = r.bottom + mh + 8 > window.innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4;
+  m.style.left = left + 'px'; m.style.top = (top + window.scrollY) + 'px';
+  m.onclick = (ev) => { const it = ev.target.closest('[data-i]'); if (!it) return; closeMenus(); Promise.resolve().then(() => items[Number(it.dataset.i)].fn()).catch(err => { if (!(err instanceof PendingSignal)) toast(err.message, true); }); };
+  m.querySelector('button')?.focus({ preventScroll: true });
+}, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
+window.addEventListener('scroll', () => closeMenus(), { passive: true });
+
+// חלון אישור מחיקה / ביטול: מה נמחק, סכום, מה יושפע, האם אפשר לשחזר, וסיבה.
+// מחזיר את הסיבה ('' כשאין צורך בסיבה), או null אם בוטל.
+export function confirmAction({ title = 'אישור מחיקה', what, name, amount, effects = [], restorable, needReason = true, okLabel = 'אישור מחיקה', danger = true, note } = {}) {
+  return new Promise((resolve) => {
+    let done = false;
+    const s = sheet(title, h`
+      <div class="${danger ? 'err-box' : 'note-box'}" style="margin-bottom:10px">
+        ${what ? h`<div><b>${what}</b>${name ? h`: ${name}` : ''}</div>` : ''}
+        ${amount !== undefined && amount !== null ? h`<div>סכום: ${ils(amount)}</div>` : ''}
+      </div>
+      ${effects.length ? h`<p class="small"><b>מה יקרה:</b></p><ul class="small bullets">${effects.map(x => h`<li>${x}</li>`)}</ul>` : ''}
+      ${restorable === true ? h`<p class="small">♻️ אפשר לשחזר מסל המחזור (תחת ״עוד״).</p>` : restorable === false ? h`<p class="small">הרשומה המקורית נשמרת בהיסטוריה ומסומנת כמבוטלת. אי אפשר להחזיר אותה — אפשר לרשום מחדש.</p>` : ''}
+      ${note ? h`<p class="small muted">${note}</p>` : ''}
+      ${needReason ? field('סיבה (חובה)', raw('<input id="ca-r" maxlength="300" placeholder="למשל: נרשם בטעות">')) : ''}
+      <div id="ca-e"></div>
+      <div class="row" style="gap:8px"><button class="btn sec grow" id="ca-no" type="button">ביטול</button><button class="btn ${danger ? 'danger' : 'good'} grow" id="ca-ok" type="button">${okLabel}</button></div>`,
+      { onClose: () => { if (!done) resolve(null); } });
+    $('#ca-no', s.el).onclick = () => s.close();
+    $('#ca-ok', s.el).onclick = () => {
+      const r = needReason ? $('#ca-r', s.el).value.trim() : '';
+      if (needReason && !r) { $('#ca-e', s.el).innerHTML = h`<div class="err-box">יש לכתוב סיבה</div>`.s; $('#ca-r', s.el).focus(); return; }
+      done = true; s.close(true); resolve(r);
+    };
+    setTimeout(() => $('#ca-r', s.el)?.focus(), 60);
+  });
+}
+
+// הודעה עם כפתור ״ביטול״ (ברירת מחדל 10 שניות)
+export function undoToast(msg, onUndo, secs = 10) {
+  $$('.toast.undo').forEach(t => t.remove());
+  const t = document.createElement('div'); t.className = 'toast undo'; t.setAttribute('role', 'status');
+  t.innerHTML = h`<span class="grow">${msg}</span><button type="button" class="btn sm">↩️ ביטול (<span class="num">${secs}</span>)</button>`.s;
+  document.body.appendChild(t);
+  let left = secs;
+  const iv = setInterval(() => { left--; const c = t.querySelector('.num'); if (c) c.textContent = left; if (left <= 0) { clearInterval(iv); t.remove(); } }, 1000);
+  t.querySelector('button').onclick = async () => { clearInterval(iv); t.remove(); try { await onUndo(); toast('הפעולה בוטלה ✓'); } catch (e) { toast(e.message, true); } };
+}
+
+// היסטוריית שינויים של רשומה (מנהל ראשי)
+export async function historySheet(entity, id, title = 'היסטוריית שינויים') {
+  const s = sheet(title, h`<p class="muted">טוען…</p>`);
+  try {
+    const rows = await get(`/api/history/${entity}/${id}`);
+    s.el.innerHTML = rows.length ? h`<ul class="list">${rows.map(r => h`<li><div class="main"><b>${r.action}</b>
+      <span class="tiny muted">${dt(r.at)} · ${r.user_name || ''}${r.approved_name ? h` · אושר ע״י ${r.approved_name}` : ''}</span>
+      ${diffLines(r.before, r.after)}</div></li>`)}</ul>`.s : h`<p class="muted">אין שינויים מתועדים לרשומה הזו.</p>`.s;
+  } catch (e) { s.el.innerHTML = h`<div class="err-box">${e.message}</div>`.s; }
+}
+const HIDE = /^(id|version|txn_id|created_at|updated_at|password|pass|hash|token|code|secret)/i;
+const fmtV = (v) => v === null || v === undefined || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+function diffLines(b, a) {
+  b = b || {}; a = a || {};
+  if (typeof b !== 'object' || typeof a !== 'object') return '';
+  const keys = [...new Set([...Object.keys(b), ...Object.keys(a)])].filter(k => !HIDE.test(k) && fmtV(b[k]) !== fmtV(a[k])).slice(0, 12);
+  return keys.length ? h`<div class="tiny">${keys.map(k => h`<div>${k}: <s class="muted">${fmtV(b[k]).slice(0, 80)}</s> ← <b>${fmtV(a[k]).slice(0, 80)}</b></div>`)}</div>` : '';
+}

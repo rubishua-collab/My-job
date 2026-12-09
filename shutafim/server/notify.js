@@ -140,6 +140,7 @@ export function registerNotify(app) {
   const setState = db.prepare('INSERT INTO event_user(event_id,user_id,seen,deleted_at) VALUES(?,?,?,?) ON CONFLICT(event_id,user_id) DO UPDATE SET seen=COALESCE(excluded.seen, event_user.seen), deleted_at=excluded.deleted_at');
   const setSeen = db.prepare('INSERT INTO event_user(event_id,user_id,seen) VALUES(?,?,?) ON CONFLICT(event_id,user_id) DO UPDATE SET seen=excluded.seen');
   r.get('/api/events', (ctx) => {
+    if (ctx.q.get('count') === '1') return { unseen: unseenOf(ctx.user) }; // לפעמון בלבד
     const own = isOwner(ctx.user);
     const items = listFor(ctx.user, ctx.q).map(e => ({ ...evView(e, own), seen: !!e.useen, kindGroup: kindOfEv(e.kind) }));
     return { items, unseen: unseenOf(ctx.user), kinds: Object.entries(KINDS).map(([v, label]) => ({ v, label })) };

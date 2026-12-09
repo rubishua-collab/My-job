@@ -1,10 +1,11 @@
 // מעטפת האפליקציה: טעינת המשתמש, ניתוב לפי כתובת, כותרת וניווט תחתון.
-import { api, get, h, $, S, toast } from './core.js';
+import { api, get, h, $, S, toast, setUnseen } from './core.js';
 import { loginView, setupView, joinView, resetView } from './auth.js';
 import { requestsView, requestView, onlineView, usersView } from './requests.js';
 import { receiptView } from './receipt.js';
 import { homeView, customersView, customerView, stockView, partnersView, expensesView, drill, purchaseView, suppliersView, supplierView } from './views.js';
-import { moreView, closingsView, closeView, closingView, eventsView, eventView, settingsView, auditView, activityView } from './admin.js';
+import { moreView, closingsView, closeView, closingView, eventView, settingsView, auditView, activityView } from './admin.js';
+import { binView, eventsView } from './manage.js';
 
 const app = $('#app');
 
@@ -27,7 +28,7 @@ function shell() {
 }
 async function refreshUnseen() {
   if (!S.me) return;
-  try { const d = await get('/api/events'); const b = $('#unseen'); if (b) { b.textContent = d.unseen; b.classList.toggle('hidden', !d.unseen); } } catch { /* */ }
+  try { const d = await get('/api/events?count=1'); setUnseen(d.unseen); } catch { /* */ }
 }
 
 async function route() {
@@ -44,8 +45,8 @@ async function route() {
   if (!S.me) { if (!/^#\/login/.test(hash)) sessionStorage.setItem('after-login', hash); app.innerHTML = '<div id="main"></div>'; return loginView($('#main'), reload); }
   if (!$('nav.tabs')) shell();
   const main = $('#main');
-  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', hash.startsWith(a.dataset.tab) || (a.dataset.tab === '#/customers' && hash.startsWith('#/customer')) || (a.dataset.tab === '#/stock' && /^#\/(purchase|supplier)/.test(hash)) || (a.dataset.tab === '#/more' && /^#\/(expenses|closing|close|events|settings|audit|activity|requests|online|users)/.test(hash)) || (a.dataset.tab === '#/customers' && hash.startsWith('#/receipt'))));
-  window.scrollTo(0, 0);
+  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', hash.startsWith(a.dataset.tab) || (a.dataset.tab === '#/customers' && hash.startsWith('#/customer')) || (a.dataset.tab === '#/stock' && /^#\/(purchase|supplier)/.test(hash)) || (a.dataset.tab === '#/more' && /^#\/(expenses|closing|close|events|settings|audit|activity|requests|online|users|bin)/.test(hash)) || (a.dataset.tab === '#/customers' && hash.startsWith('#/receipt'))));
+  if (!S.keepScroll) window.scrollTo(0, 0);
   try {
     switch (parts[0]) {
       case 'customers': return await customersView(main);
@@ -67,6 +68,7 @@ async function route() {
       case 'requests': return parts[1] ? await requestView(main, parts[1]) : await requestsView(main, q);
       case 'online': return await onlineView(main);
       case 'users': return await usersView(main);
+      case 'bin': return await binView(main, q);
       case 'receipt': return await receiptView(main, parts[1]);
       case 'drill': await homeView(main); return drill(parts[1]);
       default: await homeView(main); refreshUnseen();
@@ -81,6 +83,7 @@ async function reload(soft) {
   route();
 }
 
+S.route = route;
 window.addEventListener('hashchange', route);
 window.addEventListener('unhandledrejection', (e) => { if (e.reason?.message) toast(e.reason.message, true); });
 // לחיצה על התראה כשהאפליקציה פתוחה
