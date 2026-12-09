@@ -327,8 +327,12 @@ describe('גיבויים בטווח', () => {
     expect(r.debtAtEnd).toBe(7500);
     expect(rep.managers).toEqual([{ manager: 'דניאל', receives: 0, brings: 1000, debtHeld: 7500 }]);
   });
-  it('שבוע: ראשון עד שבת', () => {
-    expect(weekRange('2026-12-09')).toEqual({ from: '2026-12-06', to: '2026-12-12' });
+  it('שבוע הגיבויים: שלישי עד שני, וחשבון של יום שלישי שייך לשבוע שמתחיל בו', () => {
+    expect(weekRange('2026-12-08')).toEqual({ from: '2026-12-08', to: '2026-12-14' }); // שלישי
+    expect(weekRange('2026-12-09')).toEqual({ from: '2026-12-08', to: '2026-12-14' }); // רביעי
+    expect(weekRange('2026-12-14')).toEqual({ from: '2026-12-08', to: '2026-12-14' }); // שני
+    expect(weekRange('2026-12-15')).toEqual({ from: '2026-12-15', to: '2026-12-21' }); // שלישי הבא
+    expect(weekRange('2026-12-09', 0)).toEqual({ from: '2026-12-06', to: '2026-12-12' }); // אפשר לשנות בהגדרות
   });
 });
 

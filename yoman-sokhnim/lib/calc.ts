@@ -47,6 +47,8 @@ export interface SheetSettings {
   defaultMultiplier: number; // 2 או 4
   commissionBase: CommissionBase; // ברירת מחדל: אחרי ההנחה
   sites: string[];
+  /** היום שבו מתחיל שבוע הגיבויים: 0=ראשון … 2=שלישי. ברירת מחדל: שלישי. */
+  weekStartDay: number;
 }
 
 export const DEFAULT_SITES = ['Simbet777.com', '50bet.net', 'Playbet.com', 'Misterbet.com'];
@@ -57,6 +59,7 @@ export const DEFAULT_SETTINGS: SheetSettings = {
   defaultMultiplier: 4,
   commissionBase: 'afterDiscount',
   sites: DEFAULT_SITES,
+  weekStartDay: 2,
 };
 
 /** שורת שחקן: אם amount מוקלד – משתמשים בו; אחרת נקודות × פי כמה. */
@@ -594,12 +597,15 @@ export function backupReport(
 
 // ───────────────────────── תאריכים ─────────────────────────
 
-/** טווח "השבוע": מיום ראשון עד שבת של התאריך הנתון. */
-export function weekRange(date: string): { from: string; to: string } {
+/**
+ * טווח "השבוע" של תאריך: מיום ההתחלה (ברירת מחדל שלישי) עד היום שלפניו בשבוע הבא.
+ * חשבון ביום שלישי שייך לשבוע שמתחיל בו (שלישי עד שני).
+ */
+export function weekRange(date: string, startDay = 2): { from: string; to: string } {
   const d = new Date(`${date}T12:00:00Z`);
-  const day = d.getUTCDay(); // 0 = ראשון
+  const back = (d.getUTCDay() - startDay + 7) % 7;
   const start = new Date(d);
-  start.setUTCDate(d.getUTCDate() - day);
+  start.setUTCDate(d.getUTCDate() - back);
   const end = new Date(start);
   end.setUTCDate(start.getUTCDate() + 6);
   const f = (x: Date) => x.toISOString().slice(0, 10);
