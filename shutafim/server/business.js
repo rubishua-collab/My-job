@@ -241,7 +241,7 @@ export function registerBusiness(app) {
     .map(x => [x.id, instRows(x.id).reduce((a, i) => a + Math.max(i.open, 0), 0)]));
   // מסמך קבלה: צילום מצב החוב ברגע התשלום. נשמר פעם אחת ולא משתנה (גם כשמגיעים תשלומים נוספים).
   // במסמך ללקוח: רק פרטי התשלום והחוב שלו — בלי עלויות, הוצאות או רווחים.
-  function issueReceiptDoc(c, { id, customerId, date, time, amount, method, rb, note, alloc, before }) {
+  function issueReceiptDoc(c, { id, customerId, date, time, amount, method, rb, note, alloc, before, corrects }) {
     const cu = db.prepare('SELECT * FROM customers WHERE id=?').get(customerId);
     const after = openBySale(customerId);
     const now = Date.now();
@@ -264,6 +264,7 @@ export function registerBusiness(app) {
       date, time: time || (date === today() ? hhmm(now) : null), paidAt, method, amount, receivedBy: rb.name, note: clean(note) || '',
       lines, sales: Object.keys(before).length, customerBefore: sum(before), customerAfter: sum(after),
       recordedAt: now, recordedBy: c.user.name, approvedBy: c.approval?.name || null, submittedAt: appr?.submitted_at || null, retro: !!retro,
+      ...(corrects ? { corrects: corrects.no, correctReason: corrects.reason } : {}),
     };
     const no = Number(db.prepare('INSERT INTO receipt_docs(receipt_id,customer_id,issued_at,paid_at,snapshot) VALUES(?,?,?,?,?)').run(id, customerId, now, paidAt, JSON.stringify(snap)).lastInsertRowid);
     return no;
@@ -272,7 +273,7 @@ export function registerBusiness(app) {
     voidedAt: d.voided_at, voidReason: d.void_reason, externalNo: d.external_no, externalUrl: d.external_url, ...JSON.parse(d.snapshot) });
   app.receiptDoc = (receiptId) => docView(db.prepare('SELECT * FROM receipt_docs WHERE receipt_id=?').get(receiptId));
 
-  function recordReceipt(c, { customerId, date, time, amount, method, receivedBy, dest, note, allocations, attachment: att }) {
+  function recordReceipt(c, { customerId, date, time, amount, method, receivedBy, dest, note, allocations, attachment: att, corrects }) {
     if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw err(400, 'שעת התשלום לא תקינה');
     const before = openBySale(customerId);
     const rb = partner(receivedBy);
@@ -298,7 +299,7 @@ export function registerBusiness(app) {
     for (const a of alloc) db.prepare('INSERT INTO allocations(receipt_id,installment_id,amount) VALUES(?,?,?)').run(id, a.id, a.amount);
     const txn = ledger.post({ kind: 'receipt', date, memo: `תקבול מלקוח (${method})`, refType: 'receipt', refId: id, lines: [[acc, amount], ['ar', -amount]], by: by(c) });
     db.prepare('UPDATE receipts SET txn_id=? WHERE id=?').run(txn, id);
-    const docNo = issueReceiptDoc(c, { id, customerId, date, time, amount, method, rb, note, alloc, before });
+    const docNo = issueReceiptDoc(c, { id, customerId, date, time, amount, method, rb, note, alloc, before, corrects });
     c.audit({ action: 'קבלת תשלום מלקוח והפקת קבלה', entity: 'receipt', id, customerId, link: `#/receipt/${id}`, after: { customerId, date, time: time || null, amount, method, receivedBy: rb.name, dest: acc, allocations: alloc, receiptNo: docNo } });
     return { id, rb, acc, alloc, docNo };
   }
@@ -446,6 +447,7 @@ export function registerBusiness(app) {
     const s = db.prepare('SELECT * FROM sales WHERE id=?').get(Number(c.params.id)); if (!s) throw err(404, 'המכירה לא נמצאה');
     const why = reason(c.body), date = dateOr(c.body.date);
     const remaining = s.qty - s.returned_qty;
+    if (remaining <= 0) throw err(409, 'העסקה כבר בוטלה במלואה — כל היחידות הוחזרו למלאי');
     const qty = c.body.all ? remaining : intPos(c.body.qty, 'כמות להחזרה');
     if (qty > remaining) throw err(400, `אפשר להחזיר עד ${remaining} יחידות`);
     const prev = db.prepare('SELECT COALESCE(SUM(credit),0) cr, COALESCE(SUM(cost_back),0) cb FROM sale_returns WHERE sale_id=?').get(s.id);
@@ -516,13 +518,11 @@ export function registerBusiness(app) {
     if (out > 0 && bal(oldAcc) < out) throw err(409, `אי אפשר לתקן: אין מספיק כסף ב${srcName(oldAcc)} (יש ${ils(bal(oldAcc))}, נדרש ${ils(out)}). אם הכסף הועבר, בטל קודם את ההעברה.`);
     ledger.reverse(old.txn_id, { by: by(c), reason: why });
     db.prepare('UPDATE receipts SET voided_at=?, void_reason=? WHERE id=?').run(Date.now(), `תוקן: ${why}`, old.id);
-    const x = recordReceipt(c, { customerId, date, amount, method, receivedBy, dest, note: b.note ?? old.note, attachment: b.attachment ?? old.attachment });
+    const oldDoc = db.prepare('SELECT id FROM receipt_docs WHERE receipt_id=?').get(old.id);
+    const x = recordReceipt(c, { customerId, date, amount, method, receivedBy, dest, note: b.note ?? old.note, attachment: b.attachment ?? old.attachment, corrects: { no: oldDoc?.id || null, reason: why } });
     db.prepare('UPDATE receipts SET replaces=? WHERE id=?').run(old.id, x.id);
     db.prepare('UPDATE receipts SET replaced_by=? WHERE id=?').run(x.id, old.id);
     db.prepare("UPDATE receipt_docs SET status='voided', voided_at=?, void_reason=? WHERE receipt_id=?").run(Date.now(), `בוטלה והוחלפה בקבלה מתקנת מס׳ ${x.docNo}. סיבה: ${why}`, old.id);
-    const oldDoc = db.prepare('SELECT id FROM receipt_docs WHERE receipt_id=?').get(old.id);
-    const nd = db.prepare('SELECT * FROM receipt_docs WHERE id=?').get(x.docNo);
-    db.prepare('UPDATE receipt_docs SET snapshot=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(nd.snapshot), corrects: oldDoc?.id || null, correctReason: why }), nd.id);
     const changes = [];
     if (amount !== old.amount) changes.push({ label: 'סכום התשלום', from: ils(old.amount), to: ils(amount) });
     if (date !== old.date) changes.push({ label: 'תאריך התשלום', from: dmy(old.date), to: dmy(date) });
