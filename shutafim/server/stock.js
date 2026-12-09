@@ -528,6 +528,20 @@ export function registerStock(app) {
     return { id, credit, applied };
   }));
 
+  // ביטול החזרה לספק שנרשמה בטעות: היחידות חוזרות למלאי במקום שממנו יצאו, הזיכוי מתבטל והיתרה לספק חוזרת — בטרנזקציה אחת
+  r.post('/api/stock/supplier-returns/:id/void', act({}, (c) => {
+    const x = db.prepare('SELECT * FROM supplier_returns WHERE id=?').get(Number(c.params.id)); if (!x) throw err(404, 'ההחזרה לא נמצאה');
+    if (x.voided_at) throw err(409, 'ההחזרה כבר בוטלה');
+    const why = reason(c.body);
+    ledger.assertOpen(x.date);
+    const txn = x.txn_id ? ledger.reverse(x.txn_id, { by: by(c), reason: why }) : null;
+    if (x.op_id) stock.reverseOp(x.op_id, { by: by(c), reason: why, txnId: txn });
+    db.prepare('UPDATE supplier_returns SET voided_at=?, void_reason=? WHERE id=?').run(Date.now(), why, x.id);
+    c.audit({ action: 'ביטול החזרה לספק', entity: 'purchase', id: x.purchase_id, before: x, after: { voided: true, reason: why } });
+    c.event({ short: `${who(c)} ביטל החזרה לספק`, detail: `בוטלה החזרה של ${x.qty} יחידות לספק ${sname(x.supplier_id)} (רכישה ${x.purchase_id}). היחידות חזרו ל${stock.locName(x.from_loc)} והזיכוי ${ils(x.credit)} בוטל. סיבה: ${why}`, link: `#/purchase/${x.purchase_id}` });
+    return { ok: true };
+  }));
+
   // ---------- תשלום לספק (גם חלקי), משויך לרכישות פתוחות ----------
   r.post('/api/suppliers/:id/payments', act({}, (c) => {
     const s = supplier(c.params.id); if (!s) throw err(404, 'הספק לא נמצא');

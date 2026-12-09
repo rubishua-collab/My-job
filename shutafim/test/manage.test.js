@@ -319,6 +319,21 @@ test('מוצר וספק: מחיקה רק בלי תנועות, אחרת ארכי�
   assert.equal((await owner.ok('GET', '/api/products')).find(p => p.id === prod.id).avgCost, ag(50));
 });
 
+test('ביטול החזרה לספק: היחידות חוזרות למלאי פעם אחת והזיכוי מתבטל', async () => {
+  const st = await owner.ok('GET', '/api/stock');
+  const loc = st.find(x => x.productId === prod.id).byLoc.find(l => l.qty >= 2);
+  const pu = (await owner.ok('GET', '/api/purchases')).find(x => x.product_id === prod.id && !x.voided_at);
+  const q0 = (await owner.ok('GET', '/api/products')).find(p => p.id === prod.id).qty;
+  const inv0 = (await owner.ok('GET', '/api/dashboard')).closing;
+  const sr = await owner.ok('POST', '/api/stock/supplier-return', { purchaseId: pu.id, locId: loc.locId, qty: 2, reason: 'פגום' });
+  assert.equal((await owner.ok('GET', '/api/products')).find(p => p.id === prod.id).qty, q0 - 2);
+  await owner.ok('POST', `/api/stock/supplier-returns/${sr.id}/void`, { reason: 'נרשם בטעות' });
+  assert.equal((await owner.ok('GET', '/api/products')).find(p => p.id === prod.id).qty, q0);
+  assert.equal((await owner.post(`/api/stock/supplier-returns/${sr.id}/void`, { reason: 'שוב' })).status, 409);
+  assert.equal((await owner.ok('GET', '/api/products')).find(p => p.id === prod.id).qty, q0);
+  assert.deepEqual((await owner.ok('GET', '/api/dashboard')).closing, inv0);
+});
+
 test('בקשה ליצירת לקוח חדש לא נקשרת ללקוח אחר שנוצר אחר כך', async () => {
   await sens(owner, 'POST', `/api/users/${partnerUserId}/status`, { status: 'active' }).catch(() => {});
   await codeLogin(S, partner, 'partner@example.com', 'PartnerPass99');
