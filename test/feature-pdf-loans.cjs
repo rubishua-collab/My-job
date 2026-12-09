@@ -75,6 +75,8 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     const pages = fs.readdirSync(OUT).filter(f => /^page-\d+\.png$/.test(f)).sort();
     assert.ok(pages.length >= 1); console.log('   עמודים:', pages.length, '·', OUT);
     // אותו חיתוך כמו ב-buildPdf: כל פריט הלוואה בתוך עמוד אחד
+    // אותו דוח שנכנס לקובץ (״PDF לוואטסאפ״ = דוח האיסוף היומי של כל הגובים)
+    const hDay = await p.evaluate(async (id) => { const D = await import('/js/features/work-day-pdf.js'), LB = await import('/js/features/loans-box.js'); const a = await (await fetch('/api/accounts/' + id)).json(); return D.dayReportHTML({ kind: 'work', date: a.date, entries: a.entries.filter(e => e && (e.n || e.a)), expenses: (a.expenses || []).filter(x => x && (x.n || x.a)), loans: LB.givenOf(a), _stl: a._stl }, {}); }, W);
     const r = await p.evaluate(async (h) => {
       const st = document.createElement('div'); st.id = 'wt-pdf-stage'; document.body.appendChild(st); st.innerHTML = '<article class="report wt-rep">' + h + '</article>';
       const W = 794, sR = st.getBoundingClientRect(), totalH = Math.ceil(st.scrollHeight), cand = [];
@@ -86,7 +88,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
       const box = st.querySelector('.lgv-box').getBoundingClientRect(), art = st.querySelector('article').getBoundingClientRect();
       const font = parseFloat(getComputedStyle(st.querySelector('.lgv-note')).fontSize), dir = getComputedStyle(st.querySelector('.lgv-box')).direction;
       st.remove(); return { sl, items, right: art.right - box.right, left: box.left - art.left, font, dir };
-    }, html);
+    }, hDay);
     for (const [t, bt] of r.items) assert.ok(r.sl.some(([a, z]) => t >= a - 1 && bt <= z + 1), 'פריט נחתך בין עמודים');
     assert.strictEqual(pages.length, r.sl.length);
     const last = r.sl[r.sl.length - 1]; assert.ok(r.items.every(([t]) => t >= last[0] - 1) || r.items.length, 'התיבה בסוף');

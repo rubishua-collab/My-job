@@ -32,78 +32,54 @@ export function custStats(rows) {
 export const stlOf = (stl, name) => stl && Array.isArray(stl.list) ? stl.list.find(x => collKey(x.c) === collKey(cleanColl(name))) || null : null;
 const sameP = (a, b) => collKey(a) === collKey(b);
 
-// מי חייב למי (הטקסט הסופי, דינמי לפי השמות)
-export function finalLine(S, name, mgr) {
-  const v = r2(S.after), self = sameP(name, mgr);
-  if (Math.abs(v) < 0.005) return { cls: 'zero', head: 'החשבון סגור ומאוזן – 0 ₪', amt: 0, sub: '' };
-  if (v > 0) return self ? { cls: 'pos', head: 'הכסף נמצא אצל ' + name, amt: v, sub: '' } : { cls: 'pos', head: 'נותר אצל ' + name + ' להעברה ל' + mgr, amt: v, sub: name + ' צריך להעביר ל' + mgr + ' ' + fmt(v) + ' ₪' };
-  return self ? { cls: 'neg', head: 'יתרה שלילית אצל ' + name, amt: -v, sub: '' } : { cls: 'neg', head: mgr + ' צריך להעביר ל' + name, amt: -v, sub: mgr + ' צריך להעביר ל' + name + ' ' + fmt(-v) + ' ₪' };
+// נטו סוף יום של הגובה (רק היום): נאסף + העברות משליחים − הוצאות − הלוואות מכספי הגבייה − העברות לאחרים − מה שמסר למנהל
+export const dayNet = (S) => r2(S.after - (S.pre ? 0 : S.before));
+export function finalLine(S, name) {
+  const v = dayNet(S);
+  if (Math.abs(v) < 0.005) return { cls: 'zero', head: 'סוף יום – ' + name + ': מאוזן', amt: 0 };
+  if (v > 0) return { cls: 'pos', head: 'נשאר אצל ' + name + ' סוף יום', amt: v };
+  return { cls: 'neg', head: name + ' צריך לקבל', amt: -v };
 }
 
-// טבלת ״סיכום חשבון״ של גובה אחד. C = custStats של הלקוחות שלו; S = ההתחשבנות מהשרת (יכול להיות חסר — אז רק נתוני הלקוחות)
-export function settleHTML({ name, date, C, S, mgr = 'המנהל' }) {
-  const row = (l, v, cls = '') => '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + l + '</td><td class="a">' + v + '</td></tr>';
-  let h = '<div class="stl-box' + (S ? ' stl-' + finalLine(S, name, mgr).cls : '') + '" data-stl="' + esc(name) + '"><div class="stl-h"><b>סיכום חשבון – ' + esc(name) + '</b><span>' + esc(wday(date)) + ' ' + esc(dmy(date)) + '</span></div><table class="stl-t"><tbody>';
-  h += row('סה״כ חובות שהועברו לגובה (' + C.n + ' לקוחות)', ils(C.due));
-  h += row('נאסף בפועל מהלקוחות', ils(C.got));
-  h += row('נותר לגבייה (' + C.open + ' לקוחות עם יתרה פתוחה)', ils(C.left));
-  h += row('שילמו במלואם · שילמו חלקית · לא שילמו', '<span class="num">' + C.full + ' · ' + C.part + ' · ' + C.none + '</span>', 'stl-cnt');
-  if (S) {
-    h += '<tr class="stl-sep"><td colspan="2">התחשבנות</td></tr>';
-    h += S.pre ? row('יתרה קודמת', '<span class="small">לא נכללת (לפני תחילת ״החשבון בינינו״)</span>') : row('יתרה קודמת', ils(S.before));
-    h += row('+ נאסף בפועל אצל ' + esc(name), ils(S.got));
-    if (Math.abs(r2(S.got - C.got)) > 0.004) h += '<tr class="stl-note"><td colspan="2">' + (S.got > C.got ? 'כולל גביות ש' + esc(name) + ' אסף עבור גובים אחרים' : 'חלק מהלקוחות של ' + esc(name) + ' נגבו ע״י גובה אחר — הכסף נספר אצל מי שאסף') + '</td></tr>';
-    if (S.trin) h += row('+ העברות משליחים', ils(S.trin));
-    const xs = (S.xs || []).filter(x => x.kind === 'exp' && !x.loan);
-    h += row('− הוצאות (' + xs.length + ')', ils(S.exp));
-    if (xs.length) h += '<tr class="stl-items"><td colspan="2">' + xs.map(x => esc(x.n) + ' ' + ils(x.a)).join(' · ') + '</td></tr>';
-    h += row('− הלוואות שחולקו מכספי הגבייה', ils(S.loan));
-    if (S.trout) h += row('− העברות לגובים אחרים', ils(S.trout));
-    h += row('− הועבר למנהל', ils(S.hand));
-    const info = [S.xmgr ? 'הוצאות ששילם המנהל ' + fmt(S.xmgr) + ' ₪' : '', S.loanMgr ? 'הלוואות מכספי המנהל ' + fmt(S.loanMgr) + ' ₪' : '', S.xpend ? 'הוצאות שממתינות לאישור ' + fmt(S.xpend) + ' ₪' : '', S.hpend ? 'מסירות שממתינות לאישור ' + fmt(S.hpend) + ' ₪' : ''].filter(Boolean);
-    if (info.length) h += '<tr class="stl-note"><td colspan="2">לא מנוכים: ' + info.join(' · ') + '</td></tr>';
-    h += row('= יתרה סופית להתחשבנות', ils(S.after), 'stl-tot');
-  }
-  h += '</tbody></table>';
-  if (S) { const F = finalLine(S, name, mgr); h += '<div class="stl-fin stl-' + F.cls + '"><div class="stl-fh">' + esc(F.head) + '</div>' + (F.cls === 'zero' ? '' : '<div class="stl-fa">' + ils(F.amt) + '</div>') + (F.sub ? '<div class="stl-fs">' + esc(F.sub) + '</div>' : '') + '</div>'; }
-  else h += '<div class="stl-fin stl-zero"><div class="stl-fs">ההתחשבנות (הוצאות, הלוואות ומסירות) תוצג אחרי טעינה מהשרת</div></div>';
+// תיבה קצרה מתחת לכל גובה: מה נאסף, מה יצא, וכמה נשאר אצלו סוף יום
+export function settleHTML({ name, C, S }) {
+  if (!S) return '';
+  const F = finalLine(S, name), xs = (S.xs || []).filter(x => x.kind === 'exp' && !x.loan);
+  const parts = ['נאסף ' + ils(r2(S.got + (S.trin || 0)))];
+  if (S.exp) parts.push('הוצאות ' + ils(S.exp) + (xs.length ? ' <span class="stl-x">(' + xs.map(x => esc(x.n)).join(', ') + ')</span>' : ''));
+  if (S.loan) parts.push('הלוואות ' + ils(S.loan));
+  if (S.trout) parts.push('העביר לגובה אחר ' + ils(S.trout));
+  if (S.hand) parts.push('מסר למנהל ' + ils(S.hand));
+  let h = '<div class="stl-box stl-' + F.cls + '" data-stl="' + esc(name) + '"><div class="stl-l">' + parts.join(' · ') + '</div>';
+  h += '<div class="stl-fin"><span class="stl-fh">' + esc(F.head) + '</span>' + (F.cls === 'zero' ? '' : ' <b class="stl-fa">' + ils(F.amt) + '</b>') + '</div>';
+  const more = [];
+  if (C && C.left > 0.004) more.push('נותר לגבות מלקוחות ' + ils(C.left) + ' (' + C.open + ')');
+  if (!S.pre && Math.abs(S.before) > 0.004) more.push('עם יתרה מימים קודמים (' + ils(S.before) + '): ' + ils(S.after));
+  if (more.length) h += '<div class="stl-m">' + more.join(' · ') + '</div>';
   return h + '</div>';
 }
 
-// טבלה מרכזת לכל הגובים (סוף הדוח)
-export function settleSumHTML(items, mgr = 'המנהל') {
+// סוף הדוח: לכל גובה כמה נשאר אצלו סוף יום, וסה״כ
+export function settleSumHTML(items) {
   const L = items.filter(x => x.S);
   if (!L.length) return '';
-  const T = (f) => r2(L.reduce((t, x) => t + num(f(x)), 0));
-  const rows = L.map(x => { const F = finalLine(x.S, x.name, mgr); return '<tr><td>' + esc(x.name) + '</td><td class="a">' + ils(x.S.got) + '</td><td class="a">' + ils(x.S.exp) + '</td><td class="a">' + ils(x.S.loan) + '</td><td class="a">' + ils(x.S.hand) + '</td><td class="a stl-' + F.cls + 'c">' + ils(x.S.after) + '</td></tr>'; }).join('');
-  const atColl = T(x => sameP(x.name, mgr) ? 0 : Math.max(0, x.S.after)), owe = T(x => sameP(x.name, mgr) ? 0 : Math.max(0, -x.S.after));
-  const net = T(x => x.S.after);
-  return '<section class="stl-sum"><h3 class="stl-sh">סיכום התחשבנות — כל הגובים</h3><table class="stl-st"><thead><tr><th>גובה</th><th class="a">נאסף בפועל</th><th class="a">הוצאות</th><th class="a">הלוואות</th><th class="a">הועבר למנהל</th><th class="a">יתרה סופית</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-    '<table class="stl-t stl-tt"><tbody>' +
-    '<tr><td>סה״כ נאסף מכל הגובים</td><td class="a">' + ils(T(x => x.S.got)) + '</td></tr>' +
-    '<tr><td>סה״כ הוצאות</td><td class="a">' + ils(T(x => x.S.exp)) + '</td></tr>' +
-    '<tr><td>סה״כ הלוואות שחולקו מכספי הגבייה</td><td class="a">' + ils(T(x => x.S.loan)) + '</td></tr>' +
-    '<tr><td>סה״כ התקבל אצל המנהל</td><td class="a">' + ils(T(x => x.S.hand)) + '</td></tr>' +
-    '<tr><td>סה״כ כסף שעדיין נמצא אצל הגובים</td><td class="a">' + ils(atColl) + '</td></tr>' +
-    (owe ? '<tr><td>סה״כ ש' + esc(mgr) + ' צריך להעביר לגובים</td><td class="a">' + ils(owe) + '</td></tr>' : '') +
-    '<tr><td>סה״כ יתרות פתוחות לגבייה מלקוחות</td><td class="a">' + ils(T(x => x.C.left)) + '</td></tr>' +
-    '<tr class="stl-tot"><td>סיכום התחשבנות סופי נטו</td><td class="a">' + ils(net) + '</td></tr></tbody></table></section>';
+  const rows = L.map(x => { const F = finalLine(x.S, x.name); return '<tr><td>' + esc(x.name) + '</td><td class="a stl-' + F.cls + 'c">' + (F.cls === 'neg' ? 'צריך לקבל ' : '') + ils(F.amt) + '</td></tr>'; }).join('');
+  const tot = r2(L.reduce((t, x) => t + dayNet(x.S), 0));
+  return '<section class="stl-sum"><table class="stl-st"><thead><tr><th>נשאר אצל כל גובה סוף יום</th><th class="a"></th></tr></thead><tbody>' + rows +
+    '<tr class="stl-tot"><td>סה״כ</td><td class="a">' + ils(tot) + '</td></tr></tbody></table></section>';
 }
 
 export const SETTLE_CSS = `
-.stl-box{break-inside:avoid;page-break-inside:avoid;border:2px solid #1c3557;border-radius:12px;margin:12px 0 18px;overflow:hidden;background:#fff;color:#14233a;direction:rtl;text-align:right}
-.stl-h{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;background:#1c3557;color:#fff;padding:8px 12px;font-size:15px}.stl-h span{opacity:.85;font-size:13px}
-.stl-t{width:100%;border-collapse:collapse;font-size:13.5px}.stl-t td{padding:5px 12px;border-bottom:1px solid #e6e9ef}.stl-t td.a{text-align:left;white-space:nowrap;font-weight:700}
-.stl-sep td{background:#f1f4f8;font-weight:800;color:#1c3557}.stl-note td,.stl-items td{font-size:12px;color:#5b6576;background:#fafbfc}.stl-items td .num{font-weight:700;color:#14233a}
-.stl-tot td{font-weight:800;background:#eef2f8;border-top:2px solid #1c3557}
-.stl-fin{text-align:center;padding:10px 12px 12px;border-top:3px double #1c3557}.stl-fh{font-weight:800;font-size:17px}.stl-fa{font-weight:900;font-size:28px;line-height:1.25}.stl-fs{font-size:13px;font-weight:700;margin-top:2px}
-.stl-fin.stl-pos{background:#fff5e0;color:#7a4300}.stl-fin.stl-neg{background:#fdeaea;color:#9b1c1c}.stl-fin.stl-zero{background:#e8f6ee;color:#14633f}
-.stl-box.stl-pos{border-color:#b8913f}.stl-box.stl-neg{border-color:#b42318}.stl-box.stl-zero{border-color:#1f8a5a}
+.stl-box{break-inside:avoid;page-break-inside:avoid;border:2px solid #b8913f;border-radius:10px;margin:10px 0 14px;padding:8px 12px;background:#fff8ea;color:#14233a;direction:rtl;text-align:right}
+.stl-box.stl-neg{border-color:#b42318;background:#fdeeee}.stl-box.stl-zero{border-color:#1f8a5a;background:#eaf7f0}
+.stl-l{font-size:13.5px;line-height:1.6}.stl-l .num{font-weight:700}.stl-x{color:#5b6576;font-size:12px}
+.stl-fin{margin-top:4px;font-size:16px;font-weight:800}.stl-fa{font-size:22px;font-weight:900}
+.stl-pos .stl-fin{color:#7a4300}.stl-neg .stl-fin{color:#9b1c1c}.stl-zero .stl-fin{color:#14633f}
+.stl-m{font-size:12px;color:#5b6576;margin-top:2px}
 .stl-posc{color:#7a4300}.stl-negc{color:#b42318}.stl-zeroc{color:#14633f}
-.stl-sum{break-inside:avoid;page-break-inside:avoid;margin:18px 0;direction:rtl;text-align:right}.stl-sh{margin:0 0 6px;font-size:17px;color:#1c3557}
-.stl-st{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:8px}.stl-st th{background:#1c3557;color:#fff;padding:6px 8px;text-align:right}.stl-st th.a,.stl-st td.a{text-align:left;white-space:nowrap}.stl-st td{padding:5px 8px;border-bottom:1px solid #e6e9ef}
-.stl-tt{border:2px solid #1c3557;border-radius:10px}
-@media (max-width:520px){.stl-st{font-size:12px}.stl-st th,.stl-st td{padding:4px 5px}.stl-fa{font-size:24px}}
+.stl-sum{break-inside:avoid;page-break-inside:avoid;margin:16px 0;direction:rtl;text-align:right}
+.stl-st{width:100%;border-collapse:collapse;font-size:14px}.stl-st th{background:#1c3557;color:#fff;padding:6px 10px;text-align:right}.stl-st td{padding:6px 10px;border-bottom:1px solid #e6e9ef}.stl-st td.a{text-align:left;white-space:nowrap;font-weight:700}
+.stl-st .stl-tot td{font-weight:900;border-top:2px solid #1c3557;background:#eef2f8}
 `;
 let cssOn = false;
 export function settleCss() { if (cssOn || typeof document === 'undefined') return; cssOn = true; const s = document.createElement('style'); s.textContent = SETTLE_CSS; document.head.appendChild(s); }

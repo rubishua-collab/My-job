@@ -65,30 +65,30 @@ const T = (s) => String(s || '').replace(/\s+/g, ' ');
     await o.goto(URL + '/#/acc/' + W); await o.waitForSelector('.stl-box[data-stl="' + SANTA + '"]');
     await step('איסוף יום (המסך): ״סיכום חשבון – סנטה״ — 7 לקוחות, 3·4·0, 4 עם יתרה פתוחה, 9,050 / 6,350 / 2,700', async () => {
       const t = await box(o, SANTA);
-      assert.ok(t.includes('(7 לקוחות)'), t); assert.ok(t.includes('3 · 4 · 0'), t); assert.ok(t.includes('(4 לקוחות עם יתרה פתוחה)'), t);
-      assert.ok(/9,050/.test(t) && /6,350/.test(t) && /2,700/.test(t), t);
-      assert.ok(t.includes('נותר אצל סנטה להעברה לרובי'), t); assert.ok(t.includes('סנטה צריך להעביר לרובי 6,350 ₪'), t);
-      assert.ok(t.includes('יתרה קודמת'), t);
+      assert.ok(t.includes('נאסף 6,350 ₪'), t); assert.ok(t.includes('נותר לגבות מלקוחות 2,700 ₪ (4)'), t);
+      assert.ok(!t.includes('הוצאות') && !t.includes('הלוואות') && !t.includes('מסר למנהל'), 'רק מה שיש: ' + t);
+      assert.ok(t.includes('נשאר אצל סנטה סוף יום 6,350 ₪'), t);
+
       if (shots) await o.locator('.stl-box[data-stl="' + SANTA + '"]').first().screenshot({ path: path.join(shots, 'settle-app-santa.png') });
     });
     await step('איסוף יום: גובה ב — לקוח עם שני חלקיים נספר פעם אחת כ״חלקית״; הוצאות מפורטות; הלוואה ומסירה בשורות נפרדות', async () => {
       const t = await box(o, BB);
-      assert.ok(t.includes('(3 לקוחות)'), t); assert.ok(t.includes('1 · 1 · 1'), t); assert.ok(t.includes('(2 לקוחות עם יתרה פתוחה)'), t);
-      assert.ok(t.includes('הוצאות (1)') && t.includes('דלק'), t); assert.ok(/הלוואות שחולקו מכספי הגבייה 1,000/.test(t), t); assert.ok(/הועבר למנהל 500/.test(t), t);
+      assert.ok(t.includes('נאסף 2,500 ₪') && t.includes('נותר לגבות מלקוחות 900 ₪ (2)'), t);
+      assert.ok(t.includes('הוצאות 100 ₪ (דלק)'), t); assert.ok(t.includes('הלוואות 1,000 ₪'), t); assert.ok(t.includes('מסר למנהל 500 ₪'), t);
       assert.ok(t.includes('סנטה') === false, 'בלי ערבוב בין גובים');
-      assert.ok(t.includes('גובה דמה ב צריך להעביר לרובי 900 ₪'), t);
+      assert.ok(t.includes('נשאר אצל גובה דמה ב סוף יום 900 ₪'), t);
     });
     await step('איסוף יום: שלילי — ״רובי צריך להעביר לגובה דמה ג 200 ₪״; מאוזן — ״החשבון סגור ומאוזן – 0 ₪״', async () => {
-      assert.ok((await box(o, CC)).includes('רובי צריך להעביר לגובה דמה ג'), await box(o, CC));
-      assert.ok((await box(o, DD)).includes('החשבון סגור ומאוזן – 0 ₪'), await box(o, DD));
+      assert.ok((await box(o, CC)).includes('גובה דמה ג צריך לקבל 200 ₪'), await box(o, CC));
+      assert.ok((await box(o, DD)).includes('סוף יום – גובה דמה ד: מאוזן'), await box(o, DD));
     });
     await step('טבלה מרכזת בסוף: לכל גובה שורה + סה״כ נאסף / הוצאות / הלוואות / התקבל אצל המנהל / נשאר אצל הגובים / יתרות פתוחות / נטו', async () => {
       const t = T(await o.locator('.stl-sum').first().innerText());
       // נאסף: 6,350+2,500+0+300 = 9,150; הוצאות 100+200 = 300; הלוואות 1,000; התקבל 800; אצל הגובים 6,350+900 = 7,250; נטו 7,250−200 = 7,050
-      assert.ok(/סה״כ נאסף מכל הגובים 9,150/.test(t), t); assert.ok(/סה״כ הוצאות 300/.test(t), t); assert.ok(/סה״כ הלוואות שחולקו מכספי הגבייה 1,000/.test(t), t);
-      assert.ok(/סה״כ התקבל אצל המנהל 800/.test(t), t); assert.ok(/סה״כ כסף שעדיין נמצא אצל הגובים 7,250/.test(t), t); assert.ok(/צריך להעביר לגובים 200/.test(t), t);
+      assert.ok(/סנטה 6,350/.test(t) && /גובה דמה ב 900/.test(t) && /גובה דמה ג צריך לקבל 200/.test(t), t);
+
       // יתרות פתוחות: סנטה 2,700 + ב 900 (500+400) + ג 300 = 3,900
-      assert.ok(/סה״כ יתרות פתוחות לגבייה מלקוחות 3,900/.test(t), t); assert.ok(/סיכום התחשבנות סופי נטו 7,050/.test(t), t);
+      assert.ok(/סה״כ 7,050/.test(t), t);
     });
     // הדוחות (PDF / הדפסה) — אותו HTML שנכנס לקובץ
     const html = (mod, fn, args) => o.evaluate(async ([m, f, W]) => { const M = await import(m); const a = await (await fetch('/api/accounts/' + W)).json(); const acc = { kind: 'work', date: a.date, entries: a.entries.filter(e => e && (e.n || e.a)), expenses: a.expenses || [], _stl: a._stl };
@@ -96,17 +96,17 @@ const T = (s) => String(s || '').replace(/\s+/g, ' ');
     await step('PDF ״איסוף יומי״ (work-tools) — ״נותר לאסוף (4)״ במקום (0), וסיכום חשבון זהה למסך', async () => {
       const t = T(await html('/js/features/work-tools-lib.js', 'workHTML'));
       assert.ok(/נאסף \(7\) 6,350/.test(t), t.slice(t.indexOf('סנטה'), t.indexOf('סנטה') + 900)); assert.ok(/נותר לאסוף \(4\) 2,700/.test(t), t.slice(t.indexOf('סנטה'), t.indexOf('סנטה') + 900)); assert.ok(!/נותר לאסוף \(0\) 2,700/.test(t));
-      assert.ok(t.includes('סנטה צריך להעביר לרובי 6,350 ₪') && t.includes('גובה דמה ב צריך להעביר לרובי 900 ₪') && t.includes('סיכום התחשבנות סופי נטו'), t.slice(-1500));
+      assert.ok(t.includes('נשאר אצל סנטה סוף יום 6,350 ₪') && t.includes('נשאר אצל גובה דמה ב סוף יום 900 ₪') && /סה״כ 7,050/.test(t), t.slice(-1500));
     });
     await step('PDF ״דוחות״ (reports-print) ו״דוח איסוף יומי — כל הגובים״ — אותם מספרים', async () => {
-      const t1 = T(await html('/js/features/reports-print.js', 'workHTML')); assert.ok(/נותר לאסוף \(4\) 2,700/.test(t1)); assert.ok(t1.includes('סנטה צריך להעביר לרובי 6,350 ₪'));
-      const t2 = T(await html('/js/features/work-day-pdf.js', 'dayReportHTML')); assert.ok(t2.includes('3 · 4 · 0') && t2.includes('סנטה צריך להעביר לרובי 6,350 ₪') && /סיכום התחשבנות סופי נטו 7,050/.test(t2), t2.slice(-1500));
+      const t1 = T(await html('/js/features/reports-print.js', 'workHTML')); assert.ok(/נותר לאסוף \(4\) 2,700/.test(t1)); assert.ok(t1.includes('נשאר אצל סנטה סוף יום 6,350 ₪'));
+      const t2 = T(await html('/js/features/work-day-pdf.js', 'dayReportHTML')); assert.ok(t2.includes('נשאר אצל סנטה סוף יום 6,350 ₪') && /סה״כ 7,050/.test(t2), t2.slice(-1500));
     });
     await step('דף הגבייה של סנטה (הטלפון) — אותו סיכום', async () => {
       const tok = (await api('POST', '/api/clinks', { c: SANTA, perm: true })).url; const k = new globalThis.URL(tok).searchParams.get('k') || decodeURIComponent(new globalThis.URL(tok).hash.slice(1));
       const cx = await b.newContext({ ...devices['iPhone 13'], locale: 'he-IL', timezoneId: 'Asia/Jerusalem' }); const p = await cx.newPage(); p.on('pageerror', e => errs.push('santa: ' + e.message));
       await p.goto(URL + '/coll.html?k=' + encodeURIComponent(k)); await p.waitForSelector('.stl-box');
-      const t = T(await p.locator('.stl-box').innerText()); assert.ok(t.includes('3 · 4 · 0') && t.includes('סנטה צריך להעביר לרובי 6,350 ₪'), t);
+      const t = T(await p.locator('.stl-box').innerText()); assert.ok(t.includes('נשאר אצל סנטה סוף יום 6,350 ₪'), t);
       assert.strictEqual(await p.locator('.stl-sum').count(), 0, 'הגובה רואה רק את החשבון שלו');
       const j = await (await cx.request.get(URL + '/api/public/coll/' + encodeURIComponent(k))).json(); assert.strictEqual(j.stl.list.length, 1); assert.strictEqual(j.stl.list[0].c, SANTA);
       if (shots) await p.locator('.stl-box').screenshot({ path: path.join(shots, 'settle-coll-santa.png') });
@@ -115,14 +115,14 @@ const T = (s) => String(s || '').replace(/\s+/g, ' ');
     });
     await step('דף ״איסוף כללי״ של המנהל — סיכום לכל גובה וטבלה מרכזת', async () => {
       const p = await octx.newPage(); await p.goto(URL + '/coll.html?all=' + encodeURIComponent(W)); await p.waitForSelector('.stl-box[data-stl="' + SANTA + '"]');
-      assert.ok((await box(p, SANTA)).includes('סנטה צריך להעביר לרובי 6,350 ₪')); assert.ok((await box(p, BB)).includes('1 · 1 · 1'));
-      assert.ok(/סיכום התחשבנות סופי נטו 7,050/.test(T(await p.locator('.stl-sum').innerText()))); await p.close();
+      assert.ok((await box(p, SANTA)).includes('נשאר אצל סנטה סוף יום 6,350 ₪')); assert.ok((await box(p, BB)).includes('900 ₪'));
+      assert.ok(/סה״כ 7,050/.test(T(await p.locator('.stl-sum').innerText()))); await p.close();
     });
     await step('עריכה וביטול גבייה: ביטול ״נאסף״ אצל לקוח 2 (600) → 2·4·1, נותר 3,300, יתרה 5,750; החזרה → חוזר ל-6,350', async () => {
       await put(W, d => { const e = d.entries.find(x => x.n === 'לקוח דמה 2'); e.s = ''; });
       assert.strictEqual(S(await stl(), SANTA).after, 5750);
       await o.reload(); await o.waitForSelector('.stl-box[data-stl="' + SANTA + '"]');
-      let t = await box(o, SANTA); assert.ok(t.includes('2 · 4 · 1') && /3,300/.test(t) && t.includes('5,750'), t);
+      let t = await box(o, SANTA); assert.ok(t.includes('נותר לגבות מלקוחות 3,300 ₪ (5)') && t.includes('5,750'), t);
       await put(W, d => { const e = d.entries.find(x => x.n === 'לקוח דמה 7'); e.ga = 750; }); // תיקון סכום שנגבה (חלקי → מלא)
       assert.strictEqual(S(await stl(), SANTA).after, 5800);
       await put(W, d => { const e = d.entries.find(x => x.n === 'לקוח דמה 2'); e.s = 'נאסף'; const f = d.entries.find(x => x.n === 'לקוח דמה 7'); f.ga = 700; });
@@ -136,7 +136,7 @@ const T = (s) => String(s || '').replace(/\s+/g, ' ');
       assert.strictEqual(s.pre, true); assert.strictEqual(s.got, 1300); assert.strictEqual(s.exp, 60); assert.strictEqual(s.after, 1240);
       const v0 = (await api('GET', '/api/accounts/' + H))._version; await api('GET', '/api/accounts/' + H); assert.strictEqual((await api('GET', '/api/accounts/' + H))._version, v0, 'קריאה לא משנה גרסה');
       await o.goto(URL + '/#/acc/' + H); await o.waitForSelector('.stl-box[data-stl="' + SANTA + '"]');
-      const t = await box(o, SANTA); assert.ok(t.includes('לא נכללת') && t.includes('1,240') && t.includes('משלוחים'), t);
+      const t = await box(o, SANTA); assert.ok(t.includes('1,240') && t.includes('משלוחים') && !t.includes('ימים קודמים'), t);
     });
     await step('_stl לא נשמר במסמך (נבנה מחדש בכל טעינה)', async () => {
       const d = await api('GET', '/api/accounts/' + W); await put(W, x => { x.title = x.title || ''; });
