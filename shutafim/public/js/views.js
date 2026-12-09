@@ -5,6 +5,7 @@ import { saleForm, receiptForm, investmentForm, expenseForm, purchaseForm, trans
 import { homeCards } from './requests.js';
 import { customerForm, customerMenu, receiptMenu, voidRecord, archive, remove, histItem, payoutCorrectForm, transferCorrectForm } from './records.js';
 import { expenseRow, bindExpenseRows, profitBlock, expensesCenter } from './expenses.js';
+import { financeBoard, moveForm } from './capital.js';
 
 const W = () => S.me?.canWrite;
 const wbtn = (html) => (W() ? html : '');
@@ -56,8 +57,9 @@ export async function homeView(main) {
     ${W() ? h`<div class="quick">
       <button data-q="sale"><span>🧾</span>מכירה חדשה</button><button data-q="receipt"><span>💵</span>קבלת תשלום</button>
       <button data-q="invest"><span>📥</span>הוספת השקעה</button><button data-q="expense"><span>📤</span>הוספת הוצאה</button>
+      <button data-q="move"><span>🔁</span>העברת כסף</button><button data-q="settle"><span>⚖️</span>התחשבנות</button>
       <button data-q="close"><span>📒</span>סגירת חשבון</button></div>` : h`<div class="note-box small">הרשאת צפייה בלבד. המנהל הראשי יכול להפוך אותך לאדמין משני.</div>`}
-    <div id="alerts"></div><div id="dash"><p class="muted">טוען…</p></div>`;
+    <div id="alerts"></div><div id="fin"></div><div id="dash"><p class="muted">טוען…</p></div>`;
   const reload = () => homeView(main);
   get('/api/alerts').then(a => { const el = $('#alerts', main); if (!el || (!a.lowStock.length && !a.supplierDue.length)) return;
     el.innerHTML = h`<div class="card alerts"><h3>דורש תשומת לב</h3><ul class="list">
@@ -69,7 +71,8 @@ export async function homeView(main) {
   }).catch(() => {});
   homeCards($('#rqc', main));
   periodBar($('#pb', main), reload);
-  $$('[data-q]', main).forEach(b => b.onclick = () => ({ sale: () => saleForm({}), receipt: () => receiptForm({ onDone: reload }), invest: () => investmentForm({ onDone: reload }), expense: () => expenseForm({ onDone: reload }), close: () => { location.hash = '#/close'; } })[b.dataset.q]());
+  $$('[data-q]', main).forEach(b => b.onclick = () => ({ sale: () => saleForm({}), receipt: () => receiptForm({ onDone: reload }), invest: () => investmentForm({ onDone: reload }), expense: () => expenseForm({ onDone: reload }), move: () => moveForm({ onDone: reload }), settle: () => { location.hash = '#/settle'; }, close: () => { location.hash = '#/close'; } })[b.dataset.q]());
+  financeBoard($('#fin', main)).catch(e => { const el = $('#fin', main); if (el) el.innerHTML = h`<div class="err-box">${e.message}</div>`.s; });
   const p = currentPeriod();
   const d = await get('/api/dashboard?' + qs(p));
   const D = d.distributable;
@@ -77,7 +80,7 @@ export async function homeView(main) {
     ${d.closingRecord ? h`<div class="note-box small">${d.closingRecord.status === 'closed' ? '🔒 החשבון לתקופה הזו נסגר' : '✏️ החשבון לתקופה הזו פתוח לתיקון'} · <a href="#/closing/${d.closingRecord.id}">לצפייה</a></div>` : ''}
     <div class="sec-title">כסף לחלוקה</div>
     <div class="tiles">
-      ${tile('כסף זמין לחלוקה עכשיו', ils(D.amount), 'distributable', D.amount ? 'הנמוך מבין רווח שטרם הוקצה ומזומן פנוי' : D.why, 'hero')}
+      ${tile('כסף זמין לחלוקה עכשיו', ils(D.amount), 'distributable', D.why, 'hero')}
     </div>
     <div class="sec-title">מלאי</div>
     <div class="tiles three">

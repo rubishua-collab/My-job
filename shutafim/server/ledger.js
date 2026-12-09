@@ -12,13 +12,15 @@
 //   exp:<קטגוריה> הוצאות
 //   alloc         רווח שהוקצה לחלוקה (מקטין את הרווח שטרם הוקצה)
 //   ap:<ספק>      יתרה לתשלום לספק (התחייבות). יתרת חובה = זיכוי שהספק חייב לנו
+//   bank          חשבון הבנק של העסק
+//   hold:<id>     כספי העסק שנמצאים אצל עובד / גורם אחר
 import { err } from './util.js';
 
 export const KIND_LABEL = {
   invest: 'השקעה', purchase: 'רכישת מלאי', sale: 'מכירה', receipt: 'תקבול מלקוח', transfer: 'העברה פנימית לקופה',
   expense: 'הוצאה', reimburse: 'החזר הוצאה לשותף', capital_return: 'החזר השקעה', allocation: 'הקצאת רווח לחלוקה',
   withdrawal: 'משיכת רווח', sale_return: 'החזרת סחורה', gap: 'התאמת קופה',
-  supplier_payment: 'תשלום לספק', supplier_return: 'החזרה לספק', stock_loss: 'פחת / חוסר במלאי', stock_count: 'תיקון ספירת מלאי', charge: 'חיוב לקוח בהוצאה',
+  supplier_payment: 'תשלום לספק', supplier_return: 'החזרה לספק', stock_loss: 'פחת / חוסר במלאי', stock_count: 'תיקון ספירת מלאי', charge: 'חיוב לקוח בהוצאה', move: 'העברת כסף פנימית',
 };
 
 export function makeLedger(db) {

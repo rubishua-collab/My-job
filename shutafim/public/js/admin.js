@@ -107,7 +107,8 @@ export async function closeView(main, q) {
   };
   $$('input', main).forEach(i => i.oninput = upd); upd();
   if (W()) bindSubmit(main, '#cl', async (key) => {
-    const recon = { cash: $('[data-rc="cash"]', main).value, held: Object.fromEntries(P.map(p => [p.id, $(`[data-rc="${p.id}"]`, main).value])) };
+    const recon = { cash: $('[data-rc="cash"]', main).value, held: Object.fromEntries(P.map(p => [p.id, $(`[data-rc="${p.id}"]`, main).value])),
+      bank: $('[data-rc="bank"]', main)?.value, hold: Object.fromEntries(pv.recon.filter(r => /^h\d+$/.test(r.key)).map(r => [r.key.slice(1), $(`[data-rc="${r.key}"]`, main).value])) };
     const out = await api('POST', '/api/closings', { from: pv.from, to: pv.to, type: pv.type, recon, gapNote: $('#gn', main).value, postGap: $('#gp', main).checked,
       distribution: { amount: $('#da', main).value, pcts: Object.fromEntries($$('[data-dp]', main).map(i => [i.dataset.dp, i.value])) } }, { idem: key });
     toast('החשבון נסגר'); location.hash = '#/closing/' + out.id;

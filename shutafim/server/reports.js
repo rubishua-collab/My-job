@@ -37,18 +37,26 @@ export function registerReports(app) {
     const cumProfit = -(B.get('rev') + B.get('cogs') + B.sumPrefix('exp:'));
     const allocatedTotal = B.get('alloc');
     const unallocated = cumProfit - allocatedTotal;
-    const cash = B.get('cash'), held = B.sumPrefix('held:');
+    const cash = B.get('cash'), held = B.sumPrefix('held:'), bank = B.get('bank'), hold = B.sumPrefix('hold:');
     const expenseOwed = -B.sumPrefix('pay:'), profitOwed = -B.sumPrefix('dist:');
     const reserve = settings().reserve || 0;
-    const freeCash = cash + held - expenseOwed - profitOwed - reserve;
-    const amount = Math.max(0, Math.min(unallocated, freeCash));
+    // כסף שעדיין שייך למשקיעים (השקעה שטרם הוחזרה) ולספקים — אינו זמין לחלוקה
+    const capitalOwed = Math.max(0, -B.sumPrefix('cap:'));
+    const supplierOwed = Object.keys(B.acc).filter(a => a.startsWith('ap:')).reduce((s, a) => s + Math.max(0, -B.acc[a]), 0);
+    const freeCash = cash + bank + held + hold - expenseOwed - profitOwed - reserve - capitalOwed - supplierOwed;
+    // העיקרון: קודם מחזירים מהתקבולים את מלוא עלות הסחורה, אחר כך מכסים הוצאות, ורק מהיתרה שהתקבלה בפועל מחלקים
+    const W = app.waterfall ? app.waterfall(to) : { available: Infinity, toRecover: 0, expensesUncovered: 0, allocated: allocatedTotal };
+    const amount = Math.max(0, Math.min(unallocated, freeCash, W.available));
     let why = '';
-    if (amount === 0) {
+    const lock = app.lockInfo ? app.lockInfo(W, amount) : null;
+    if (amount === 0 && lock && W.available <= 0) why = lock.text;
+    else if (amount === 0) {
       if (unallocated <= 0) why = unallocated < 0 ? `העסק בהפסד מצטבר של ${ils(-unallocated)} (או שכל הרווח כבר הוקצה). אין רווח לחלק.` : 'כל הרווח שנצבר כבר הוקצה לחלוקה. אין רווח חדש לחלק.';
-      else why = `יש רווח של ${ils(unallocated)} שטרם הוקצה, אבל אין מזומן פנוי: בקופה ואצל השותפים ${ils(cash + held)}, החזרי הוצאות לשותפים ${ils(expenseOwed)}, רווח שהוקצה וטרם הועבר ${ils(profitOwed)}, רזרבה ${ils(reserve)}. הרווח נמצא כרגע בחובות לקוחות או במלאי.`;
-    } else if (amount < unallocated) why = `מוגבל לפי המזומן הפנוי. ${ils(unallocated - amount)} מהרווח עדיין בחובות לקוחות או במלאי.`;
-    else why = 'כל הרווח שטרם הוקצה זמין במזומן.';
-    return { amount, cumProfit, allocatedTotal, unallocated, cash, held, expenseOwed, profitOwed, reserve, freeCash, why };
+      else why = `יש רווח מהתקבולים, אבל אין מזומן פנוי: כסף בידי העסק ${ils(cash + bank + held + hold)}, השקעה שטרם הוחזרה ${ils(capitalOwed)}, חוב לספקים ${ils(supplierOwed)}, החזרי הוצאות לשותפים ${ils(expenseOwed)}, רווח שהוקצה וטרם הועבר ${ils(profitOwed)}, רזרבה ${ils(reserve)}.`;
+    } else if (amount < W.available) why = `ההשקעה כוסתה במלואה. מוגבל לפי המזומן הפנוי: ${ils(W.available - amount)} מהרווח עדיין לא זמינים.`;
+    else why = 'ההשקעה כוסתה במלואה. ניתן לבצע חלוקת רווחים בהתאם ליתרה הזמינה.';
+    return { amount, cumProfit, allocatedTotal, unallocated, cash, bank, held, hold, expenseOwed, profitOwed, reserve, capitalOwed, supplierOwed, freeCash, why,
+      waterfall: { cost: W.cost, collected: W.collected, recovered: W.recovered, toRecover: W.toRecover, expenses: W.expenses, pool: W.pool, available: W.available, pct: W.pct }, lock };
   }
   app.distributable = distributable;
 
@@ -69,7 +77,7 @@ export function registerReports(app) {
     const boughtAll = invRow("'purchase'"), soldAll = -invRow("'sale','sale_return'"), leftAll = db.prepare('SELECT COALESCE(SUM(m.qty),0) n FROM inv_moves m JOIN txns t ON t.id=m.txn_id WHERE t.date<=?').get(to).n;
     const salesRows = db.prepare('SELECT * FROM sales WHERE date BETWEEN ? AND ?').all(from, to).map(app.saleView);
     const sales = -Bper.get('rev'), cogs = Bper.get('cogs'), expenses = Bper.sumPrefix('exp:');
-    const location = (B) => ({ cash: B.get('cash'), held: Object.fromEntries(P.map(p => [p.id, B.get(`held:${p.id}`)])), total: B.get('cash') + B.sumPrefix('held:') });
+    const location = (B) => ({ cash: B.get('cash'), bank: B.get('bank'), held: Object.fromEntries(P.map(p => [p.id, B.get(`held:${p.id}`)])), hold: B.sumPrefix('hold:'), total: B.get('cash') + B.get('bank') + B.sumPrefix('held:') + B.sumPrefix('hold:') });
     const ref = to < now ? to : now;
     return {
       from, to,
@@ -283,12 +291,22 @@ export function registerReports(app) {
           { kind: '= רווח שטרם הוקצה', memo: '', amount: D.unallocated, sub: true },
           { kind: 'קופת העסק', memo: '', amount: D.cash, link: '#/drill/cash' },
           { kind: 'כספי עסק אצל השותפים', memo: '', amount: D.held },
+          ...(D.bank ? [{ kind: 'חשבון הבנק', memo: '', amount: D.bank }] : []),
+          ...(D.hold ? [{ kind: 'כספי עסק אצל עובדים / אחרים', memo: '', amount: D.hold }] : []),
+          { kind: 'השקעה שטרם הוחזרה לשותפים', memo: 'שייך למשקיעים', amount: -D.capitalOwed },
+          ...(D.supplierOwed ? [{ kind: 'חוב לספקים', memo: 'התחייבות', amount: -D.supplierOwed }] : []),
           { kind: 'החזרי הוצאות שמגיעים לשותפים', memo: 'התחייבות', amount: -D.expenseOwed },
           { kind: 'רווח שהוקצה וטרם הועבר', memo: 'התחייבות', amount: -D.profitOwed },
           { kind: 'רזרבה שהמנהל קבע', memo: '', amount: -D.reserve },
           { kind: '= מזומן פנוי', memo: '', amount: D.freeCash, sub: true },
         ];
-        return { title: 'כסף זמין לחלוקה = הנמוך מבין הרווח שטרם הוקצה לבין המזומן הפנוי', rows, total: D.amount, note: D.why, from, to };
+        const W = D.waterfall;
+        rows.push({ kind: 'תקבולים בפועל מלקוחות', memo: 'מתחילת הפעילות, אחרי החזרים ללקוחות', amount: W.collected },
+          { kind: 'החזר עלות כל הסחורה שנרכשה', memo: `${ils(W.recovered)} מתוך ${ils(W.cost)} (${W.pct}%)`, amount: -W.recovered },
+          { kind: 'כיסוי הוצאות', memo: '', amount: -Math.min(W.expenses, Math.max(0, W.collected - W.recovered)) },
+          { kind: 'חולק כבר', memo: '', amount: -D.allocatedTotal },
+          { kind: '= רווח מהתקבולים שזמין לחלוקה', memo: W.toRecover ? `נותרו ${ils(W.toRecover)} להחזר ההשקעה` : '', amount: W.available, sub: true });
+        return { title: 'כסף זמין לחלוקה = הנמוך מבין: רווח שטרם הוקצה, מזומן פנוי, ורווח מהתקבולים אחרי החזר ההשקעה וההוצאות', rows, total: D.amount, note: D.why, from, to };
       }
       default: throw err(404, 'פירוט לא מוכר');
     }

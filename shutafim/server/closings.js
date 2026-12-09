@@ -21,6 +21,9 @@ export function registerClosings(app) {
       businessId: b.businessId !== undefined ? clean(b.businessId, 20) : (old.businessId || ''),
       businessPhone: b.businessPhone !== undefined ? clean(b.businessPhone, 20) : (old.businessPhone || ''),
       officialReceipts: b.officialReceipts !== undefined ? !!b.officialReceipts : !!old.officialReceipts,
+      // סדר החזר ההשקעה: יחסי לסכום שכל שותף השקיע (ברירת מחדל) או לפי סדר שהמנהל קבע
+      capitalOrder: b.capitalOrder !== undefined ? (b.capitalOrder === 'seq' ? 'seq' : 'pro') : (old.capitalOrder || 'pro'),
+      capitalSeq: Array.isArray(b.capitalSeq) ? b.capitalSeq.map(Number).filter(Boolean).slice(0, 20) : (old.capitalSeq || []),
     };
     kvSet('settings', s);
     const changes = [];
@@ -28,6 +31,7 @@ export function registerClosings(app) {
     if (s.weekStart !== old.weekStart) changes.push({ label: 'יום תחילת השבוע', from: DAYS[old.weekStart], to: DAYS[s.weekStart] });
     if (s.businessName !== (old.businessName || '')) changes.push({ label: 'שם העסק בקבלות', from: old.businessName || '—', to: s.businessName || '—' });
     if (s.reserve !== old.reserve) changes.push({ label: 'רזרבה בעסק', from: ils(old.reserve), to: ils(s.reserve) });
+    if (s.capitalOrder !== (old.capitalOrder || 'pro') || JSON.stringify(s.capitalSeq) !== JSON.stringify(old.capitalSeq || [])) changes.push({ label: 'סדר החזר ההשקעה', from: (old.capitalOrder || 'pro') === 'seq' ? 'לפי סדר' : 'יחסי להשקעה', to: s.capitalOrder === 'seq' ? `לפי סדר: ${s.capitalSeq.map(id => app.pname(id)).join(' ← ')}` : 'יחסי להשקעה' });
     c.audit({ action: 'עדכון הגדרות חשבון', entity: 'settings', before: old, after: s });
     if (changes.length) c.event({ short: `${c.user.name} שינה הגדרות חשבון`, detail: changes.map(z => `${z.label} עודכן מ־${z.from} ל־${z.to}`).join('\n'), changes, link: '#/settings' });
     return s;
@@ -58,10 +62,12 @@ export function registerClosings(app) {
   // התאמת קופה: מה צפוי בכל מקום מול מה שנספר בפועל
   function reconOf(input) {
     const P = partners();
-    const places = [{ key: 'cash', name: 'קופת העסק', acc: 'cash' }, ...P.map(p => ({ key: String(p.id), name: `אצל ${p.name}`, acc: `held:${p.id}` }))];
+    const extra = [{ key: 'bank', name: 'חשבון הבנק', acc: 'bank' }, ...db.prepare('SELECT id, name FROM holders ORDER BY id').all().map(x => ({ key: 'h' + x.id, name: `אצל ${x.name}`, acc: `hold:${x.id}` }))]
+      .filter(pl => app.bal(pl.acc) !== 0 || (pl.key === 'bank' ? input?.bank !== undefined : input?.hold?.[pl.key.slice(1)] !== undefined));
+    const places = [{ key: 'cash', name: 'קופת העסק', acc: 'cash' }, ...P.map(p => ({ key: String(p.id), name: `אצל ${p.name}`, acc: `held:${p.id}` })), ...extra];
     return places.map(pl => {
       const expected = app.bal(pl.acc);
-      const raw = pl.key === 'cash' ? input?.cash : input?.held?.[pl.key];
+      const raw = pl.key === 'cash' ? input?.cash : pl.key === 'bank' ? input?.bank : pl.key.startsWith('h') ? input?.hold?.[pl.key.slice(1)] : input?.held?.[pl.key];
       const counted = raw === undefined || raw === null || raw === '' ? null : toAg(raw);
       return { ...pl, expected, counted, gap: counted === null ? null : counted - expected };
     });

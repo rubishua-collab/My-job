@@ -10,6 +10,7 @@ export function openDb(file) {
   snapshotBeforeEmailAuth(db, file);
   snapshotBefore(db, file, 'recycle_bin', 'pre-data-management');
   snapshotBeforeCol(db, file, 'expenses', 'charge_amount', 'pre-sale-expenses');
+  snapshotBefore(db, file, 'cycles', 'pre-capital-payback');
   db.exec(SCHEMA);
   migrate(db);
   return db;
@@ -139,6 +140,23 @@ CREATE TABLE IF NOT EXISTS password_resets(id INTEGER PRIMARY KEY, token_hash TE
   addCol(db, 'payouts', 'replaces', 'INTEGER');
   addCol(db, 'transfers', 'replaces', 'INTEGER');
   db.exec("UPDATE users SET last_login_at=(SELECT MAX(created_at) FROM sessions WHERE user_id=users.id) WHERE last_login_at IS NULL");
+  // החזר השקעה והתחשבנות: מחזורי השקעה, מחזיקי כסף (עובדים / גורמים אחרים), העברות כסף פנימיות, מסלול התקבול והתחשבנויות שאושרו
+  db.exec(`
+CREATE TABLE IF NOT EXISTS cycles(id INTEGER PRIMARY KEY, name TEXT NOT NULL, start_date TEXT NOT NULL, note TEXT, created_by INTEGER, created_at INTEGER);
+CREATE TABLE IF NOT EXISTS holders(id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'employee', phone TEXT, active INTEGER NOT NULL DEFAULT 1, created_by INTEGER, created_at INTEGER);
+CREATE TABLE IF NOT EXISTS money_moves(id INTEGER PRIMARY KEY, date TEXT NOT NULL, time TEXT, from_acc TEXT NOT NULL, to_acc TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0),
+  note TEXT, attachment INTEGER, txn_id INTEGER, voided_at INTEGER, void_reason TEXT, created_by INTEGER, created_at INTEGER);
+CREATE TABLE IF NOT EXISTS settlements(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, date TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, snapshot TEXT NOT NULL, note TEXT,
+  txn_id INTEGER, by_id INTEGER, by_name TEXT, voided_at INTEGER);
+CREATE TRIGGER IF NOT EXISTS settlements_no_delete BEFORE DELETE ON settlements BEGIN SELECT RAISE(ABORT, 'התחשבנות שאושרה לא נמחקת'); END;
+CREATE TRIGGER IF NOT EXISTS settlements_no_edit BEFORE UPDATE OF at, date, amount, snapshot, by_id ON settlements BEGIN SELECT RAISE(ABORT, 'התחשבנות שאושרה נעולה לעריכה'); END;
+`);
+  addCol(db, 'purchases', 'cycle_id', 'INTEGER');
+  addCol(db, 'receipts', 'collector', 'TEXT');
+  addCol(db, 'receipts', 'dest_acc', 'TEXT');
+  addCol(db, 'receipts', 'pay_type', 'TEXT');
+  db.exec("UPDATE receipts SET collector='p:'||received_by WHERE collector IS NULL AND received_by IS NOT NULL");
+  db.exec("UPDATE receipts SET dest_acc=CASE WHEN dest='held' THEN 'held:'||received_by ELSE 'cash' END WHERE dest_acc IS NULL");
 }
 
 // הרצת פעולה בטרנזקציה אחת: או שהכול נשמר, או ששום דבר לא נשמר

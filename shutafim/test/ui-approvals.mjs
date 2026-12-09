@@ -94,7 +94,7 @@ await B.page.waitForSelector('#am');
 ok((await B.page.textContent('#sv')).includes('שלח לרובי לאישור'), 'כפתור השמירה אצל השותף: ״שלח לרובי לאישור״');
 ok(await B.page.isVisible('text=שמירה בטיוטה'), 'אפשר לשמור בטיוטה');
 await B.page.fill('#am', '4000');
-await B.page.selectOption('#rb', String(P['שותף ב׳']));
+await B.page.selectOption('#rb', 'p:' + P['שותף ב׳']);
 await B.page.click('#sv');
 await B.page.waitForSelector('text=נשלח לרובי לאישור');
 await B.shot('sent-for-approval');

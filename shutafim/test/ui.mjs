@@ -155,20 +155,18 @@ await page.goto(base + '/#/activity'); await page.waitForSelector('#csv');
 const csvRes = await page.request.get(base + (await page.getAttribute('#csv', 'href')));
 if (!(await csvRes.text()).includes('תאריך,תחום')) throw new Error('csv export');
 
-// סגירת חשבון דרך האשף: חלוקה 60/40 מתוך 200
+// סגירת חשבון דרך האשף: לפי עיקרון החזר ההשקעה עדיין אין רווח לחלוקה (ההשקעה במלאי לא הוחזרה) — סגירה בלי חלוקה
 await page.goto(base + '/#/close'); await page.waitForSelector('#da');
-await page.fill(`[data-dp="${A}"]`, '60'); await page.dispatchEvent(`[data-dp="${A}"]`, 'input');
-await page.fill(`[data-dp="${B}"]`, '40'); await page.dispatchEvent(`[data-dp="${B}"]`, 'input');
+if (Number(await page.inputValue('#da')) !== 0) throw new Error('לפני החזר ההשקעה לא אמור להיות סכום לחלוקה');
 await shot('close-wizard');
 await page.click('#cl');
 await page.waitForFunction(() => location.hash.startsWith('#/closing/'));
-await page.waitForSelector('[data-pay]');
+await page.waitForTimeout(400);
 await shot('closing-approved');
-for (let i = 0; i < 2; i++) {
-  await page.click('[data-pay]'); await page.waitForSelector('.sheet #sv'); await page.click('.sheet #sv');
-  await page.waitForSelector('.sheet', { state: 'detached' }); await page.waitForTimeout(400);
-}
-await shot('closing-paid');
+// לשונית התחשבנות שותפים: הודעת נעילה ופס התקדמות
+await page.goto(base + '/#/settle'); await page.waitForSelector('.lockmsg');
+if (!/טרם הושלם החזר ההשקעה/.test(await page.textContent('.lockmsg'))) throw new Error('הודעת נעילה');
+await page.waitForSelector('.pbar'); await shot('settle-locked');
 
 // השותף מצטרף ומשנה אחוזים כאדמין משני — יוצר התראה
 const pctx = await browser.newContext({ ...devices['iPhone 13'], locale: 'he-IL', timezoneId: 'Asia/Jerusalem' });

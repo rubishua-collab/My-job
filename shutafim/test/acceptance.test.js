@@ -107,7 +107,8 @@ test('מכירה: 10 יחידות ב־90 ₪, 300 ₪ מיד ושני תשלומ
   assert.equal(list.length, 1); assert.equal(list[0].nextDue, addMonths(today, 1));
 });
 
-test('הוצאה של 100 ₪ מהקופה: רווח 300 ₪, בקופה 200 ₪, אפשר לחלק 200 ₪', async () => {
+// לפי עיקרון החזר ההשקעה: קודם מחזירים מהתקבולים את מלוא עלות הסחורה (5,000 ₪), ורק אחר כך מחלקים רווח
+test('הוצאה של 100 ₪ מהקופה: רווח חשבונאי 300 ₪, בקופה 200 ₪, אבל חלוקה נעולה עד החזר ההשקעה', async () => {
   await owner.ok('POST', '/api/expenses', { date: today, amount: 100, category: 'שילוח', description: 'משלוח', source: 'cash' });
   const d = await owner.ok('GET', '/api/dashboard');
   assert.equal(d.sales, ag(900));
@@ -118,49 +119,35 @@ test('הוצאה של 100 ₪ מהקופה: רווח 300 ₪, בקופה 200 ₪
   assert.equal(d.ar, ag(600));
   assert.equal(d.salesOpenCredit, ag(600));
   assert.equal(d.closing.cash, ag(200));
-  assert.equal(d.distributable.amount, ag(200));
+  assert.equal(d.distributable.amount, 0);
+  assert.equal(d.distributable.unallocated, ag(300), 'יש רווח חשבונאי');
+  assert.match(d.distributable.why, /טרם הושלם החזר ההשקעה על המלאי\. נותרו 4,700 ₪ להחזר/);
   assert.equal(d.forecast, 90 * (ag(90) - ag(50)));
   // פירוט: הסכום נבנה מהתנועות
   const dr = await owner.ok('GET', '/api/drill?key=profit');
   assert.equal(dr.total, ag(300));
-  assert.equal((await owner.ok('GET', '/api/drill?key=distributable')).total, ag(200));
+  assert.equal((await owner.ok('GET', '/api/drill?key=distributable')).total, 0);
 });
 
-test('סגירת חשבון וחלוקה 60%/40% מתוך 200 ₪', async () => {
+test('סגירת חשבון: חלוקה נחסמת כל עוד ההשקעה לא הוחזרה; סגירה בלי חלוקה עוברת פעם אחת', async () => {
   const pre = await owner.ok('GET', '/api/closings/preview');
-  assert.equal(pre.distributable.amount, ag(200));
+  assert.equal(pre.distributable.amount, 0);
   assert.equal(pre.report.opening.total, 0);
   const body = { recon: { cash: 200, held: { [P['שותף א׳']]: 0, [P['שותף ב׳']]: 0 } }, distribution: { amount: 200, pcts: { [P['שותף א׳']]: 60, [P['שותף ב׳']]: 40 } } };
-  // אישור חלוקה דורש אימות חוזר (בבדיקה האימות פג אחרי 2 שניות)
-  await wait(2100);
-  const noAuth = await owner.post('/api/closings', body);
-  assert.equal(noAuth.status, 403, JSON.stringify(noAuth.data)); assert.equal(noAuth.data.reauth, true);
-  await reauthBy(S, owner);
-  // אחוזים שלא מסתכמים ל־100% נדחים
-  assert.equal((await owner.post('/api/closings', { ...body, distribution: { amount: 200, pcts: { [P['שותף א׳']]: 60, [P['שותף ב׳']]: 30 } } })).status, 400);
+  // ניסיון לחלק 200 ₪ לפני החזר ההשקעה — נחסם עם הסבר
+  const blocked = await owner.post('/api/closings', body);
+  assert.equal(blocked.status, 409); assert.match(blocked.data.error, /טרם הושלם החזר ההשקעה/);
   // התאמת קופה עם פער דורשת הסבר
-  assert.equal((await owner.post('/api/closings', { ...body, recon: { cash: 190, held: { [P['שותף א׳']]: 0, [P['שותף ב׳']]: 0 } } })).status, 400);
-  const [c1, c2] = await Promise.all([owner.post('/api/closings', body, { 'Idempotency-Key': 'close-a' }), owner.post('/api/closings', body, { 'Idempotency-Key': 'close-b' })]);
+  assert.equal((await owner.post('/api/closings', { ...body, distribution: { amount: 0 }, recon: { cash: 190, held: { [P['שותף א׳']]: 0, [P['שותף ב׳']]: 0 } } })).status, 400);
+  const nb = { ...body, distribution: { amount: 0 } };
+  const [c1, c2] = await Promise.all([owner.post('/api/closings', nb, { 'Idempotency-Key': 'close-a' }), owner.post('/api/closings', nb, { 'Idempotency-Key': 'close-b' })]);
   assert.deepEqual([c1.status, c2.status].sort(), [200, 409]); // סגירה כפולה נחסמת
   const cl = (c1.status === 200 ? c1 : c2).data;
-  assert.deepEqual(cl.pay.map(l => [l.name, l.amount, l.status]), [['שותף א׳', ag(120), 'אושרה חלוקה'], ['שותף ב׳', ag(80), 'אושרה חלוקה']]);
-  // אי אפשר לחלק שוב את אותו רווח
+  assert.equal(cl.pay.length, 0);
   const d1 = await owner.ok('GET', '/api/dashboard');
   assert.equal(d1.distributable.amount, 0);
-  assert.equal(d1.distributable.unallocated, ag(100));
-  // סימון העברה לכל שותף בנפרד
-  await owner.ok('POST', `/api/closings/${cl.id}/pay`, { partnerId: P['שותף א׳'], source: 'cash' });
-  let v = await owner.ok('GET', `/api/closings/${cl.id}`);
-  assert.equal(v.pay[0].status, 'הכסף הועבר'); assert.equal(v.pay[1].status, 'אושרה חלוקה');
-  assert.equal((await owner.post(`/api/closings/${cl.id}/pay`, { partnerId: P['שותף א׳'], amount: 1, source: 'cash' })).status, 409); // אין משיכה כפולה
-  await owner.ok('POST', `/api/closings/${cl.id}/pay`, { partnerId: P['שותף ב׳'], source: 'cash' });
-  v = await owner.ok('GET', `/api/closings/${cl.id}`);
-  assert.ok(v.pay.every(l => l.remaining === 0));
-  const d2 = await owner.ok('GET', '/api/dashboard');
-  assert.equal(d2.closing.cash, 0);
-  assert.equal(d2.distributable.unallocated, ag(100));
-  assert.equal(d2.distributable.amount, 0);
-  assert.match(d2.distributable.why, /אין מזומן פנוי/);
+  assert.equal(d1.distributable.unallocated, ag(300));
+  assert.equal(d1.closing.cash, ag(200));
   // מעבר לחשבון חודשי לא מאפשר לסגור שוב את אותם ימים
   const pm = await owner.ok('GET', '/api/closings/preview?type=month');
   assert.ok(pm.from > cl.end || pm.existing);
@@ -168,7 +155,7 @@ test('סגירת חשבון וחלוקה 60%/40% מתוך 200 ₪', async () => 
   assert.equal((await owner.post('/api/expenses', { date: today, amount: 5, category: 'אחר', source: 'cash' })).status, 409);
 });
 
-test('קבלת יתרת החוב של 600 ₪: החוב מתאפס, הקופה גדלה, אין מכירה נוספת, הרווח שטרם הוקצה נשאר 100 ₪', async () => {
+test('קבלת יתרת החוב של 600 ₪: החוב מתאפס, הקופה גדלה, אין מכירה נוספת, המלאי לא יורד שוב', async () => {
   const date = addMonths(today, 1);
   // שני תקבולים במקביל על אותו חוב — רק אחד נרשם
   const [a, b] = await Promise.all([
@@ -179,9 +166,11 @@ test('קבלת יתרת החוב של 600 ₪: החוב מתאפס, הקופה �
   const cu = await owner.ok('GET', `/api/customers/${customerId}`);
   assert.equal(cu.open, 0); assert.equal(cu.paid, ag(900)); assert.equal(cu.sales.length, 1);
   const d = await owner.ok('GET', `/api/dashboard?from=${today}&to=${addMonths(today, 3)}`);
-  assert.equal(d.closing.cash, ag(600));
+  assert.equal(d.closing.cash, ag(800));
   assert.equal(d.ar, 0);
-  assert.equal(d.distributable.unallocated, ag(100));
+  assert.equal(d.distributable.unallocated, ag(300));
+  assert.equal(d.distributable.amount, 0, 'נגבו 900 מתוך השקעה של 5,000 — עדיין אין חלוקה');
+  assert.equal((await owner.ok('GET', '/api/products'))[0].qty, 90, 'גביית חוב לא מורידה שוב מהמלאי');
   const dn = await owner.ok('GET', `/api/dashboard?from=${date}&to=${date}`);
   assert.equal(dn.collected, ag(600)); assert.equal(dn.sales, 0); // הגבייה מופיעה בתקופה שבה התקבלה, בלי מכירה
 });
@@ -314,12 +303,12 @@ test('תיקון חשבון סגור: סיבה, גרסה מתועדת והפרש
   await reauthBy(S, owner);
   await owner.ok('POST', `/api/closings/${cl.id}/reopen`, { reason: 'הוצאה שנשכחה' });
   await owner.ok('POST', '/api/expenses', { date: today, amount: 20, category: 'אחר', description: 'שכחנו', source: 'cash' });
-  const v = await owner.ok('POST', `/api/closings/${cl.id}/reclose`, { reason: 'הוצאה שנשכחה', recon: { cash: (await owner.ok('GET', '/api/closings/preview')).recon[0].expected / 100, held: { [P['שותף א׳']]: 0, [P['שותף ב׳']]: 0 } }, distribution: { amount: 180, pcts: { [P['שותף א׳']]: 60, [P['שותף ב׳']]: 40 } } });
+  const v = await owner.ok('POST', `/api/closings/${cl.id}/reclose`, { reason: 'הוצאה שנשכחה', recon: { cash: (await owner.ok('GET', '/api/closings/preview')).recon[0].expected / 100, held: { [P['שותף א׳']]: 0, [P['שותף ב׳']]: 0 } }, distribution: { amount: 0 } });
   assert.equal(v.version, 2);
   assert.equal(v.versions.length, 2);
   assert.equal(v.versions[0].snapshot.report.profit, ag(300));
   assert.equal(v.versions[1].snapshot.report.profit, ag(280));
-  assert.deepEqual(v.pay.map(l => l.remaining), [ag(108) - ag(120), ag(72) - ag(80)]); // שולם ביתר — לקזז
+  assert.equal(v.pay.length, 0);
 });
 
 test('גיבוי ובדיקת שחזור', async () => {

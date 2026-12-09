@@ -7,6 +7,11 @@ const money = (id, v = '', ph = '0') => raw(`<input id="${id}" inputmode="decima
 const methodSel = (id, v = 'מזומן') => raw(`<select id="${id}">${S.meta.methods.map(m => `<option ${m === v ? 'selected' : ''}>${m}</option>`).join('')}</select>`);
 const myPid = () => S.me?.partnerId || S.partners[0]?.id;
 const destSel = (id) => raw(`<select id="${id}"><option value="cash">הופקד בקופת העסק</option><option value="held">נשאר אצל השותף שקיבל (כספי העסק אצלו)</option></select>`);
+const escA = (x) => String(x).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+// מי קיבל את הכסף מהלקוח: שותף, עובד או גורם אחר
+const collectorSel = (id, pid) => raw(`<select id="${id}">${S.partners.map(p => `<option value="p:${p.id}" ${Number(pid) === p.id ? 'selected' : ''}>${escA(p.name)}</option>`).join('')}${(S.meta.holders || []).map(x => `<option value="h:${x.id}">${escA(x.name)} (${x.kind === 'other' ? 'גורם אחר' : 'עובד'})</option>`).join('')}</select>`);
+// איפה הכסף נמצא עכשיו (בפועל)
+const whereSel = (id) => raw(`<select id="${id}"><option value="cash">הופקד בקופת העסק</option><option value="with">עדיין אצל מי שקיבל</option><option value="bank">הופקד לחשבון הבנק של העסק</option>${S.partners.map(p => `<option value="held:${p.id}">הועבר ל${escA(p.name)}</option>`).join('')}${(S.meta.holders || []).map(x => `<option value="hold:${x.id}">הועבר ל${escA(x.name)}</option>`).join('')}</select>`);
 const srcSel = (id, extra = '') => raw(`<select id="${id}"><option value="cash">קופת העסק</option>${S.partners.map(p => `<option value="held:${p.id}">כספי העסק אצל ${p.name.replace(/</g, '')}</option>`).join('')}${extra}</select>`);
 const v = (root, id) => $('#' + id, root)?.value;
 
@@ -65,7 +70,7 @@ export async function saleForm({ customerId, onDone, preset } = {}) {
   const lp = lotPicker($('#lots', R), { getProduct: () => v(R, 'pr'), getLoc: () => v(R, 'fl'), getQty: () => Number(v(R, 'qt')) || 0 });
   $('#fl', R).onchange = () => { flTouched = true; lp.reload(); };
   $('#sl', R).onchange = () => { if (!flTouched) { $('#fl', R).value = locOf(locs, v(R, 'sl')) || $('#fl', R).value; lp.reload(); } };
-  const payFields = (pre) => h`<div class="grid2">${field('אמצעי תשלום', methodSel(pre + 'm'))}${field('מי קיבל את הכסף', raw(`<select id="${pre}r">${partnerOptions(v(R, 'sl') || myPid()).join('')}</select>`))}</div>${field('איפה הכסף עכשיו', destSel(pre + 'd'))}`;
+  const payFields = (pre) => h`<div class="grid2">${field('אמצעי תשלום', methodSel(pre + 'm'))}${field('מי קיבל את הכסף', collectorSel(pre + 'r', v(R, 'sl') || myPid()))}</div>${field('איפה הכסף עכשיו', whereSel(pre + 'd'))}`;
   const renderMode = () => {
     const el = $('#pmb', R);
     if (mode === 'full') el.innerHTML = h`${payFields('f')}<div class="note-box small">יירשם תקבול מלא והעסקה תיסגר.</div>`;
@@ -120,9 +125,9 @@ export async function saleForm({ customerId, onDone, preset } = {}) {
     const b = { productId: v(R, 'pr'), date: v(R, 'dt'), qty: v(R, 'qt'), unitPrice: v(R, 'up'), discount: v(R, 'ds'), sellerId: v(R, 'sl'), fromLoc: v(R, 'fl'), lots: lp.lots(), payMode: mode, note: v(R, 'nt'),
       expenses: xs.map(x => ({ ...x, date: x.date || v(R, 'dt') })) };
     if (customerId) b.customerId = customerId; else if (v(R, 'cu')) b.customerId = v(R, 'cu'); else b.newCustomer = { name: v(R, 'cn'), phone: v(R, 'cp') };
-    if (mode === 'full') b.payment = { method: v(R, 'fm'), receivedBy: v(R, 'fr'), dest: v(R, 'fd') };
+    if (mode === 'full') b.payment = { method: v(R, 'fm'), collector: v(R, 'fr'), destAcc: v(R, 'fd') };
     if (mode === 'credit') b.dueDate = v(R, 'cdd');
-    if (mode === 'installments') { b.down = { amount: v(R, 'dn'), method: v(R, 'dm'), receivedBy: v(R, 'dr'), dest: v(R, 'dd') }; b.schedule = rows.map(r => ({ due: r.due, amount: r.amount / 100 })); }
+    if (mode === 'installments') { b.down = { amount: v(R, 'dn'), method: v(R, 'dm'), collector: v(R, 'dr'), destAcc: v(R, 'dd') }; b.schedule = rows.map(r => ({ due: r.due, amount: r.amount / 100 })); }
     const out = await api('POST', '/api/sales', b, { idem: key });
     s.close(true); toast('המכירה נשמרה'); onDone ? onDone(out) : (location.hash = `#/customer/${out.customerId}`);
   });
@@ -139,7 +144,8 @@ export async function receiptForm({ customerId, onDone } = {}) {
     <div id="pend"></div>
     <div class="grid2">${field('סכום שהתקבל', money('am'))}${field('תאריך התשלום', dateIn('dt'))}
     ${field('שעה', raw(`<input id="tm" type="time" value="${now}">`))}${field('אמצעי תשלום', methodSel('mt'))}
-    ${field('מי מהשותפים קיבל', raw(`<select id="rb">${partnerOptions(myPid()).join('')}</select>`))}${field('איפה הכסף עכשיו', destSel('ds'))}</div>
+    ${field('מי קיבל את הכסף מהלקוח', collectorSel('rb', myPid()))}${field('איפה הכסף עכשיו', whereSel('ds'))}</div>
+    <div class="hint" id="ptype"></div>
     <h3>איזה חוב התשלום מכסה</h3>
     <div class="seg wide" id="am2" style="margin:8px 0"><button class="on" data-v="auto">אוטומטי — מהמוקדם למאוחר</button><button data-v="manual">בחירה ידנית</button></div>
     <div id="inst"></div>
@@ -153,8 +159,11 @@ export async function receiptForm({ customerId, onDone } = {}) {
     cu = await get('/api/customers/' + id);
     open = cu.sales.flatMap(sl => sl.installments.filter(i => i.open > 0).map(i => ({ ...i, saleDate: sl.date, qty: sl.units })));
     $('#pend', R).innerHTML = cu.pending?.collect ? h`<div class="note-box small">חוב רשום ${ils(cu.open)} · גבייה ממתינה לאישור ${ils(cu.pending.collect)}</div>`.s : '';
-    drawInst(); drawExp();
+    drawInst(); drawExp(); ptype();
   };
+  // תשלום מלא / חלקי — לפי היתרה הפתוחה של הלקוח
+  const ptype = () => { const tot = open.reduce((a, i) => a + i.open, 0), a = toAg(v(R, 'am')); $('#ptype', R).textContent = !a ? '' : a > tot ? `הסכום גדול מהחוב (${ilsT(tot)})` : a === tot ? `תשלום מלא — החוב ייסגר` : `תשלום חלקי — יישאר חוב של ${ilsT(tot - a)}`; };
+  $('#am', R).oninput = () => ptype();
   const drawInst = () => {
     $('#inst', R).innerHTML = h`<table class="t"><thead><tr><th>עסקה</th><th>מועד</th><th>יתרה</th><th>${alloc === 'manual' ? 'סכום לכיסוי' : 'מצב'}</th></tr></thead><tbody>
       ${open.map(i => h`<tr><td class="small">${dmy(i.saleDate)} · ${i.qty} יח׳</td><td>${dmy(i.due_date)}</td><td>${ils(i.open)}</td>
@@ -176,7 +185,7 @@ export async function receiptForm({ customerId, onDone } = {}) {
   bindSubmit(R, '#sv', async (key) => {
     const allocations = alloc === 'manual' ? $$('[data-inst]', R).filter(i => toAg(i.value) > 0).map(i => ({ installmentId: i.dataset.inst, amount: i.value })) : undefined;
     const attachment = await uploadFrom(R, 'att');
-    const out = await api('POST', '/api/receipts', { customerId: v(R, 'cu'), amount: v(R, 'am'), date: v(R, 'dt'), time: v(R, 'tm') || null, method: v(R, 'mt'), receivedBy: v(R, 'rb'), dest: v(R, 'ds'), allocations, note: v(R, 'nt'), attachment }, { idem: key });
+    const out = await api('POST', '/api/receipts', { customerId: v(R, 'cu'), amount: v(R, 'am'), date: v(R, 'dt'), time: v(R, 'tm') || null, method: v(R, 'mt'), collector: v(R, 'rb'), destAcc: v(R, 'ds'), allocations, note: v(R, 'nt'), attachment }, { idem: key });
     s.close(true); onDone && onDone();
     if (out.doc) { const { receiptDone } = await import('./receipt.js'); receiptDone(out.doc); } else toast('התשלום נרשם');
   });
@@ -282,12 +291,19 @@ export async function purchaseForm({ onDone, productId } = {}) {
     <h3>מי שילם</h3>
     <div id="fund"></div><button class="btn ghost sm" id="addf" type="button">＋ פיצול תשלום</button>
     <div class="calc" id="fsum"></div>
+    <div class="hint">מימון ״מהקופה״ או ״מכספי עסק אצל שותף״ הוא כסף של העסק — לא נרשם כהשקעה חדשה של שותף.</div>
+    <h3>מחזור השקעה</h3>
+    <div class="seg wide" id="cyc" style="margin:6px 0"><button type="button" class="on" data-v="current">הוספה למחזור הקיים</button><button type="button" data-v="new">פתיחת מחזור חדש</button></div>
+    <div class="hint" id="cyh"></div><div id="cyn" hidden>${field('שם המחזור החדש', raw('<input id="cnm" placeholder="למשל: מחזור השקעה 2">'))}</div>
     <div id="ddw" hidden>${field('עד מתי לשלם לספק', dateIn('dd', addDays(todayIL(), 30)))}<div class="hint">תישלח תזכורת לטלפון 3 ימים לפני המועד, וגם אם עבר.</div></div>
     <div class="grid2">${field('מספר אסמכתה (לא חובה)', raw('<input id="dn" placeholder="חשבונית / תעודת משלוח">'))}${field('הערה', raw('<input id="nt">'))}</div>
     ${fileField('att', 'צילום מסמך (לא חובה)')}
     <button class="btn block" id="sv">שמירת הרכישה</button>`);
   const R = s.el;
   const sup = supplierPicker(R, $('#sup', R));
+  let cycle = 'current';
+  get('/api/cycles').then(cy => { const c = cy[cy.length - 1]; if (c) $('#cyh', R).textContent = `המחזור הנוכחי: ${c.name} · עלות ${ilsT(c.cost)} · ${c.toRecover ? `נותרו ${ilsT(c.toRecover)} להחזר` : 'ההשקעה הוחזרה'}. הוספה תגדיל את הסכום שצריך לכסות לפני חלוקת רווחים.`; }).catch(() => {});
+  $$('#cyc button', R).forEach(b => b.onclick = () => { cycle = b.dataset.v; $$('#cyc button', R).forEach(x => x.classList.toggle('on', x === b)); $('#cyn', R).hidden = cycle !== 'new'; });
   let locTouched = false;
   $('#lc', R).onchange = () => { locTouched = true; };
   $('#by', R).onchange = () => { if (!locTouched) $('#lc', R).value = locOf(locs, v(R, 'by')) || $('#lc', R).value; };
@@ -323,7 +339,7 @@ export async function purchaseForm({ onDone, productId } = {}) {
     const attachment = await uploadFrom(R, 'att');
     const out = await api('POST', '/api/purchases', { supplierId: sp.id, productId: v(R, 'pr'), date: v(R, 'dt'), qty: v(R, 'qt'), unitCost: v(R, 'uc'), extraCost: v(R, 'ex'), plannedPrice: v(R, 'pp'),
       buyerId: v(R, 'by'), locationId: v(R, 'lc'), docNo: v(R, 'dn'), note: v(R, 'nt'), attachment, funding: fund.map(f => ({ ...f, amount: f.amount })),
-      supplierDueDate: fund.some(f => f.source === 'supplier') ? v(R, 'dd') : undefined }, { idem: key });
+      supplierDueDate: fund.some(f => f.source === 'supplier') ? v(R, 'dd') : undefined, cycle, cycleName: cycle === 'new' ? v(R, 'cnm') : undefined }, { idem: key });
     s.close(true); toast(`רכישה ${out.id} נשמרה והמלאי עודכן`); onDone ? onDone(out) : (location.hash = '#/purchase/' + out.id);
   });
 }

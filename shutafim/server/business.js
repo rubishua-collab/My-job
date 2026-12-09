@@ -2,7 +2,7 @@
 // כל פעולה: טרנזקציה אחת, תנועה מאוזנת ביומן, רישום ביומן הביקורת ואירוע אחד להתראה (אם השותף ביצע).
 import { err, toAg, ils, todayIL, needDate, addDays, addMonths, daysBetween, clean, intPos, dmy, ilTime, hhmm, periodOf } from './util.js';
 
-const METHODS = ['מזומן', 'העברה בנקאית', 'ביט / פייבוקס', 'צ׳ק', 'כרטיס אשראי', 'אחר'];
+const METHODS = ['מזומן', 'העברה בנקאית', 'הפקדה לחשבון', 'ביט / פייבוקס', 'צ׳ק', 'כרטיס אשראי', 'אחר'];
 
 export function registerBusiness(app) {
   const { db, r, act, ledger, need, canWrite } = app;
@@ -17,10 +17,14 @@ export function registerBusiness(app) {
   // מקור כסף יוצא: קופת העסק או כספי העסק שאצל שותף
   const srcAcc = (src, label = 'מקור הכסף') => {
     if (src === 'cash' || !src) return 'cash';
+    if (src === 'bank') return 'bank';
     const m = /^held:(\d+)$/.exec(src); if (m) { partner(m[1]); return src; }
+    if (/^hold:\d+$/.test(src)) return app.moneyAcc(src, label);
     throw err(400, `${label} לא תקין`);
   };
-  const srcName = (acc) => acc === 'cash' ? 'קופת העסק' : `כספי העסק אצל ${pname(acc.split(':')[1])}`;
+  const srcName = (acc) => acc === 'cash' ? 'קופת העסק' : acc === 'bank' ? 'חשבון הבנק של העסק' : acc.startsWith('hold:') ? `כספי העסק אצל ${app.hname ? app.hname(acc.split(':')[1]) : ''}` : `כספי העסק אצל ${pname(acc.split(':')[1])}`;
+  // לאן נכנס תקבול (גם רשומות מלפני השדרוג)
+  const receiptAcc = (x) => x.dest_acc || (x.dest === 'held' ? `held:${x.received_by}` : 'cash');
   const assertFunds = (acc, amount) => { const b = bal(acc); if (b < amount) throw err(409, `אין מספיק כסף ב${srcName(acc)}: יש ${ils(b)}, נדרש ${ils(amount)}`); };
   const attachment = (v) => (v ? Number(v) || null : null);
   const by = (c) => c.user.id;
@@ -93,7 +97,9 @@ export function registerBusiness(app) {
   // ---------- ביטול כללי של רשומה כספית ----------
   const VOIDABLE = {
     investments: { label: 'השקעה', ev: 'ביטל השקעה', check: (x) => { if (bal(x.dest === 'cash' ? 'cash' : `held:${x.partner_id}`) < x.amount) throw err(409, 'אין מספיק כסף בקופה כדי לבטל את ההשקעה'); }, desc: (x) => `${pname(x.partner_id)} ${ils(x.amount)} מתאריך ${dmy(x.date)}` },
-    receipts: { label: 'תקבול', ev: 'ביטל תקבול', check: (x) => { const a = x.dest === 'held' ? `held:${x.received_by}` : 'cash'; if (bal(a) < x.amount) throw err(409, `אי אפשר לבטל: אין מספיק כסף ב${srcName(a)}. אם הכסף הועבר לקופה, בטל קודם את ההעברה.`); }, desc: (x) => `${ils(x.amount)} מתאריך ${dmy(x.date)}` },
+    money_moves: { label: 'העברת כסף', ev: 'ביטל העברת כסף', check: (x) => { if (bal(x.to_acc) < x.amount) throw err(409, `אי אפשר לבטל: אין מספיק כסף ב${srcName(x.to_acc)} (יש ${ils(bal(x.to_acc))}). קודם יש לבטל את מה שנעשה עם הכסף אחר כך.`); },
+      desc: (x) => `${ils(x.amount)} מ${app.accName(x.from_acc)} אל ${app.accName(x.to_acc)}`, link: () => '#/settle' },
+    receipts: { label: 'תקבול', ev: 'ביטל תקבול', check: (x) => { const a = receiptAcc(x); if (bal(a) < x.amount) throw err(409, `אי אפשר לבטל: אין מספיק כסף ב${srcName(a)}. אם הכסף הועבר לקופה, בטל קודם את ההעברה.`); }, desc: (x) => `${ils(x.amount)} מתאריך ${dmy(x.date)}` },
     transfers: { label: 'העברה לקופה', ev: 'ביטל העברה פנימית', check: (x) => { if (bal('cash') < x.amount) throw err(409, 'אין מספיק כסף בקופה כדי לבטל את ההעברה'); }, desc: (x) => `${ils(x.amount)} מ${pname(x.partner_id)}` },
     expenses: { label: 'הוצאה', ev: 'ביטל הוצאה', check: (x, c, why) => {
       if (!x.charge) return;
@@ -252,7 +258,7 @@ export function registerBusiness(app) {
     .map(x => [x.id, instRows(x.id).reduce((a, i) => a + Math.max(i.open, 0), 0)]));
   // מסמך קבלה: צילום מצב החוב ברגע התשלום. נשמר פעם אחת ולא משתנה (גם כשמגיעים תשלומים נוספים).
   // במסמך ללקוח: רק פרטי התשלום והחוב שלו — בלי עלויות, הוצאות או רווחים.
-  function issueReceiptDoc(c, { id, customerId, date, time, amount, method, rb, note, alloc, before, corrects }) {
+  function issueReceiptDoc(c, { id, customerId, date, time, amount, method, rb, note, alloc, before, corrects, payType }) {
     const cu = db.prepare('SELECT * FROM customers WHERE id=?').get(customerId);
     const after = openBySale(customerId);
     const now = Date.now();
@@ -273,7 +279,7 @@ export function registerBusiness(app) {
       title: st.officialReceipts ? 'קבלה' : 'אישור קבלת תשלום', internalOnly: !st.officialReceipts,
       business: { name: st.businessName || 'חשבון שותפים', id: st.businessId || '', phone: st.businessPhone || '' },
       customer: { id: cu.id, name: cu.name, phone: cu.phone || '' },
-      date, time: time || (date === today() ? hhmm(now) : null), paidAt, method, amount, receivedBy: rb.name, note: clean(note) || '',
+      date, time: time || (date === today() ? hhmm(now) : null), paidAt, method, amount, receivedBy: rb.name, payType: payType === 'full' ? 'תשלום מלא' : 'תשלום חלקי', note: clean(note) || '',
       lines, sales: Object.keys(before).length, customerBefore: sum(before), customerAfter: sum(after),
       recordedAt: now, recordedBy: c.user.name, approvedBy: c.approval?.name || null, submittedAt: appr?.submitted_at || null, retro: !!retro,
       ...(corrects ? { corrects: corrects.no, correctReason: corrects.reason } : {}),
@@ -285,11 +291,14 @@ export function registerBusiness(app) {
     voidedAt: d.voided_at, voidReason: d.void_reason, externalNo: d.external_no, externalUrl: d.external_url, ...JSON.parse(d.snapshot) });
   app.receiptDoc = (receiptId) => docView(db.prepare('SELECT * FROM receipt_docs WHERE receipt_id=?').get(receiptId));
 
-  function recordReceipt(c, { customerId, date, time, amount, method, receivedBy, dest, note, allocations, attachment: att, corrects }) {
+  // collector: מי קיבל את הכסף מהלקוח (p:<שותף> / h:<עובד או גורם אחר>); destAcc: איפה הכסף נמצא עכשיו
+  // (cash / bank / held:<שותף> / hold:<עובד>, או 'with' = נשאר אצל מי שקיבל). תאימות: receivedBy + dest ('cash' / 'held').
+  function recordReceipt(c, { customerId, date, time, amount, method, receivedBy, dest, collector, destAcc, note, allocations, attachment: att, corrects }) {
     if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw err(400, 'שעת התשלום לא תקינה');
     const before = openBySale(customerId);
-    const rb = partner(receivedBy);
-    const acc = dest === 'held' ? `held:${rb.id}` : 'cash';
+    const col = collector ? app.collectorOf(collector) : app.collectorOf(`p:${partner(receivedBy).id}`);
+    const rb = { id: col.partnerId, name: col.name };
+    const acc = destAcc ? (destAcc === 'with' ? col.acc : app.moneyAcc(destAcc, 'איפה הכסף עכשיו')) : dest === 'held' ? col.acc : 'cash';
     const open = openInstallments(customerId);
     let alloc;
     if (Array.isArray(allocations) && allocations.length) {
@@ -306,24 +315,26 @@ export function registerBusiness(app) {
       for (const i of open) { if (!left) break; const a = Math.min(left, i.open); alloc.push({ id: i.id, amount: a }); left -= a; }
     }
     if (!METHODS.includes(method)) method = 'אחר';
-    const id = Number(db.prepare('INSERT INTO receipts(customer_id,date,amount,method,received_by,dest,note,attachment,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
-      .run(customerId, date, amount, method, rb.id, dest === 'held' ? 'held' : 'cash', clean(note), attachment(att), by(c), Date.now()).lastInsertRowid);
+    const openTotal = Object.values(before).reduce((a, x) => a + x, 0);
+    const payType = amount >= openTotal ? 'full' : 'partial';
+    const id = Number(db.prepare('INSERT INTO receipts(customer_id,date,amount,method,received_by,dest,note,attachment,created_by,created_at,collector,dest_acc,pay_type) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(customerId, date, amount, method, rb.id, acc === 'cash' ? 'cash' : acc === col.acc ? 'held' : 'other', clean(note), attachment(att), by(c), Date.now(), col.key, acc, payType).lastInsertRowid);
     for (const a of alloc) db.prepare('INSERT INTO allocations(receipt_id,installment_id,amount) VALUES(?,?,?)').run(id, a.id, a.amount);
-    const txn = ledger.post({ kind: 'receipt', date, memo: `תקבול מלקוח (${method})`, refType: 'receipt', refId: id, lines: [[acc, amount], ['ar', -amount]], by: by(c) });
+    const txn = ledger.post({ kind: 'receipt', date, memo: `תקבול מלקוח (${method}) · התקבל אצל ${col.name}${acc !== col.acc ? ` · הועבר ל${srcName(acc).replace(/^כספי העסק /, '')}` : ''}`, refType: 'receipt', refId: id, lines: [[acc, amount], ['ar', -amount]], by: by(c) });
     db.prepare('UPDATE receipts SET txn_id=? WHERE id=?').run(txn, id);
-    const docNo = issueReceiptDoc(c, { id, customerId, date, time, amount, method, rb, note, alloc, before, corrects });
-    c.audit({ action: 'קבלת תשלום מלקוח והפקת קבלה', entity: 'receipt', id, customerId, link: `#/receipt/${id}`, after: { customerId, date, time: time || null, amount, method, receivedBy: rb.name, dest: acc, allocations: alloc, receiptNo: docNo } });
-    return { id, rb, acc, alloc, docNo };
+    const docNo = issueReceiptDoc(c, { id, customerId, date, time, amount, method, rb, note, alloc, before, corrects, payType });
+    c.audit({ action: 'קבלת תשלום מלקוח והפקת קבלה', entity: 'receipt', id, customerId, link: `#/receipt/${id}`, after: { customerId, date, time: time || null, amount, method, receivedBy: rb.name, collector: col.key, dest: acc, payType, allocations: alloc, receiptNo: docNo } });
+    return { id, rb, col, acc, alloc, docNo, payType };
   }
 
   r.post('/api/receipts', act({}, (c) => {
     const b = c.body;
     const cu = db.prepare('SELECT * FROM customers WHERE id=?').get(Number(b.customerId)); if (!cu) throw err(400, 'יש לבחור לקוח');
-    const x = recordReceipt(c, { customerId: cu.id, date: dateOr(b.date), time: b.time || null, amount: amountPos(b.amount), method: b.method, receivedBy: b.receivedBy, dest: b.dest, note: b.note, allocations: b.allocations, attachment: b.attachment });
+    const x = recordReceipt(c, { customerId: cu.id, date: dateOr(b.date), time: b.time || null, amount: amountPos(b.amount), method: b.method, receivedBy: b.receivedBy, dest: b.dest, collector: b.collector, destAcc: b.destAcc, note: b.note, allocations: b.allocations, attachment: b.attachment });
     const d = app.receiptDoc(x.id);
     const total = d.sales > 1 ? 'הכוללת ' : '';
     const tail = c.approval?.simulate ? `לאחר אישור, יתרת החוב ${total}תרד מ־${ils(d.customerBefore)} ל־${ils(d.customerAfter)}.` : `יתרת החוב ${total}ירדה מ־${ils(d.customerBefore)} ל־${ils(d.customerAfter)}.`;
-    c.event({ short: `${who(c)} רשם קבלת תשלום`, detail: `${cu.name} שילם ${ils(toAg(b.amount))} ל${x.rb.name}. ${tail} (${b.method || 'אחר'}${x.acc === 'cash' ? ', לקופת העסק' : `, הכסף אצל ${x.rb.name}`})`, link: `#/customer/${cu.id}` });
+    c.event({ short: `${who(c)} רשם קבלת תשלום`, detail: `${cu.name} שילם ${ils(toAg(b.amount))} ל${x.rb.name}. ${tail} (${x.payType === 'full' ? 'תשלום מלא' : 'תשלום חלקי'}, ${b.method || 'אחר'}${x.acc === 'cash' ? ', לקופת העסק' : x.acc === 'bank' ? ', לחשבון הבנק' : x.acc === x.col.acc ? `, הכסף אצל ${x.rb.name}` : `, הכסף הועבר ${app.accName(x.acc)}`})`, link: `#/customer/${cu.id}` });
     return { id: x.id, receiptId: x.id, receiptNo: x.docNo, doc: d };
   }));
 
@@ -386,7 +397,7 @@ export function registerBusiness(app) {
       const pay = b.payMode === 'full' ? (b.payment || {}) : (b.down || {});
       const withCharges = b.payMode === 'full' && pay.includeCharges !== false ? chargeRows : [];
       const amount = downRow.amount + withCharges.reduce((a, x) => a + x.e.charge_amount, 0);
-      rec = recordReceipt(c, { customerId: cu.id, date, time: pay.time || null, amount, method: pay.method, receivedBy: pay.receivedBy ?? seller.id, dest: pay.dest, note: b.payMode === 'full' ? 'תשלום מלא בעת המכירה' : 'מקדמה',
+      rec = recordReceipt(c, { customerId: cu.id, date, time: pay.time || null, amount, method: pay.method, receivedBy: pay.receivedBy ?? seller.id, dest: pay.dest, collector: pay.collector, destAcc: pay.destAcc, note: b.payMode === 'full' ? 'תשלום מלא בעת המכירה' : 'מקדמה',
         allocations: [{ installmentId: downRow.id, amount: downRow.amount / 100 }, ...withCharges.map(x => ({ installmentId: x.inst, amount: x.e.charge_amount / 100 }))] });
     }
     const s = saleView(db.prepare('SELECT * FROM sales WHERE id=?').get(id));
@@ -526,18 +537,21 @@ export function registerBusiness(app) {
     if (old.voided_at) throw err(409, old.replaced_by ? 'התשלום כבר תוקן. אפשר לתקן את הקבלה המתקנת.' : 'התשלום בוטל');
     const why = reason(c.body), b = c.body;
     const amount = b.amount !== undefined ? amountPos(b.amount) : old.amount, date = b.date ? needDate(b.date) : old.date;
-    const method = b.method || old.method, receivedBy = b.receivedBy ? Number(b.receivedBy) : old.received_by, dest = b.dest || old.dest;
+    const method = b.method || old.method;
+    const collector = b.collector || (b.receivedBy ? `p:${Number(b.receivedBy)}` : (old.collector || `p:${old.received_by}`));
+    const col = app.collectorOf(collector);
+    const oldAcc = receiptAcc(old);
+    const newAcc = b.destAcc ? (b.destAcc === 'with' ? col.acc : app.moneyAcc(b.destAcc, 'איפה הכסף עכשיו')) : b.dest ? (b.dest === 'held' ? col.acc : 'cash') : (collector === (old.collector || `p:${old.received_by}`) ? oldAcc : (old.dest === 'held' || old.dest === 'other' ? col.acc : 'cash'));
     const customerId = b.customerId ? Number(b.customerId) : old.customer_id;
     const cu = db.prepare('SELECT * FROM customers WHERE id=? AND deleted_at IS NULL').get(customerId); if (!cu) throw err(400, 'הלקוח לא נמצא');
-    if (amount === old.amount && date === old.date && method === old.method && receivedBy === old.received_by && dest === old.dest && customerId === old.customer_id && (b.note ?? old.note) === old.note) throw err(400, 'לא שונה דבר בתשלום');
+    if (amount === old.amount && date === old.date && method === old.method && col.key === (old.collector || `p:${old.received_by}`) && newAcc === oldAcc && customerId === old.customer_id && (b.note ?? old.note) === old.note) throw err(400, 'לא שונה דבר בתשלום');
     // הכסף: המקור יוצא מהחשבון שאליו נכנס, והמתוקן נכנס לחשבון החדש. בודקים רק את מה שבאמת יוצא.
-    const oldAcc = old.dest === 'held' ? `held:${old.received_by}` : 'cash', newAcc = dest === 'held' ? `held:${receivedBy}` : 'cash';
     const out = oldAcc === newAcc ? old.amount - amount : old.amount;
     if (out > 0 && bal(oldAcc) < out) throw err(409, `אי אפשר לתקן: אין מספיק כסף ב${srcName(oldAcc)} (יש ${ils(bal(oldAcc))}, נדרש ${ils(out)}). אם הכסף הועבר, בטל קודם את ההעברה.`);
     ledger.reverse(old.txn_id, { by: by(c), reason: why });
     db.prepare('UPDATE receipts SET voided_at=?, void_reason=? WHERE id=?').run(Date.now(), `תוקן: ${why}`, old.id);
     const oldDoc = db.prepare('SELECT id FROM receipt_docs WHERE receipt_id=?').get(old.id);
-    const x = recordReceipt(c, { customerId, date, amount, method, receivedBy, dest, note: b.note ?? old.note, attachment: b.attachment ?? old.attachment, corrects: { no: oldDoc?.id || null, reason: why } });
+    const x = recordReceipt(c, { customerId, date, amount, method, collector: col.key, destAcc: newAcc, note: b.note ?? old.note, attachment: b.attachment ?? old.attachment, corrects: { no: oldDoc?.id || null, reason: why } });
     db.prepare('UPDATE receipts SET replaces=? WHERE id=?').run(old.id, x.id);
     db.prepare('UPDATE receipts SET replaced_by=? WHERE id=?').run(x.id, old.id);
     db.prepare("UPDATE receipt_docs SET status='voided', voided_at=?, void_reason=? WHERE receipt_id=?").run(Date.now(), `בוטלה והוחלפה בקבלה מתקנת מס׳ ${x.docNo}. סיבה: ${why}`, old.id);
@@ -546,8 +560,9 @@ export function registerBusiness(app) {
     if (date !== old.date) changes.push({ label: 'תאריך התשלום', from: dmy(old.date), to: dmy(date) });
     if (method !== old.method) changes.push({ label: 'אמצעי תשלום', from: old.method, to: method });
     if (customerId !== old.customer_id) changes.push({ label: 'הלקוח', from: db.prepare('SELECT name FROM customers WHERE id=?').get(old.customer_id)?.name, to: cu.name });
-    if (receivedBy !== old.received_by || dest !== old.dest) changes.push({ label: 'מי קיבל / לאן הופקד', from: `${pname(old.received_by)} · ${old.dest === 'held' ? 'אצלו' : 'בקופה'}`, to: `${pname(receivedBy)} · ${dest === 'held' ? 'אצלו' : 'בקופה'}` });
-    c.audit({ action: 'תיקון תשלום מלקוח (קבלה מתקנת)', entity: 'receipt', id: old.id, customerId: old.customer_id, link: `#/receipt/${x.id}`, before: old, after: { replacedBy: x.id, amount, date, method, customerId, receivedBy, dest, receiptNo: x.docNo, reason: why } });
+    const oldCol = app.collectorOf(old.collector || `p:${old.received_by}`);
+    if (col.key !== oldCol.key || newAcc !== oldAcc) changes.push({ label: 'מי קיבל / איפה הכסף', from: `${oldCol.name} · ${app.accName(oldAcc)}`, to: `${col.name} · ${app.accName(newAcc)}` });
+    c.audit({ action: 'תיקון תשלום מלקוח (קבלה מתקנת)', entity: 'receipt', id: old.id, customerId: old.customer_id, link: `#/receipt/${x.id}`, before: old, after: { replacedBy: x.id, amount, date, method, customerId, collector: col.key, dest: newAcc, receiptNo: x.docNo, reason: why } });
     c.event({ short: `${who(c)} תיקן תשלום`, detail: changes.map(z => `${z.label} עודכן מ־${z.from} ל־${z.to}`).join('\n') + `\nהקבלה המקורית מס׳ ${oldDoc?.id || '—'} בוטלה והופקה קבלה מתקנת מס׳ ${x.docNo}. סיבה: ${why}`, changes, link: `#/customer/${customerId}` });
     return { ok: true, id: x.id, docNo: x.docNo, replaced: old.id };
   }));
@@ -855,6 +870,11 @@ export function registerBusiness(app) {
       : kind === 'withdrawal' ? -bal(`dist:${pr.id}`)
         : -db.prepare("SELECT COALESCE(SUM(e.amount),0) s FROM entries e JOIN txns t ON t.id=e.txn_id WHERE e.account=?").get(`cap:${pr.id}`).s;
     if (amount > owed) throw err(409, `${KIND_OUT[kind]}: הסכום גדול מהיתרה המגיעה ל${pr.name} (${ils(Math.max(owed, 0))})`);
+    // החזר השקעה רק מתוך מה שהתקבולים כבר החזירו (קודם מחזירים את עלות הסחורה מהתקבולים, ורק אז מחזירים לשותף)
+    if (kind === 'capital_return' && app.capitalOf) {
+      const cp = app.capitalOf(pr.id);
+      if (cp && amount > cp.due) throw err(409, `החזר השקעה ל${pr.name}: מהתקבולים נצבר עד כה החזר של ${ils(cp.earmarked)} עבורו, ומתוכו הוחזרו ${ils(cp.returned)}. אפשר להחזיר עכשיו עד ${ils(cp.due)}. היתרה תשתחרר כשיתקבל עוד כסף מלקוחות.`, { due: cp.due });
+    }
     // מקור "כספי עסק אצל השותף עצמו" מותר; אצל שותף אחר — מעבר בין השותפים
     assertFunds(src, amount);
     const acc = kind === 'reimburse' ? `pay:${pr.id}` : kind === 'withdrawal' ? `dist:${pr.id}` : `cap:${pr.id}`;
@@ -874,7 +894,7 @@ export function registerBusiness(app) {
 
   r.get('/api/meta', () => {
     const used = db.prepare('SELECT category, COUNT(*) n FROM expenses WHERE voided_at IS NULL AND category IS NOT NULL GROUP BY category ORDER BY n DESC').all().map(x => x.category);
-    return { methods: METHODS, expenseTypes: EXP_TYPES, categories: [...new Set([...savedCats(), ...used])].filter(x => !EXP_TYPES.includes(x)), bearers: BEARER };
+    return { methods: METHODS, holders: db.prepare('SELECT id, name, kind FROM holders WHERE active=1 ORDER BY id').all(), expenseTypes: EXP_TYPES, categories: [...new Set([...savedCats(), ...used])].filter(x => !EXP_TYPES.includes(x)), bearers: BEARER };
   });
   app.srcName = srcName; app.pname = pname; app.bal = bal; app.partner = partner;
   void need; void canWrite;

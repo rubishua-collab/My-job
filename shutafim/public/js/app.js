@@ -6,6 +6,7 @@ import { receiptView } from './receipt.js';
 import { homeView, customersView, customerView, stockView, partnersView, expensesView, drill, purchaseView, suppliersView, supplierView } from './views.js';
 import { moreView, closingsView, closeView, closingView, eventView, settingsView, auditView, activityView } from './admin.js';
 import { binView, eventsView } from './manage.js';
+import { settleView, autoRefresh } from './capital.js';
 
 const app = $('#app');
 
@@ -17,7 +18,7 @@ async function loadMe() {
   return m;
 }
 
-const TABS = [['#/home', '🏠', 'בית'], ['#/customers', '👥', 'לקוחות'], ['#/stock', '📦', 'מלאי'], ['#/partners', '🤝', 'שותפים'], ['#/more', '☰', 'עוד']];
+const TABS = [['#/home', '🏠', 'בית'], ['#/customers', '👥', 'לקוחות'], ['#/stock', '📦', 'מלאי'], ['#/partners', '🤝', 'שותפים'], ['#/settle', '⚖️', 'התחשבנות'], ['#/more', '☰', 'עוד']];
 function shell() {
   app.innerHTML = h`
     <header class="top"><h1>חשבון שותפים</h1><span class="who">${S.me.name}${S.me.isOwner ? ' · מנהל ראשי' : S.me.canWrite ? ' · אדמין משני בפיקוח' : ' · צפייה'}</span>
@@ -56,6 +57,7 @@ async function route() {
       case 'suppliers': return await suppliersView(main);
       case 'supplier': return await supplierView(main, parts[1]);
       case 'partners': return await partnersView(main);
+      case 'settle': return await settleView(main, parts[1]);
       case 'expenses': return await expensesView(main, q);
       case 'more': return moreView(main);
       case 'closings': return await closingsView(main);
@@ -84,6 +86,7 @@ async function reload(soft) {
 }
 
 S.route = route;
+autoRefresh(true);
 window.addEventListener('hashchange', route);
 window.addEventListener('unhandledrejection', (e) => { if (e.reason?.message) toast(e.reason.message, true); });
 // לחיצה על התראה כשהאפליקציה פתוחה

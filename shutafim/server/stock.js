@@ -271,7 +271,8 @@ export function registerStock(app) {
   const fundingName = (f) => f.source === 'partner' ? `${pname(f.partnerId)} שילם מכיסו (השקעה)` : f.source === 'pocket' ? `${pname(f.partnerId)} שילם מכיסו (מגיע לו החזר)`
     : f.source === 'held' ? `מכספי העסק אצל ${pname(f.partnerId)}` : f.source === 'supplier' ? 'יתרה לתשלום לספק' : 'מהקופה';
   const purchaseRow = (p) => ({ ...p, supplier: p.supplier_id ? sname(p.supplier_id) : null, buyer: pname(p.buyer_id), location: stock.locName(p.location_id),
-    funding: JSON.parse(p.funding).map(f => ({ ...f, partnerName: f.partnerId ? pname(f.partnerId) : '', label: fundingName(f) })), supplierPay: purchaseDue(p.id) });
+    funding: JSON.parse(p.funding).map(f => ({ ...f, partnerName: f.partnerId ? pname(f.partnerId) : '', label: fundingName(f) })), supplierPay: purchaseDue(p.id),
+    cycleName: p.cycle_id ? db.prepare('SELECT name FROM cycles WHERE id=?').get(p.cycle_id)?.name || '' : '' });
   r.get('/api/purchases', (c) => {
     const pid = c.q.get('productId');
     return db.prepare(`SELECT p.*, pr.name product FROM purchases p JOIN products pr ON pr.id=p.product_id ${pid ? 'WHERE p.product_id=?' : ''} ORDER BY p.date DESC, p.id DESC`).all(...(pid ? [Number(pid)] : []))
@@ -307,8 +308,11 @@ export function registerStock(app) {
     if (dueDate && dueDate < date) throw err(400, 'מועד התשלום לספק לא יכול להיות לפני תאריך הרכישה');
     const id = Number(db.prepare(`INSERT INTO purchases(product_id,date,qty,unit_cost,extra_cost,total,planned_price,funding,note,attachment,created_by,created_at,supplier_id,buyer_id,location_id,doc_no,supplier_due,supplier_due_date)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(p.id, date, qty, unit, extra, total, planned, JSON.stringify(funding), clean(b.note), attachment(b.attachment), by(c), Date.now(), sup.id, buyer.id, locId, clean(b.docNo, 60), due, dueDate).lastInsertRowid);
+    // מימון מכספי העסק שכבר התקבלו אינו השקעה חיצונית חדשה: רק מימון ״מכיס שותף (השקעה)״ נרשם כהון
     const txn = ledger.post({ kind: 'purchase', date, memo: `רכישה ${id}: ${qty} יחידות ${p.name} מ${sup.name}`, refType: 'purchase', refId: id, lines, inv: [[p.id, qty, total]], by: by(c) });
     db.prepare('UPDATE purchases SET txn_id=? WHERE id=?').run(txn, id);
+    const cyc = app.cycleForPurchase ? app.cycleForPurchase(c, b, date) : null;
+    if (cyc) db.prepare('UPDATE purchases SET cycle_id=? WHERE id=?').run(cyc.id, id);
     stock.record({ kind: 'receive', productId: p.id, date, qty, to: locId, picks: [{ purchaseId: id, qty }], purchaseId: id, refType: 'purchase', refId: id, txnId: txn, by: by(c) });
     if (planned !== null) db.prepare('UPDATE products SET planned_price=? WHERE id=?').run(planned, p.id);
     c.audit({ action: 'רכישת מלאי', entity: 'purchase', id, after: { supplier: sup.name, product: p.name, date, qty, unit, extra, total, buyer: buyer.name, location: stock.locName(locId), funding, docNo: clean(b.docNo, 60) } });
