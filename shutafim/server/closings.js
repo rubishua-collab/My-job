@@ -83,7 +83,7 @@ export function registerClosings(app) {
     const { from, to, type, shifted } = rangeFrom(Object.fromEntries(c.q));
     const rep = app.periodReport(from, to);
     const prevEnd = db.prepare('SELECT MAX(end) e FROM closings WHERE end<?').get(from).e;
-    return { from, to, type, report: rep, distributable: app.distributable(), recon: reconOf({}), partners: partners().map(p => ({ id: p.id, name: p.name, pct: p.profit_bp / 100 })),
+    return { from, to, type, report: rep, distributable: app.distributable(), recon: reconOf({}), partners: (() => { const at = app.pctsAt ? app.pctsAt(from) : {}; return partners().map(p => ({ id: p.id, name: p.name, pct: at[p.id] ?? p.profit_bp / 100 })); })(),
       existing: overlap(from, to) || null, previousEnd: prevEnd, shifted };
   });
 
@@ -131,7 +131,7 @@ export function registerClosings(app) {
     if (amount < 0) throw err(400, 'סכום חלוקה לא תקין');
     const maxAllowed = D.amount + prevTotal;
     if (amount > maxAllowed) throw err(409, `אפשר לחלק עד ${ils(maxAllowed)}. ${D.why}`);
-    const lines = amount || prevLines.length ? splitLines(amount, b.distribution?.pcts || Object.fromEntries(prevLines.map(l => [l.partnerId, l.pct]))) : [];
+    const lines = amount || prevLines.length ? splitLines(amount, b.distribution?.pcts || (prevLines.length ? Object.fromEntries(prevLines.map(l => [l.partnerId, l.pct])) : app.pctsAt?.(from))) : [];
     if (amount > 0 || prevTotal > 0) needReauth(c);
     return { from, to, type, recon, gapNote, amount, lines, prevLines, prevTotal, postDate };
   }

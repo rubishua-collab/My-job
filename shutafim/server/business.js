@@ -9,7 +9,7 @@ export function registerBusiness(app) {
   const today = () => todayIL();
   const partner = (id) => { const p = db.prepare('SELECT * FROM partners WHERE id=?').get(Number(id)); if (!p) throw err(400, 'יש לבחור שותף'); return p; };
   const pname = (id) => db.prepare('SELECT name FROM partners WHERE id=?').get(Number(id))?.name || '';
-  const product = (id) => { const p = db.prepare('SELECT * FROM products WHERE id=?').get(Number(id)) || db.prepare('SELECT * FROM products ORDER BY id LIMIT 1').get(); if (!p) throw err(400, 'אין מוצר'); return p; };
+  const product = (id) => { const p = db.prepare('SELECT * FROM products WHERE id=? AND deleted_at IS NULL').get(Number(id)) || db.prepare('SELECT * FROM products WHERE deleted_at IS NULL AND archived_at IS NULL ORDER BY id LIMIT 1').get(); if (!p) throw err(400, 'אין מוצר'); return p; };
   const bal = (acc) => db.prepare('SELECT COALESCE(SUM(amount),0) s FROM entries WHERE account=?').get(acc).s;
   const amountPos = (v, label = 'הסכום') => { const a = toAg(v); if (a <= 0) throw err(400, `${label} צריך להיות גדול מאפס`); return a; };
   const dateOr = (d) => needDate(d || today());
@@ -31,11 +31,11 @@ export function registerBusiness(app) {
     const s = ledger.stock(p.id);
     const kq = (kinds) => db.prepare(`SELECT COALESCE(SUM(m.qty),0) n FROM inv_moves m JOIN txns t ON t.id=m.txn_id WHERE m.product_id=? AND t.kind IN (${kinds})`).get(p.id).n;
     const bought = kq("'purchase'"), sold = -kq("'sale','sale_return'"), other = s.qty - bought + sold;
-    return { id: p.id, name: p.name, plannedPrice: p.planned_price, lowStock: p.low_stock || 0, qty: s.qty, value: s.value, avgCost: s.avg, bought, sold, adjusted: other,
+    return { id: p.id, name: p.name, archived: !!p.archived_at, plannedPrice: p.planned_price, lowStock: p.low_stock || 0, qty: s.qty, value: s.value, avgCost: s.avg, bought, sold, adjusted: other,
       forecast: Math.round(s.qty * (p.planned_price - s.avg)) };
   };
   app.productView = productView;
-  r.get('/api/products', () => db.prepare('SELECT * FROM products ORDER BY id').all().map(productView));
+  r.get('/api/products', () => db.prepare('SELECT * FROM products WHERE deleted_at IS NULL ORDER BY id').all().map(productView));
   r.post('/api/products', act({}, (c) => {
     const name = clean(c.body.name, 60); if (!name) throw err(400, 'יש להזין שם מוצר');
     const id = Number(db.prepare('INSERT INTO products(name,planned_price,created_at) VALUES(?,?,?)').run(name, toAg(c.body.plannedPrice), Date.now()).lastInsertRowid);
@@ -159,16 +159,17 @@ export function registerBusiness(app) {
     const sales = db.prepare('SELECT * FROM sales WHERE customer_id=? ORDER BY date, id').all(cu.id).map(saleView);
     const sum = (k) => sales.reduce((a, s) => a + s[k], 0);
     const nd = sales.map(s => s.nextDue).filter(Boolean).sort()[0] || null;
-    return { id: cu.id, name: cu.name, phone: cu.phone, note: cu.note, units: sum('units'), value: sum('value') + sum('charges'), paid: sum('paid'), open: sum('open'), overdue: sum('overdue'), nextDue: nd, salesCount: sales.length, sales };
+    return { id: cu.id, name: cu.name, phone: cu.phone, note: cu.note, address: cu.address || '', partnerId: cu.partner_id || null, partnerName: cu.partner_id ? pname(cu.partner_id) : '', archived: !!cu.archived_at, version: cu.version || 1, units: sum('units'), value: sum('value') + sum('charges'), paid: sum('paid'), open: sum('open'), overdue: sum('overdue'), nextDue: nd, salesCount: sales.length, sales };
   };
   r.get('/api/customers', (c) => {
     const q = String(c.q.get('q') || '').trim();
     const digits = q.replace(/\D/g, '');
-    const rows = db.prepare('SELECT * FROM customers ORDER BY name').all().filter(x => !q || x.name.includes(q) || (digits.length >= 2 && String(x.phone || '').replace(/\D/g, '').includes(digits)));
+    const arch = c.q.get('archived'); // ''=פעילים בלבד, '1'=ארכיון בלבד, 'all'=הכול
+    const rows = db.prepare('SELECT * FROM customers WHERE deleted_at IS NULL ORDER BY name').all().filter(x => (arch === 'all' || (arch === '1' ? !!x.archived_at : !x.archived_at))).filter(x => !q || x.name.includes(q) || (digits.length >= 2 && String(x.phone || '').replace(/\D/g, '').includes(digits)));
     return rows.map(cu => { const s = customerSummary(cu); delete s.sales; return s; });
   });
   r.get('/api/customers/:id', (c) => {
-    const cu = db.prepare('SELECT * FROM customers WHERE id=?').get(Number(c.params.id)); if (!cu) throw err(404, 'הלקוח לא נמצא');
+    const cu = db.prepare('SELECT * FROM customers WHERE id=? AND deleted_at IS NULL').get(Number(c.params.id)); if (!cu) throw err(404, 'הלקוח לא נמצא');
     const s = customerSummary(cu);
     s.receipts = db.prepare('SELECT * FROM receipts WHERE customer_id=? ORDER BY date DESC, id DESC').all(cu.id).map(x => {
       const d = db.prepare('SELECT id, status FROM receipt_docs WHERE receipt_id=?').get(x.id);
@@ -199,7 +200,7 @@ export function registerBusiness(app) {
     return { ok: true };
   }));
   function upsertCustomer(c, b) {
-    if (b.customerId) { const cu = db.prepare('SELECT * FROM customers WHERE id=?').get(Number(b.customerId)); if (!cu) throw err(400, 'הלקוח לא נמצא'); return cu; }
+    if (b.customerId) { const cu = db.prepare('SELECT * FROM customers WHERE id=? AND deleted_at IS NULL').get(Number(b.customerId)); if (!cu) throw err(400, 'הלקוח לא נמצא'); if (cu.archived_at && !b.allowArchived) throw err(409, `${cu.name} בארכיון. יש להחזיר אותו מהארכיון לפני רישום עסקה חדשה.`); return cu; }
     const n = b.newCustomer || {}; const name = clean(n.name, 80); if (!name) throw err(400, 'יש לבחור לקוח או להזין שם ללקוח חדש');
     const phone = String(n.phone || '').replace(/[^\d+\-\s]/g, '').trim();
     const id = Number(db.prepare('INSERT INTO customers(name,phone,note,created_at,updated_at) VALUES(?,?,?,?,?)').run(name, phone, clean(n.note), Date.now(), Date.now()).lastInsertRowid);
@@ -212,13 +213,18 @@ export function registerBusiness(app) {
     return { id: cu.id };
   }));
   r.post('/api/customers/:id', act({}, (c) => {
-    const cu = db.prepare('SELECT * FROM customers WHERE id=?').get(Number(c.params.id)); if (!cu) throw err(404, 'הלקוח לא נמצא');
+    const cu = db.prepare('SELECT * FROM customers WHERE id=? AND deleted_at IS NULL').get(Number(c.params.id)); if (!cu) throw err(404, 'הלקוח לא נמצא');
+    if (c.body.version && Number(c.body.version) !== (cu.version || 1)) throw err(409, 'פרטי הלקוח עודכנו בינתיים על ידי משתמש אחר. רענן ונסה שוב.', { conflict: true });
     const name = clean(c.body.name ?? cu.name, 80) || cu.name, phone = String(c.body.phone ?? cu.phone ?? '').replace(/[^\d+\-\s]/g, '').trim(), note = clean(c.body.note ?? cu.note);
-    db.prepare('UPDATE customers SET name=?, phone=?, note=?, updated_at=? WHERE id=?').run(name, phone, note, Date.now(), cu.id);
+    const address = clean(c.body.address ?? cu.address ?? '', 200);
+    const partnerId = c.body.partnerId === undefined ? cu.partner_id : (c.body.partnerId ? partner(c.body.partnerId).id : null);
+    db.prepare('UPDATE customers SET name=?, phone=?, note=?, address=?, partner_id=?, updated_at=?, version=COALESCE(version,1)+1 WHERE id=?').run(name, phone, note, address, partnerId, Date.now(), cu.id);
     const changes = [];
+    if (address !== (cu.address || '')) changes.push({ label: 'כתובת הלקוח', from: cu.address || '—', to: address || '—' });
+    if ((partnerId || null) !== (cu.partner_id || null)) changes.push({ label: 'שותף אחראי', from: cu.partner_id ? pname(cu.partner_id) : '—', to: partnerId ? pname(partnerId) : '—' });
     if (name !== cu.name) changes.push({ label: 'שם הלקוח', from: cu.name, to: name });
     if (phone !== (cu.phone || '')) changes.push({ label: 'טלפון הלקוח', from: cu.phone || '—', to: phone || '—' });
-    c.audit({ action: 'עריכת לקוח', entity: 'customer', id: cu.id, before: cu, after: { name, phone, note } });
+    c.audit({ action: 'עריכת לקוח', entity: 'customer', id: cu.id, customerId: cu.id, before: cu, after: { name, phone, note, address, partnerId } });
     c.event({ short: `${who(c)} ערך פרטי לקוח`, detail: changes.length ? changes.map(z => `${z.label} עודכן מ־${z.from} ל־${z.to}`).join('\n') : 'עודכנה הערה בכרטיס הלקוח', changes, link: `#/customer/${cu.id}` });
     return { ok: true };
   }));
@@ -490,6 +496,84 @@ export function registerBusiness(app) {
     c.event({ short: `${who(c)} רשם העברה לקופה`, detail: `${pr.name} העביר ${ils(amount)} מכספי העסק שהיו אצלו לקופה`, link: '#/partners' });
     return { id };
   }));
+
+  // ---------- תיקון רישום כספי: ביטול מתועד של המקור + רישום מתוקן, בטרנזקציה אחת ----------
+  // תקבול: הקבלה המקורית נשמרת ומסומנת ״בוטלה — הוחלפה בקבלה מתקנת מס׳ X״; הקבלה החדשה מציינת שהיא מתקנת את המקור.
+  // דוגמה: חוב 10,000, נרשם בטעות תשלום 3,000 במקום 2,000 → אחרי התיקון החוב 8,000 וכל הדוחות מתעדכנים.
+  r.post('/api/receipts/:id/correct', act({}, (c) => {
+    const old = db.prepare('SELECT * FROM receipts WHERE id=?').get(Number(c.params.id));
+    if (!old) throw err(404, 'התשלום לא נמצא');
+    if (old.voided_at) throw err(409, old.replaced_by ? 'התשלום כבר תוקן. אפשר לתקן את הקבלה המתקנת.' : 'התשלום בוטל');
+    const why = reason(c.body), b = c.body;
+    const amount = b.amount !== undefined ? amountPos(b.amount) : old.amount, date = b.date ? needDate(b.date) : old.date;
+    const method = b.method || old.method, receivedBy = b.receivedBy ? Number(b.receivedBy) : old.received_by, dest = b.dest || old.dest;
+    const customerId = b.customerId ? Number(b.customerId) : old.customer_id;
+    const cu = db.prepare('SELECT * FROM customers WHERE id=? AND deleted_at IS NULL').get(customerId); if (!cu) throw err(400, 'הלקוח לא נמצא');
+    if (amount === old.amount && date === old.date && method === old.method && receivedBy === old.received_by && dest === old.dest && customerId === old.customer_id && (b.note ?? old.note) === old.note) throw err(400, 'לא שונה דבר בתשלום');
+    // הכסף: המקור יוצא מהחשבון שאליו נכנס, והמתוקן נכנס לחשבון החדש. בודקים רק את מה שבאמת יוצא.
+    const oldAcc = old.dest === 'held' ? `held:${old.received_by}` : 'cash', newAcc = dest === 'held' ? `held:${receivedBy}` : 'cash';
+    const out = oldAcc === newAcc ? old.amount - amount : old.amount;
+    if (out > 0 && bal(oldAcc) < out) throw err(409, `אי אפשר לתקן: אין מספיק כסף ב${srcName(oldAcc)} (יש ${ils(bal(oldAcc))}, נדרש ${ils(out)}). אם הכסף הועבר, בטל קודם את ההעברה.`);
+    ledger.reverse(old.txn_id, { by: by(c), reason: why });
+    db.prepare('UPDATE receipts SET voided_at=?, void_reason=? WHERE id=?').run(Date.now(), `תוקן: ${why}`, old.id);
+    const x = recordReceipt(c, { customerId, date, amount, method, receivedBy, dest, note: b.note ?? old.note, attachment: b.attachment ?? old.attachment });
+    db.prepare('UPDATE receipts SET replaces=? WHERE id=?').run(old.id, x.id);
+    db.prepare('UPDATE receipts SET replaced_by=? WHERE id=?').run(x.id, old.id);
+    db.prepare("UPDATE receipt_docs SET status='voided', voided_at=?, void_reason=? WHERE receipt_id=?").run(Date.now(), `בוטלה והוחלפה בקבלה מתקנת מס׳ ${x.docNo}. סיבה: ${why}`, old.id);
+    const oldDoc = db.prepare('SELECT id FROM receipt_docs WHERE receipt_id=?').get(old.id);
+    const nd = db.prepare('SELECT * FROM receipt_docs WHERE id=?').get(x.docNo);
+    db.prepare('UPDATE receipt_docs SET snapshot=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(nd.snapshot), corrects: oldDoc?.id || null, correctReason: why }), nd.id);
+    const changes = [];
+    if (amount !== old.amount) changes.push({ label: 'סכום התשלום', from: ils(old.amount), to: ils(amount) });
+    if (date !== old.date) changes.push({ label: 'תאריך התשלום', from: dmy(old.date), to: dmy(date) });
+    if (method !== old.method) changes.push({ label: 'אמצעי תשלום', from: old.method, to: method });
+    if (customerId !== old.customer_id) changes.push({ label: 'הלקוח', from: db.prepare('SELECT name FROM customers WHERE id=?').get(old.customer_id)?.name, to: cu.name });
+    if (receivedBy !== old.received_by || dest !== old.dest) changes.push({ label: 'מי קיבל / לאן הופקד', from: `${pname(old.received_by)} · ${old.dest === 'held' ? 'אצלו' : 'בקופה'}`, to: `${pname(receivedBy)} · ${dest === 'held' ? 'אצלו' : 'בקופה'}` });
+    c.audit({ action: 'תיקון תשלום מלקוח (קבלה מתקנת)', entity: 'receipt', id: old.id, customerId: old.customer_id, link: `#/receipt/${x.id}`, before: old, after: { replacedBy: x.id, amount, date, method, customerId, receivedBy, dest, receiptNo: x.docNo, reason: why } });
+    c.event({ short: `${who(c)} תיקן תשלום`, detail: changes.map(z => `${z.label} עודכן מ־${z.from} ל־${z.to}`).join('\n') + `\nהקבלה המקורית מס׳ ${oldDoc?.id || '—'} בוטלה והופקה קבלה מתקנת מס׳ ${x.docNo}. סיבה: ${why}`, changes, link: `#/customer/${customerId}` });
+    return { ok: true, id: x.id, docNo: x.docNo, replaced: old.id };
+  }));
+
+  // תשלום לשותף (החזר הוצאה / החזר השקעה / משיכת רווח): ביטול המקור ורישום מתוקן
+  r.post('/api/payouts/:id/correct', act({}, (c) => {
+    const old = db.prepare('SELECT * FROM payouts WHERE id=?').get(Number(c.params.id));
+    if (!old) throw err(404, 'התשלום לא נמצא'); if (old.voided_at) throw err(409, 'התשלום כבר בוטל או תוקן');
+    const why = reason(c.body), b = c.body;
+    ledger.reverse(old.txn_id, { by: by(c), reason: why });
+    db.prepare('UPDATE payouts SET voided_at=?, void_reason=? WHERE id=?').run(Date.now(), `תוקן: ${why}`, old.id);
+    const x = app.recordPayout(c, { kind: b.kind || old.kind, partnerId: b.partnerId || old.partner_id, amount: b.amount ?? old.amount / 100, date: b.date || old.date, source: b.source || old.source, note: b.note ?? old.note, distributionId: old.distribution_id, attachment: old.attachment });
+    db.prepare('UPDATE payouts SET replaces=? WHERE id=?').run(old.id, x.id);
+    const changes = [];
+    if (x.amount !== old.amount) changes.push({ label: 'סכום', from: ils(old.amount), to: ils(x.amount) });
+    if ((b.date || old.date) !== old.date) changes.push({ label: 'תאריך', from: dmy(old.date), to: dmy(b.date) });
+    if (x.src !== old.source) changes.push({ label: 'מקור הכסף', from: srcName(old.source), to: srcName(x.src) });
+    c.audit({ action: `תיקון ${KIND_OUT[old.kind]}`, entity: 'payout', id: old.id, before: old, after: { replacedBy: x.id, amount: x.amount, reason: why } });
+    c.event({ short: `${who(c)} תיקן ${KIND_OUT[old.kind]}`, detail: (changes.map(z => `${z.label} עודכן מ־${z.from} ל־${z.to}`).join('\n') || 'פרטי התשלום עודכנו') + `\nסיבה: ${why}`, changes, link: '#/partners' });
+    return { ok: true, id: x.id };
+  }));
+
+  // העברה לקופה (כסף שהיה אצל שותף): ביטול המקור ורישום מתוקן
+  r.post('/api/transfers/:id/correct', act({}, (c) => {
+    const old = db.prepare('SELECT * FROM transfers WHERE id=?').get(Number(c.params.id));
+    if (!old) throw err(404, 'ההעברה לא נמצאה'); if (old.voided_at) throw err(409, 'ההעברה כבר בוטלה או תוקנה');
+    const why = reason(c.body), b = c.body;
+    const pr = partner(b.partnerId || old.partner_id), amount = b.amount !== undefined ? amountPos(b.amount) : old.amount, date = b.date ? needDate(b.date) : old.date;
+    if (bal('cash') < old.amount) throw err(409, 'אין מספיק כסף בקופה כדי לבטל את ההעברה המקורית');
+    ledger.reverse(old.txn_id, { by: by(c), reason: why });
+    db.prepare('UPDATE transfers SET voided_at=?, void_reason=? WHERE id=?').run(Date.now(), `תוקן: ${why}`, old.id);
+    assertFunds(`held:${pr.id}`, amount);
+    const id = Number(db.prepare('INSERT INTO transfers(partner_id,date,amount,note,replaces,created_by,created_at) VALUES(?,?,?,?,?,?,?)').run(pr.id, date, amount, clean(b.note ?? old.note), old.id, by(c), Date.now()).lastInsertRowid);
+    const txn = ledger.post({ kind: 'transfer', date, memo: `העברה מ${pr.name} לקופה (מתוקן)`, refType: 'transfer', refId: id, lines: [['cash', amount], [`held:${pr.id}`, -amount]], by: by(c) });
+    db.prepare('UPDATE transfers SET txn_id=? WHERE id=?').run(txn, id);
+    const changes = [];
+    if (amount !== old.amount) changes.push({ label: 'סכום ההעברה', from: ils(old.amount), to: ils(amount) });
+    if (date !== old.date) changes.push({ label: 'תאריך', from: dmy(old.date), to: dmy(date) });
+    if (pr.id !== old.partner_id) changes.push({ label: 'השותף', from: pname(old.partner_id), to: pr.name });
+    c.audit({ action: 'תיקון העברה לקופה', entity: 'transfer', id: old.id, before: old, after: { replacedBy: id, amount, date, partner: pr.id, reason: why } });
+    c.event({ short: `${who(c)} תיקן העברה לקופה`, detail: (changes.map(z => `${z.label} עודכן מ־${z.from} ל־${z.to}`).join('\n') || 'פרטי ההעברה עודכנו') + `\nסיבה: ${why}`, changes, link: '#/partners' });
+    return { ok: true, id };
+  }));
+  r.get('/api/transfers', () => db.prepare('SELECT * FROM transfers ORDER BY date DESC, id DESC').all().map(t => ({ ...t, partnerName: pname(t.partner_id) })));
 
   // ---------- הוצאות ----------
   const expView = (e) => ({ ...e, paidByName: pname(e.paid_by), customerName: e.customer_id ? db.prepare('SELECT name FROM customers WHERE id=?').get(e.customer_id)?.name : '', sourceName: e.source === 'cash' ? 'קופת העסק' : e.source === 'pocket' ? `מכיסו של ${pname(e.paid_by)}` : `מכספי העסק אצל ${pname(e.paid_by)}` });

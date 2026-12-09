@@ -149,7 +149,7 @@ export function registerStock(app) {
   const reason = (b) => { const x = clean(b.reason, 300); if (!x) throw err(400, 'יש לכתוב סיבה'); return x; };
   const dateOr = (d) => needDate(d || todayIL());
   const product = (id) => { const p = db.prepare('SELECT * FROM products WHERE id=?').get(Number(id)) || db.prepare('SELECT * FROM products ORDER BY id LIMIT 1').get(); if (!p) throw err(400, 'אין מוצר'); return p; };
-  const supplier = (id) => db.prepare('SELECT * FROM suppliers WHERE id=?').get(Number(id));
+  const supplier = (id) => db.prepare('SELECT * FROM suppliers WHERE id=? AND deleted_at IS NULL').get(Number(id));
   const sname = (id) => supplier(id)?.name || '';
   const bal = (acc) => app.bal(acc);
   const amountPos = (v, label = 'הסכום') => { const a = toAg(v); if (a <= 0) throw err(400, `${label} צריך להיות גדול מאפס`); return a; };
@@ -186,17 +186,18 @@ export function registerStock(app) {
   const supplierSummary = (s) => {
     const ps = db.prepare('SELECT id,total,voided_at FROM purchases WHERE supplier_id=?').all(s.id);
     const live = ps.filter(p => !p.voided_at);
-    return { id: s.id, name: s.name, phone: s.phone, note: s.note, purchases: live.length, bought: live.reduce((a, p) => a + p.total, 0), balance: -bal(`ap:${s.id}`) };
+    return { id: s.id, name: s.name, phone: s.phone, note: s.note, archived: !!s.archived_at, purchases: live.length, bought: live.reduce((a, p) => a + p.total, 0), balance: -bal(`ap:${s.id}`) };
   };
   r.get('/api/suppliers/prices', (c) => priceStats({ productId: c.q.get('productId') }));
   r.get('/api/suppliers', (c) => {
     const q = String(c.q.get('q') || '').trim(), digits = q.replace(/\D/g, '');
-    return db.prepare('SELECT * FROM suppliers ORDER BY name').all().filter(x => !q || x.name.includes(q) || (digits.length >= 2 && String(x.phone || '').replace(/\D/g, '').includes(digits))).map(supplierSummary);
+    const arch = c.q.get('archived');
+    return db.prepare('SELECT * FROM suppliers WHERE deleted_at IS NULL ORDER BY name').all().filter(x => arch === 'all' || (arch === '1' ? !!x.archived_at : !x.archived_at)).filter(x => !q || x.name.includes(q) || (digits.length >= 2 && String(x.phone || '').replace(/\D/g, '').includes(digits))).map(supplierSummary);
   });
   function newSupplier(c, n) {
     const name = clean(n?.name, 80); if (!name) throw err(400, 'יש להזין שם ספק');
     const phone = String(n.phone || '').replace(/[^\d+\-\s]/g, '').trim();
-    const dup = db.prepare('SELECT * FROM suppliers WHERE name=?').get(name);
+    const dup = db.prepare('SELECT * FROM suppliers WHERE name=? AND deleted_at IS NULL').get(name);
     if (dup) return dup;
     const id = Number(db.prepare('INSERT INTO suppliers(name,phone,note,created_at,updated_at) VALUES(?,?,?,?,?)').run(name, phone, clean(n.note), Date.now(), Date.now()).lastInsertRowid);
     c.audit({ action: 'הוספת ספק', entity: 'supplier', id, after: { name, phone } });

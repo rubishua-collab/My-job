@@ -119,22 +119,67 @@ export function registerNotify(app) {
     return { id: e.id, at: e.at, when: dtIL(e.at), actor: e.actor_name, kind: e.kind, short: e.short, detail: e.detail, changes: JSON.parse(e.changes || '[]'), link: e.link, seen: !!e.seen_at, deliveries: full ? del : undefined,
       delivery: !del.length ? 'none' : del.some(x => x.status === 'sent') ? 'sent' : del.some(x => ['pending', 'retry'].includes(x.status)) ? 'retry' : 'failed' };
   };
+  // כל משתמש רואה רק את ההתראות שלו: המנהל הראשי — את כל הפעולות; משתמש אחר — את הפעולות שלו ואת מה שנשלח אליו.
+  // מצב נקרא/לא נקרא ומחיקה נשמרים לכל משתמש בנפרד (event_user). מחיקה מסתירה את ההתראה מהמרכז שלו בלבד:
+  // הפעולה המקורית, יומן הביקורת ובקשות שממתינות לאישור לא נפגעים.
+  const scope = (u) => isOwner(u) ? { where: 'e.for_user IS NULL', args: [], seen: 'COALESCE(eu.seen, e.seen_at IS NOT NULL)' }
+    : { where: '(e.actor_id=? OR e.for_user=?)', args: [u.id, u.id], seen: `COALESCE(eu.seen, CASE WHEN e.for_user=${Number(u.id)} THEN e.seen_at IS NOT NULL ELSE 1 END)` };
+  const KINDS = { request: 'בקשות לאישור', security: 'אבטחה וגישה', system: 'מערכת', alert: 'התראות חשבון', action: 'פעולות בחשבון', test: 'בדיקה' };
+  const kindOfEv = (k) => KINDS[k] ? k : 'action';
+  function listFor(u, q = new URLSearchParams()) {
+    const S = scope(u), cond = [S.where, 'eu.deleted_at IS NULL'], args = [...S.args];
+    if (q.get('from')) { cond.push('e.at>=?'); args.push(Date.parse(q.get('from') + 'T00:00:00+03:00')); }
+    if (q.get('to')) { cond.push('e.at<=?'); args.push(Date.parse(q.get('to') + 'T23:59:59+02:00')); }
+    const rows = db.prepare(`SELECT e.*, ${S.seen} AS useen FROM events e LEFT JOIN event_user eu ON eu.event_id=e.id AND eu.user_id=? WHERE ${cond.join(' AND ')} ORDER BY e.id DESC LIMIT 500`).all(u.id, ...args);
+    const kind = q.get('kind'), unread = q.get('unread') === '1';
+    return rows.filter(e => (!kind || kindOfEv(e.kind) === kind) && (!unread || !e.useen));
+  }
+  const unseenOf = (u) => { const S = scope(u); return db.prepare(`SELECT COUNT(*) n FROM events e LEFT JOIN event_user eu ON eu.event_id=e.id AND eu.user_id=? WHERE ${S.where} AND eu.deleted_at IS NULL AND NOT ${S.seen}`).get(u.id, ...S.args).n; };
+  app.unseenOf = unseenOf;
+  const visible = (u, id) => { const S = scope(u); return db.prepare(`SELECT e.id FROM events e WHERE e.id=? AND ${S.where}`).get(id, ...S.args); };
+  const setState = db.prepare('INSERT INTO event_user(event_id,user_id,seen,deleted_at) VALUES(?,?,?,?) ON CONFLICT(event_id,user_id) DO UPDATE SET seen=COALESCE(excluded.seen, event_user.seen), deleted_at=excluded.deleted_at');
+  const setSeen = db.prepare('INSERT INTO event_user(event_id,user_id,seen) VALUES(?,?,?) ON CONFLICT(event_id,user_id) DO UPDATE SET seen=excluded.seen');
   r.get('/api/events', (ctx) => {
     const own = isOwner(ctx.user);
-    // השותף רואה את הפעולות שלו (בלי היכולת להשתיק או למחוק); המנהל הראשי רואה הכול
-    const rows = own ? db.prepare('SELECT * FROM events WHERE for_user IS NULL ORDER BY id DESC LIMIT 300').all() : db.prepare('SELECT * FROM events WHERE actor_id=? OR for_user=? ORDER BY id DESC LIMIT 300').all(ctx.user.id, ctx.user.id);
-    return { items: rows.map(e => evView(e, own)), unseen: own ? db.prepare('SELECT COUNT(*) n FROM events WHERE seen_at IS NULL AND for_user IS NULL').get().n : db.prepare('SELECT COUNT(*) n FROM events WHERE seen_at IS NULL AND for_user=?').get(ctx.user.id).n };
+    const items = listFor(ctx.user, ctx.q).map(e => ({ ...evView(e, own), seen: !!e.useen, kindGroup: kindOfEv(e.kind) }));
+    return { items, unseen: unseenOf(ctx.user), kinds: Object.entries(KINDS).map(([v, label]) => ({ v, label })) };
   });
   r.get('/api/events/:id', (ctx) => {
     const e = db.prepare('SELECT * FROM events WHERE id=?').get(Number(ctx.params.id));
-    if (!e || (isOwner(ctx.user) ? !!e.for_user : (e.actor_id !== ctx.user.id && e.for_user !== ctx.user.id))) throw err(404, 'ההתראה לא נמצאה');
+    if (!e || !visible(ctx.user, e.id)) throw err(404, 'ההתראה לא נמצאה');
     if (!e.seen_at && (isOwner(ctx.user) || e.for_user === ctx.user.id)) db.prepare('UPDATE events SET seen_at=? WHERE id=?').run(Date.now(), e.id);
-    return evView(e, isOwner(ctx.user));
+    setSeen.run(e.id, ctx.user.id, 1);
+    return { ...evView(e, isOwner(ctx.user)), seen: true };
   });
   r.post('/api/events/seen-all', (ctx) => {
+    for (const e of listFor(ctx.user)) setSeen.run(e.id, ctx.user.id, 1);
     if (isOwner(ctx.user)) db.prepare('UPDATE events SET seen_at=? WHERE seen_at IS NULL AND for_user IS NULL').run(Date.now());
     else db.prepare('UPDATE events SET seen_at=? WHERE seen_at IS NULL AND for_user=?').run(Date.now(), ctx.user.id);
-    return { ok: true };
+    return { ok: true, unseen: unseenOf(ctx.user) };
+  });
+  // סימון נקרא / לא נקרא (בודד או כמה יחד)
+  r.post('/api/events/seen', (ctx) => {
+    const ids = [...new Set((ctx.body.ids || []).map(Number))].filter(id => visible(ctx.user, id));
+    const on = ctx.body.seen ? 1 : 0;
+    for (const id of ids) setSeen.run(id, ctx.user.id, on);
+    return { ok: true, n: ids.length, unseen: unseenOf(ctx.user) };
+  });
+  // מחיקה מהמרכז: לפי מזהים, ״כל ההתראות״ או ״רק שנקראו״. מחזיר את המזהים כדי שאפשר יהיה לבטל תוך 10 שניות.
+  r.post('/api/events/delete', (ctx) => {
+    const b = ctx.body, now = Date.now();
+    let ids;
+    if (b.all) ids = listFor(ctx.user).map(e => e.id);
+    else if (b.read) ids = listFor(ctx.user).filter(e => e.useen).map(e => e.id);
+    else ids = [...new Set((b.ids || []).map(Number))].filter(id => visible(ctx.user, id));
+    if (!ids.length) return { ok: true, ids: [], unseen: unseenOf(ctx.user) };
+    db.exec('BEGIN');
+    try { for (const id of ids) setState.run(id, ctx.user.id, null, now); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+    return { ok: true, ids, n: ids.length, unseen: unseenOf(ctx.user) };
+  });
+  r.post('/api/events/restore', (ctx) => {
+    const ids = [...new Set((ctx.body.ids || []).map(Number))].filter(id => visible(ctx.user, id));
+    for (const id of ids) db.prepare('UPDATE event_user SET deleted_at=NULL WHERE event_id=? AND user_id=?').run(id, ctx.user.id);
+    return { ok: true, n: ids.length, unseen: unseenOf(ctx.user) };
   });
   r.post('/api/events/:id/resend', async (ctx) => {
     need(isOwner(ctx.user), 'רק המנהל הראשי');

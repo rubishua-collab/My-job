@@ -8,6 +8,7 @@ export function openDb(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;');
   snapshotBeforeEmailAuth(db, file);
+  snapshotBefore(db, file, 'recycle_bin', 'pre-data-management');
   db.exec(SCHEMA);
   migrate(db);
   return db;
@@ -24,6 +25,18 @@ function snapshotBeforeEmailAuth(db, file) {
   db.exec(`VACUUM INTO '${out.replace(/'/g, "''")}'`);
   fs.chmodSync(out, 0o600);
   console.log('גיבוי לפני המעבר לאימות בדוא״ל נשמר:', out);
+}
+
+// גיבוי מלא לפני שדרוג שמוסיף טבלה (פעם אחת לכל שדרוג): rollback/<שם>-<זמן>.sqlite
+function snapshotBefore(db, file, marker, name) {
+  const has = (t) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
+  if (!has('users') || has(marker)) return;
+  const dir = path.join(path.dirname(file), 'rollback');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const out = path.join(dir, `${name}-${new Date().toISOString().replace(/[:.]/g, '-')}.sqlite`);
+  db.exec(`VACUUM INTO '${out.replace(/'/g, "''")}'`);
+  fs.chmodSync(out, 0o600);
+  console.log('גיבוי לפני השדרוג נשמר:', out);
 }
 
 // הוספת עמודות לטבלאות קיימות (מסד שנוצר לפני השדרוג) — בלי לגעת בנתונים
@@ -90,6 +103,21 @@ CREATE TABLE IF NOT EXISTS password_resets(id INTEGER PRIMARY KEY, token_hash TE
   addCol(db, 'expenses', 'charge_txn_id', 'INTEGER');
   addCol(db, 'expenses', 'charge_inst_id', 'INTEGER');
   db.exec('CREATE INDEX IF NOT EXISTS expenses_sale ON expenses(sale_id)');
+  // ניהול נתונים: ארכיון, מחיקה רכה (סל מחזור), פרטי לקוח נוספים, מצב משתמש והזמנות שנמחקו, תיקוני קבלות
+  for (const t of ['customers', 'products', 'suppliers']) { addCol(db, t, 'archived_at', 'INTEGER'); addCol(db, t, 'deleted_at', 'INTEGER'); }
+  addCol(db, 'customers', 'address', 'TEXT');
+  addCol(db, 'customers', 'partner_id', 'INTEGER');
+  addCol(db, 'customers', 'version', 'INTEGER NOT NULL DEFAULT 1');
+  addCol(db, 'users', 'deleted_at', 'INTEGER');
+  addCol(db, 'users', 'block_kind', 'TEXT');
+  addCol(db, 'users', 'block_reason', 'TEXT');
+  addCol(db, 'users', 'last_login_at', 'INTEGER');
+  addCol(db, 'invites', 'deleted_at', 'INTEGER');
+  addCol(db, 'receipts', 'replaces', 'INTEGER');
+  addCol(db, 'receipts', 'replaced_by', 'INTEGER');
+  addCol(db, 'payouts', 'replaces', 'INTEGER');
+  addCol(db, 'transfers', 'replaces', 'INTEGER');
+  db.exec("UPDATE users SET last_login_at=(SELECT MAX(created_at) FROM sessions WHERE user_id=users.id) WHERE last_login_at IS NULL");
 }
 
 // הרצת פעולה בטרנזקציה אחת: או שהכול נשמר, או ששום דבר לא נשמר
@@ -212,6 +240,15 @@ CREATE TABLE IF NOT EXISTS supplier_allocs(id INTEGER PRIMARY KEY, payment_id IN
 CREATE TABLE IF NOT EXISTS supplier_returns(id INTEGER PRIMARY KEY, supplier_id INTEGER NOT NULL, purchase_id INTEGER NOT NULL, product_id INTEGER NOT NULL, date TEXT NOT NULL,
   qty INTEGER NOT NULL, credit INTEGER NOT NULL, value_out INTEGER NOT NULL, applied INTEGER NOT NULL, from_loc INTEGER, op_id INTEGER, txn_id INTEGER, reason TEXT,
   voided_at INTEGER, void_reason TEXT, created_by INTEGER, created_at INTEGER);
+
+-- מצב ההתראות לכל משתמש: נקרא/לא נקרא ומחיקה מהמרכז שלו. ההתראה עצמה (היסטוריית הפעולות) לא נמחקת.
+CREATE TABLE IF NOT EXISTS event_user(event_id INTEGER NOT NULL, user_id INTEGER NOT NULL, seen INTEGER, deleted_at INTEGER, PRIMARY KEY(event_id, user_id));
+-- סל מחזור: רשומות שנמחקו (מחיקה רכה) עם הנתונים המקוריים. נתונים חשבונאיים לא נמחקים — רק מבוטלים בתנועה נגדית.
+CREATE TABLE IF NOT EXISTS recycle_bin(id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id INTEGER NOT NULL, label TEXT, kind_label TEXT, data TEXT,
+  reason TEXT, deleted_by INTEGER, deleted_name TEXT, deleted_at INTEGER NOT NULL, approved_name TEXT, restored_at INTEGER, restored_by INTEGER, restored_name TEXT, purged_at INTEGER);
+CREATE INDEX IF NOT EXISTS recycle_bin_open ON recycle_bin(entity, entity_id);
+-- אחוזי חלוקת רווח לפי תאריך תחילה (כל סגירה משתמשת באחוזים שבתוקף בתחילת התקופה שלה)
+CREATE TABLE IF NOT EXISTS pct_history(id INTEGER PRIMARY KEY, from_date TEXT NOT NULL, pcts TEXT NOT NULL, reason TEXT, created_by INTEGER, created_name TEXT, created_at INTEGER);
 
 CREATE TABLE IF NOT EXISTS idem(key TEXT PRIMARY KEY, user_id INTEGER, status INTEGER, body TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS backups(id INTEGER PRIMARY KEY, at INTEGER, file TEXT, size INTEGER, ok INTEGER, verify TEXT);

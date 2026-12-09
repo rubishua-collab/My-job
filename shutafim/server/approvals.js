@@ -8,6 +8,11 @@ import { err, sha256, ils, dmy, todayIL, clean, toAg } from './util.js';
 import { tx } from './db.js';
 
 const KINDS = [
+  [/^\/api\/receipts\/\d+\/correct$/, 'תיקון תשלום'], [/^\/api\/payouts\/\d+\/correct$/, 'תיקון תשלום לשותף'], [/^\/api\/transfers\/\d+\/correct$/, 'תיקון העברה לקופה'],
+  [/^\/api\/void\/transfers\//, 'ביטול העברה לקופה'], [/^\/api\/void\/payouts\//, 'ביטול תשלום לשותף'], [/^\/api\/void\/investments\//, 'ביטול השקעה'],
+  [/^\/api\/customers\/\d+\/delete$/, 'מחיקת לקוח'], [/^\/api\/customers\/\d+\/archive$/, 'ארכיון לקוח'],
+  [/^\/api\/products\/\d+\/delete$/, 'מחיקת מוצר'], [/^\/api\/products\/\d+\/archive$/, 'ארכיון מוצר'],
+  [/^\/api\/suppliers\/\d+\/delete$/, 'מחיקת ספק'], [/^\/api\/suppliers\/\d+\/archive$/, 'ארכיון ספק'], [/^\/api\/partners\/\d+$/, 'פרטי שותף'],
   [/^\/api\/receipts$/, 'גבייה'], [/^\/api\/sales$/, 'מכירה'], [/^\/api\/sales\/\d+\/edit$/, 'תיקון מכירה'], [/^\/api\/sales\/\d+\/return$/, 'החזרה / ביטול מכירה'],
   [/^\/api\/sales\/\d+\/schedule$/, 'שינוי לוח תשלומים'], [/^\/api\/expenses$/, 'הוצאה'], [/^\/api\/expenses\/\d+\/edit$/, 'תיקון הוצאה'], [/^\/api\/expenses\/\d+\/link$/, 'שיוך הוצאה'], [/^\/api\/receipts\/\d+\/external$/, 'קישור קבלה רשמית'],
   [/^\/api\/void\/receipts\//, 'ביטול תשלום'], [/^\/api\/void\/expenses\//, 'ביטול הוצאה'], [/^\/api\/void\//, 'ביטול רישום'],
@@ -17,7 +22,7 @@ const KINDS = [
 ];
 export const kindOf = (path) => (KINDS.find(([re]) => re.test(path)) || [null, 'שינוי'])[1];
 // פעולות שהאישור שלהן דורש אימות חוזר של המנהל
-const SENSITIVE = /^\/api\/(closings|payouts|partners\/pcts|settings)/;
+const SENSITIVE = /^\/api\/(closings|payouts|partners\/pcts|settings|receipts\/\d+\/correct|transfers\/\d+\/correct|customers\/\d+\/delete)/;
 
 export const STATUS_LABEL = { draft: 'טיוטה', pending: 'ממתינה לאישור', returned: 'הוחזרה לתיקון', approved: 'אושרה ובוצעה', rejected: 'נדחתה', withdrawn: 'נמשכה' };
 // שדות שהשותף יכול לתקן בבקשה שכבר נשלחה

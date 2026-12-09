@@ -1,5 +1,5 @@
 // חישובים: מסך הבית, פירוט כל סכום עד לתנועות שמרכיבות אותו, כרטיס שותף, דוח תקופה וכסף זמין לחלוקה.
-import { err, todayIL, addDays, periodOf, isDate, ils, dmy } from './util.js';
+import { err, todayIL, addDays, periodOf, isDate, ils, dmy, needDate, clean } from './util.js';
 import { KIND_LABEL } from './ledger.js';
 
 export function registerReports(app) {
@@ -152,17 +152,38 @@ export function registerReports(app) {
   r.get('/api/partners', () => partnersFull().partners);
   r.get('/api/partners/full', () => partnersFull());
 
-  // אחוזי חלוקת רווחים קבועים (ברירת מחדל לכל סגירה) — נפרד מאחוז ההשקעה
+  // אחוזי חלוקת רווחים (ברירת מחדל לכל סגירה) — נפרד מאחוז ההשקעה.
+  // לכל שינוי יש תאריך תחילה: כל סגירה משתמשת באחוזים שבתוקף בתחילת התקופה שלה. תקופות שכבר נסגרו לא משתנות.
+  function pctsAt(date) {
+    const h = db.prepare('SELECT pcts FROM pct_history WHERE from_date<=? ORDER BY from_date DESC, id DESC LIMIT 1').get(date);
+    if (h) return JSON.parse(h.pcts);
+    return Object.fromEntries(partners().map(p => [p.id, p.profit_bp / 100]));
+  }
+  app.pctsAt = pctsAt;
+  r.get('/api/partners/pcts/history', () => db.prepare('SELECT * FROM pct_history ORDER BY from_date DESC, id DESC').all().map(h => ({ id: h.id, from: h.from_date, pcts: JSON.parse(h.pcts), reason: h.reason, by: h.created_name, at: h.created_at })));
   r.post('/api/partners/pcts', app.act({ kind: 'pcts' }, (c) => {
     const P = partners(); const map = c.body.pcts || {};
     const bp = P.map(p => Math.round(Number(map[p.id]) * 100));
     if (bp.some(x => !Number.isFinite(x) || x < 0)) throw err(400, 'אחוז לא תקין');
     if (bp.reduce((a, x) => a + x, 0) !== 10000) throw err(400, 'סכום האחוזים חייב להיות 100%');
+    // בלי תאריך: מהיום, או מהיום שאחרי החשבון הסגור האחרון אם היום כבר בתוך תקופה סגורה
+    const lastEnd = db.prepare("SELECT MAX(end) e FROM closings WHERE status='closed'").get().e;
+    const from = c.body.from ? needDate(c.body.from, 'תאריך התחילה') : (lastEnd && lastEnd >= todayIL() ? addDays(lastEnd, 1) : todayIL());
+    const closed = db.prepare("SELECT * FROM closings WHERE status='closed' AND end>=?").get(from);
+    if (closed) throw err(409, `מהתאריך ${dmy(from)} יש חשבון שכבר נסגר (${dmy(closed.start)}–${dmy(closed.end)}). האחוזים בחשבון סגור לא משתנים אוטומטית — בחר תאריך אחרי ${dmy(closed.end)}, או פתח את החשבון לתיקון.`, { closed: closed.id });
+    const before = pctsAt(from);
+    // רישום ההיסטוריה (פעם ראשונה: גם האחוזים הקודמים, כדי שתקופות קודמות ישמרו עליהם)
+    if (!db.prepare('SELECT 1 FROM pct_history').get()) db.prepare('INSERT INTO pct_history(from_date,pcts,reason,created_by,created_name,created_at) VALUES(?,?,?,?,?,?)').run('0000-01-01', JSON.stringify(Object.fromEntries(P.map(p => [p.id, p.profit_bp / 100]))), 'האחוזים לפני השינוי הראשון', c.user.id, c.user.name, Date.now());
+    const next = Object.fromEntries(P.map((p, i) => [p.id, bp[i] / 100]));
+    db.prepare('INSERT INTO pct_history(from_date,pcts,reason,created_by,created_name,created_at) VALUES(?,?,?,?,?,?)').run(from, JSON.stringify(next), clean(c.body.reason, 200) || null, c.user.id, c.user.name, Date.now());
+    // האחוזים ״הנוכחיים״ (ברירת מחדל בטפסים) = מה שבתוקף היום
+    const now = pctsAt(todayIL());
+    P.forEach(p => db.prepare('UPDATE partners SET profit_bp=? WHERE id=?').run(Math.round(now[p.id] * 100), p.id));
     const changes = [];
-    P.forEach((p, i) => { if (p.profit_bp !== bp[i]) { changes.push({ label: `אחוז חלוקת רווח של ${p.name}`, from: p.profit_bp / 100 + '%', to: bp[i] / 100 + '%' }); db.prepare('UPDATE partners SET profit_bp=? WHERE id=?').run(bp[i], p.id); } });
-    c.audit({ action: 'שינוי אחוזי חלוקת רווחים', entity: 'partners', before: Object.fromEntries(P.map(p => [p.name, p.profit_bp / 100])), after: Object.fromEntries(P.map((p, i) => [p.name, bp[i] / 100])) });
+    P.forEach((p, i) => { if (Math.round((before[p.id] ?? 0) * 100) !== bp[i]) changes.push({ label: `אחוז חלוקת רווח של ${p.name} (מ־${dmy(from)})`, from: (before[p.id] ?? 0) + '%', to: bp[i] / 100 + '%' }); });
+    c.audit({ action: `שינוי אחוזי חלוקת רווחים בתוקף מ־${dmy(from)}`, entity: 'partners', before: Object.fromEntries(P.map(p => [p.name, before[p.id]])), after: Object.fromEntries(P.map((p, i) => [p.name, bp[i] / 100])) });
     if (changes.length) c.event({ short: `${c.user.name} שינה אחוזי חלוקה`, detail: changes.map(z => `${z.label} עודכן מ־${z.from} ל־${z.to}`).join('\n'), changes, link: '#/partners' });
-    return { ok: true };
+    return { ok: true, from };
   }));
 
   r.get('/api/partners/:id/ledger', (c) => {

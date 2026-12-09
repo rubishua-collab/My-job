@@ -35,7 +35,7 @@ export function registerInvites(app) {
       status, statusLabel: { pending: 'ממתינה', used: 'נוצלה', revoked: 'בוטלה', expired: 'פגה' }[status],
       mail: i.mail_status || null, mailLabel: i.mail_status ? MAIL[i.mail_status] : (i.delivery === 'email' ? 'נשלח (מנגנון קודם, אין מעקב מסירה)' : 'לא נשלח בדוא״ל'),
       mailError: i.mail_error || null, mailNote: i.mail_note || null, mailCheckedAt: i.mail_checked || null,
-      canResend: status === 'pending' || status === 'expired', canRevoke: status === 'pending', legacy: !i.role,
+      canResend: status === 'pending' || status === 'expired', canRevoke: status === 'pending', canEdit: status === 'pending' || status === 'expired', canDelete: status !== 'pending', legacy: !i.role,
     };
   };
 
@@ -63,11 +63,11 @@ export function registerInvites(app) {
   r.get('/api/invites', async (ctx) => {
     ownerOnly(ctx);
     await refreshMail();
-    return db.prepare('SELECT * FROM invites ORDER BY id DESC').all().map(view);
+    return db.prepare('SELECT * FROM invites WHERE deleted_at IS NULL ORDER BY id DESC').all().map(view);
   });
   r.get('/api/invites/meta', (ctx) => {
     ownerOnly(ctx);
-    const taken = new Set(db.prepare('SELECT partner_id FROM users WHERE partner_id IS NOT NULL').all().map(x => x.partner_id));
+    const taken = new Set(db.prepare('SELECT partner_id FROM users WHERE partner_id IS NOT NULL AND deleted_at IS NULL').all().map(x => x.partner_id));
     return { mailConfigured: mailConfigured(), roles: Object.entries(ROLES).map(([v, label]) => ({ v, label })), hours: INVITE_HOURS, codeMinutes: CODE_MINUTES,
       partners: db.prepare('SELECT id,name FROM partners ORDER BY sort, id').all().map(p => ({ ...p, free: !taken.has(p.id) })) };
   });
@@ -116,6 +116,49 @@ export function registerInvites(app) {
     db.prepare('UPDATE invites SET revoked_at=COALESCE(revoked_at,?), code_hash=NULL WHERE id=?').run(Date.now(), i.id);
     auditPlain(ctx, 'ביטול הזמנה', { entity: 'invite', id: i.id, after: { email: i.contact } });
     return view(row(i.id));
+  });
+
+  // תיקון פרטי הזמנה שטרם מומשה (כתובת, תפקיד, שותף, שם). כל תיקון מבטל את הקישור והקוד הקודמים ושולח חדשים.
+  r.post('/api/invites/:id/edit', async (ctx) => {
+    ownerOnly(ctx);
+    const i = row(Number(ctx.params.id)); if (!i || i.deleted_at) throw err(404, 'ההזמנה לא נמצאה');
+    const st = statusOf(i);
+    if (st === 'used') throw err(409, 'ההזמנה כבר נוצלה. לשינוי פרטים — ערוך את המשתמש עצמו');
+    if (st === 'revoked') throw err(409, 'ההזמנה בוטלה. צור הזמנה חדשה');
+    const b = ctx.body, email = b.email !== undefined ? normEmail(b.email) : i.contact;
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 200) throw err(400, 'כתובת דוא״ל לא תקינה');
+    if (b.role && !ROLES[b.role]) throw err(400, 'תפקיד לא קיים');
+    const role = b.role || i.role || 'viewer';
+    if (db.prepare('SELECT 1 FROM users WHERE (login=? OR email=?) AND deleted_at IS NULL').get(email, email)) throw err(409, 'כבר קיים משתמש עם הכתובת הזו');
+    const pid = b.partnerId ? Number(b.partnerId) : i.partner_id;
+    const partner = db.prepare('SELECT * FROM partners WHERE id=?').get(pid); if (!partner) throw err(400, 'יש לבחור שותף');
+    if (db.prepare('SELECT 1 FROM users WHERE partner_id=? AND deleted_at IS NULL').get(pid)) throw err(409, `לשותף ${partner.name} כבר יש משתמש`);
+    const name = b.name !== undefined ? (clean(b.name, 60) || partner.name) : i.name;
+    const before = { email: i.contact, role: ROLES[i.role || 'viewer'], partner: db.prepare('SELECT name FROM partners WHERE id=?').get(i.partner_id)?.name, name: i.name };
+    if (email !== i.contact) db.prepare('UPDATE invites SET revoked_at=?, code_hash=NULL WHERE contact=? AND id<>? AND used_at IS NULL AND revoked_at IS NULL').run(Date.now(), email, i.id);
+    db.prepare('UPDATE invites SET contact=?, role=?, partner_id=?, name=? WHERE id=?').run(email, role, pid, name, i.id);
+    clearFails('invite:' + i.id);
+    const sent = await mailOut(row(i.id), await deliver(ctx, row(i.id), { rotateLink: true }));
+    auditPlain(ctx, 'תיקון פרטי הזמנה (הקישור והקוד הקודמים בוטלו ונשלחו חדשים)', { entity: 'invite', id: i.id, before, after: { email, role: ROLES[role], partner: partner.name, name, mail: MAIL[sent.status] } });
+    return view(row(i.id));
+  });
+  // מחיקת הזמנה ישנה (שנוצלה, בוטלה או פגה) מהרשימה. הזמנה פתוחה — יש לבטל קודם.
+  const deletable = (i) => statusOf(i) !== 'pending';
+  r.post('/api/invites/:id/delete', (ctx) => {
+    ownerOnly(ctx);
+    const i = row(Number(ctx.params.id)); if (!i || i.deleted_at) throw err(404, 'ההזמנה לא נמצאה');
+    if (!deletable(i)) throw err(409, 'ההזמנה עדיין פתוחה. בטל אותה קודם, ואז אפשר למחוק');
+    db.prepare('UPDATE invites SET deleted_at=?, code_hash=NULL WHERE id=?').run(Date.now(), i.id);
+    app.binPut(ctx, { entity: 'invite', id: i.id, label: i.contact, data: { email: i.contact, status: statusOf(i), createdAt: i.created_at } });
+    auditPlain(ctx, 'מחיקת הזמנה מהרשימה', { entity: 'invite', id: i.id, before: { email: i.contact, status: statusOf(i) } });
+    return { ok: true };
+  });
+  r.post('/api/invites/cleanup', (ctx) => {
+    ownerOnly(ctx);
+    const list = db.prepare('SELECT * FROM invites WHERE deleted_at IS NULL').all().filter(deletable);
+    for (const i of list) { db.prepare('UPDATE invites SET deleted_at=?, code_hash=NULL WHERE id=?').run(Date.now(), i.id); app.binPut(ctx, { entity: 'invite', id: i.id, label: i.contact, data: { email: i.contact, status: statusOf(i) } }); }
+    auditPlain(ctx, `מחיקת ${list.length} הזמנות ישנות מהרשימה`, { entity: 'invite', after: { n: list.length } });
+    return { ok: true, n: list.length };
   });
 
   // ---------- מעקב מסירה מול ספק הדיוור ----------

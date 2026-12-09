@@ -30,6 +30,7 @@ export function registerAuth(app) {
   function newSession(ctx, user, stage) {
     const tok = rid(32);
     db.prepare('INSERT INTO sessions(id,user_id,stage,created_at,last_at,reauth_at,ua,ip) VALUES(?,?,?,?,?,?,?,?)').run(sha256(tok), user.id, stage, Date.now(), Date.now(), stage === 'full' ? Date.now() : 0, ctx.ua, ctx.ip);
+    if (stage === 'full') db.prepare('UPDATE users SET last_login_at=? WHERE id=?').run(Date.now(), user.id);
     ctx.res.setHeader('Set-Cookie', `sid=${tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${14 * 86400}${ctx.secure ? '; Secure' : ''}`);
   }
   const meOf = (u, s) => ({
@@ -156,8 +157,8 @@ export function registerAuth(app) {
   // ---------- משתמשים והרשאות (מנהל ראשי בלבד) ----------
   r.get('/api/users', (ctx) => {
     need(isOwner(ctx.user), 'רק המנהל הראשי מנהל הרשאות');
-    return db.prepare('SELECT id,name,login,email,username,role,partner_id,secondary_admin,active,email_verified_at,created_at FROM users ORDER BY id').all().map(u => ({
-      ...u, roleLabel: u.role === 'owner' ? 'מנהל ראשי' : u.secondary_admin ? 'אדמין משני בפיקוח' : 'צפייה בלבד', origin: app.accountOrigin ? app.accountOrigin(u) : null, sessions: sessionsOf(u.id, ctx) }));
+    return db.prepare('SELECT id,name,login,email,username,role,partner_id,secondary_admin,active,email_verified_at,created_at,block_kind,block_reason,last_login_at FROM users WHERE deleted_at IS NULL ORDER BY id').all().map(u => ({
+      ...u, status: u.active ? 'active' : (u.block_kind || 'suspended'), statusLabel: u.active ? 'פעיל' : u.block_kind === 'blocked' ? 'חסום' : 'מושהה', partnerName: db.prepare('SELECT name FROM partners WHERE id=?').get(u.partner_id)?.name || null, roleLabel: u.role === 'owner' ? 'מנהל ראשי' : u.secondary_admin ? 'אדמין משני בפיקוח' : 'צפייה בלבד', origin: app.accountOrigin ? app.accountOrigin(u) : null, sessions: sessionsOf(u.id, ctx) }));
   });
   // ---------- מי מחובר עכשיו ----------
   const ONLINE = 75e3, ACTIVE = 2 * 60e3;
@@ -171,7 +172,7 @@ export function registerAuth(app) {
   }
   r.get('/api/online', (ctx) => {
     need(isOwner(ctx.user), 'רק המנהל הראשי');
-    const users = db.prepare('SELECT id,name,role,secondary_admin,active FROM users ORDER BY id').all().map(u => {
+    const users = db.prepare('SELECT id,name,role,secondary_admin,active FROM users WHERE deleted_at IS NULL ORDER BY id').all().map(u => {
       const sessions = sessionsOf(u.id, ctx);
       const st = sessions.some(s => s.status === 'active') ? 'active' : sessions.some(s => s.status === 'idle') ? 'idle' : 'away';
       return { ...u, roleLabel: u.role === 'owner' ? 'מנהל ראשי' : u.secondary_admin ? 'אדמין משני בפיקוח' : 'צפייה בלבד', sessions, status: st,
