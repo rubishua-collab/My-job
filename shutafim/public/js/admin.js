@@ -216,7 +216,8 @@ export async function settingsView(main, reloadMe) {
       ${W() ? h`<button class="btn sm" id="ss">שמירה</button>` : ''}</div>
     <div class="card"><h3>🔔 חיבור האייפון שלי</h3><p class="small muted">${O() ? 'כל בקשה חדשה, שינוי או משיכה של בקשה, כניסה ממכשיר חדש, ניסיונות כניסה חריגים ושינויי הרשאות שולחים התראה לאייפון הזה. במסך הנעילה מופיע נוסח כללי בלבד; הפרטים נפתחים אחרי כניסה. רק המנהל הראשי משנה את המכשיר שמקבל התראות מנהל.' : 'תקבל התראה כשבקשה שלך אושרה, נדחתה או הוחזרה לתיקון.'}</p><div id="push"></div></div>
     ${O() ? h`
-      <div class="card"><h3>משתמשים והזמנות</h3><p class="small muted">הזמנת משתמשים בדוא״ל, מעקב מסירה, הרשאות וחסימה — במסך אחד.</p><a class="btn sm" href="#/users">למסך ניהול משתמשים והזמנות</a></div>
+      <div class="card"><h3>משתמשים והזמנות</h3><p class="small muted">הזמנת משתמשים בוואטסאפ או בדוא״ל, מעקב מסירה, הרשאות וחסימה — במסך אחד.</p><a class="btn sm" href="#/users">למסך ניהול משתמשים והזמנות</a></div>
+      <div class="card" id="vpol"><h3>שיטת האימות של מוזמנים</h3><p class="small muted">טוען…</p></div>
       <div class="card"><h3>גיבויים</h3><div id="bk"></div></div>` : ''}
     <div class="card"><h3>האבטחה שלי</h3>
       <p class="small">כניסה: שם משתמש וסיסמה, ואז קוד חד-פעמי שנשלח לדוא״ל <span class="num ltr">${S.me.emailMasked || '—'}</span> ${S.me.emailVerified ? h`<b class="good">(מאומת)</b>` : h`<b class="bad">(טרם אומת)</b>`} · שם משתמש: <b>${S.me.username || 'לא הוגדר'}</b></p>
@@ -246,6 +247,21 @@ export async function settingsView(main, reloadMe) {
     async () => { await reloadMe(true); toast('כתובת הדוא״ל עודכנה ואומתה. שאר החיבורים נותקו.'); settingsView(main, reloadMe); });
   connectPhoneUI($('#push', main));
   if (!O()) return;
+  // שיטת אימות מועדפת (ברירת מחדל: וואטסאפ עם מעבר אוטומטי למייל)
+  const pol = async () => {
+    const box = $('#vpol', main); if (!box) return;
+    let p; try { p = await get('/api/invites/policy'); } catch (e) { box.innerHTML = h`<h3>שיטת האימות של מוזמנים</h3><div class="err-box small">${e.message}</div>`; return; }
+    box.innerHTML = h`<h3>שיטת האימות של מוזמנים</h3>
+      <p class="small muted">איך מוזמן מקבל את קוד האימות בן 6 הספרות. אין קשר לאופן שבו שלחת את ההזמנה: גם מי שהוזמן בוואטסאפ יכול לקבל את הקוד במייל.</p>
+      ${p.options.map(o => h`<label class="row small" style="gap:8px;margin:6px 0"><input type="radio" name="vp" value="${o.v}" ${o.v === p.policy ? raw('checked') : ''}> ${o.label}${o.v === 'wa_fallback' ? ' (ברירת מחדל)' : ''}</label>`)}
+      <div class="${p.waConfigured ? 'ok-box' : 'note-box'} small">${p.waConfigured ? 'שירות וואטסאפ לקודי אימות מחובר.' : 'שליחת קודים אוטומטית בוואטסאפ דורשת חיבור ל-WhatsApp Business API (שירות חיצוני, ייתכנו עלויות) ולא חוברה. עד אז הקוד נשלח בדוא״ל (Resend), וההזמנה עצמה נשלחת מהוואטסאפ הפרטי שלך.'}</div>
+      <div id="vpn"></div>`;
+    $$('input[name=vp]', box).forEach(x => x.onchange = async () => {
+      try { const o = await api('POST', '/api/invites/policy', { policy: x.value }); toast('שיטת האימות נשמרה'); $('#vpn', box).innerHTML = o.note ? h`<p class="tiny muted">${o.note}</p>` : ''; }
+      catch (e) { toast(e.message, true); pol(); }
+    });
+  };
+  pol();
   const bk = async () => {
     const list = await get('/api/backups');
     $('#bk', main).innerHTML = h`<p class="small muted">גיבוי אוטומטי מוצפן פעם ביום, ומיד אחריו בדיקת שחזור (פתיחת העותק, בדיקת תקינות והשוואת רשומות ויתרות).</p>

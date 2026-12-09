@@ -12,6 +12,7 @@ export function openDb(file) {
   snapshotBeforeCol(db, file, 'expenses', 'charge_amount', 'pre-sale-expenses');
   snapshotBefore(db, file, 'cycles', 'pre-capital-payback');
   snapshotBefore(db, file, 'invite_links', 'pre-invite-repair');
+  snapshotBeforeCol(db, file, 'invites', 'verified_channel', 'pre-whatsapp-invites');
   db.exec(SCHEMA);
   migrate(db);
   return db;
@@ -137,6 +138,8 @@ CREATE TABLE IF NOT EXISTS password_resets(id INTEGER PRIMARY KEY, token_hash TE
   addCol(db, 'users', 'last_login_at', 'INTEGER');
   addCol(db, 'invites', 'deleted_at', 'INTEGER');
   for (const [c, d] of [['ticket_hash', 'TEXT'], ['ticket_expires', 'INTEGER'], ['last_attempt_at', 'INTEGER'], ['last_fail', 'TEXT']]) addCol(db, 'invites', c, d);
+  // הזמנה בוואטסאפ ואימות בוואטסאפ או בדוא״ל: טלפון המוזמן, ערוץ ההזמנה, ערוץ האימות שהצליח, וכתובת שהמוזמן הזין בעצמו (ממתינה לאישור המנהל)
+  for (const [c, d] of [['phone', 'TEXT'], ['invite_channel', 'TEXT'], ['wa_at', 'INTEGER'], ['verified_channel', 'TEXT'], ['verified_dest', 'TEXT'], ['claim_email', 'TEXT'], ['claim_at', 'INTEGER'], ['pending_user', 'TEXT'], ['pending_username', 'TEXT']]) addCol(db, 'invites', c, d);
   addCol(db, 'receipts', 'replaces', 'INTEGER');
   addCol(db, 'receipts', 'replaced_by', 'INTEGER');
   addCol(db, 'payouts', 'replaces', 'INTEGER');
@@ -171,6 +174,9 @@ CREATE TRIGGER IF NOT EXISTS settlements_no_edit BEFORE UPDATE OF at, date, amou
   db.exec("INSERT OR IGNORE INTO invite_links(invite_id,token_hash,created_at) SELECT id, token_hash, COALESCE(mail_at, created_at) FROM invites WHERE id NOT IN (SELECT invite_id FROM invite_links)");
   // הקוד הפעיל של הזמנות קיימות נרשם בהיסטוריית הקודים
   db.exec("INSERT INTO invite_codes(invite_id,code_hash,created_at,expires_at,status) SELECT id, code_hash, code_at, code_expires, 'active' FROM invites WHERE code_hash IS NOT NULL AND id NOT IN (SELECT invite_id FROM invite_codes)");
+  addCol(db, 'invite_codes', 'channel', 'TEXT');
+  addCol(db, 'invite_codes', 'dest', 'TEXT');
+  db.exec("UPDATE invite_codes SET channel='email' WHERE channel IS NULL");
 }
 
 // הרצת פעולה בטרנזקציה אחת: או שהכול נשמר, או ששום דבר לא נשמר

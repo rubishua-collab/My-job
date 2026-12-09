@@ -262,7 +262,7 @@ if (ownerMenu) { await ownerMenu.click(); assert.equal(await O.page.$('.kmenu bu
 await O.go('#/users');
 assert.equal(await O.page.$eval('#ip', e => e.value), 'none');
 assert.equal(await O.page.$eval('#ig', e => e.disabled), false);
-await O.page.fill('#ie', 'osher@example.com'); await O.page.fill('#in', 'אושר');
+await O.page.click('#ich button[data-v="email"]'); await O.page.fill('#ie', 'osher@example.com'); await O.page.fill('#in', 'אושר');
 await O.page.click('#ig');
 await O.page.waitForSelector('#io .ok-box');
 await O.shot('invite-no-partner');

@@ -132,3 +132,51 @@ export async function sendCodeMail({ to, name, code, minutes, purpose }) {
     return { status: 'failed', error: 'אין חיבור לספק הדיוור (תקלת רשת או פסק זמן)' };
   }
 }
+
+// ---------- קוד אימות בוואטסאפ (WhatsApp Business Cloud API של Meta) ----------
+// פעיל רק אם הוגדרו WHATSAPP_TOKEN ו-WHATSAPP_PHONE_ID (שירות של Meta; ייתכנו עלויות — מוגדר רק באישור בעל המערכת).
+// בלי הגדרה: האימות בוואטסאפ ״לא זמין״, והמערכת עוברת אוטומטית לקוד בדוא״ל. הקוד לא נרשם ביומן השרת.
+// התבנית (WHATSAPP_TEMPLATE, ברירת מחדל verify_code) היא תבנית אימות מאושרת ב-Meta עם פרמטר אחד — הקוד — וכפתור העתקת קוד.
+export const waConfigured = () => !!(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_ID);
+export async function sendWhatsAppCode({ to, code }) {
+  if (!waConfigured()) return { status: 'not_configured', error: 'שליחת קודים בוואטסאפ לא מוגדרת בשרת' };
+  const base = (process.env.WHATSAPP_API_URL || 'https://graph.facebook.com/v21.0').replace(/\/$/, '');
+  const components = [{ type: 'body', parameters: [{ type: 'text', text: code }] }];
+  if (process.env.WHATSAPP_TEMPLATE_BUTTON !== '0') components.push({ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] });
+  try {
+    const res = await fetch(`${base}/${encodeURIComponent(process.env.WHATSAPP_PHONE_ID)}/messages`, {
+      method: 'POST', signal: AbortSignal.timeout(15000),
+      headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'template', template: { name: process.env.WHATSAPP_TEMPLATE || 'verify_code', language: { code: process.env.WHATSAPP_LANG || 'he' }, components } }),
+    });
+    const body = await res.json().catch(() => ({}));
+    const id = body?.messages?.[0]?.id;
+    if (res.ok && id) return { status: 'sent', id: String(id) };
+    console.error('שליחת קוד בוואטסאפ נכשלה:', res.status, body?.error?.code || '');
+    return { status: 'failed', error: res.status === 401 ? 'מפתח הגישה של וואטסאפ שגוי או פג' : `שירות וואטסאפ החזיר שגיאה (${res.status}${body?.error?.code ? ' ' + body.error.code : ''})` };
+  } catch (e) {
+    console.error('שליחת קוד בוואטסאפ נכשלה:', e.name);
+    return { status: 'failed', error: 'אין חיבור לשירות וואטסאפ (תקלת רשת או פסק זמן)' };
+  }
+}
+
+// ---------- הודעה קצרה בדוא״ל (בלי קודים) ----------
+export async function sendNoticeMail({ to, name, subject, lines }) {
+  if (!mailConfigured()) return { status: 'not_configured' };
+  const text = [`שלום ${name || ''},`, '', ...lines, '', 'צוות חשבון שותפים'].join('\n');
+  const html = `<!doctype html><html lang="he" dir="rtl"><body style="margin:0;background:#f3f1ec;padding:24px 12px;font-family:Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+<table role="presentation" width="100%" style="max-width:440px;background:#fff;border-radius:14px;padding:24px;text-align:right" dir="rtl">
+<tr><td style="font-size:15px;color:#14532d;font-weight:bold;padding-bottom:14px">חשבון שותפים</td></tr>
+<tr><td style="font-size:15px;color:#222;line-height:1.7">שלום ${escH(name || '')},<br>${lines.map(l => /^https?:\/\//.test(l) ? `<span dir="ltr" style="word-break:break-all">${escH(l)}</span>` : escH(l)).join('<br>')}</td></tr>
+<tr><td style="font-size:13px;color:#777;padding-top:16px">צוות חשבון שותפים</td></tr></table></td></tr></table></body></html>`;
+  try {
+    const res = await fetch(RESEND() + '/emails', {
+      method: 'POST', signal: AbortSignal.timeout(15000),
+      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: fromHeader(), to: [to], subject, text, html, ...extra() }),
+    });
+    const body = await res.json().catch(() => ({}));
+    return res.ok && body.id ? { status: 'sent', id: String(body.id) } : { status: 'failed', error: resendError(res.status, body) };
+  } catch { return { status: 'failed', error: 'אין חיבור לספק הדיוור' }; }
+}

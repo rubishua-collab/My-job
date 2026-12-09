@@ -1,6 +1,6 @@
 // מרכז האישורים: בקשות של השותף, החלטות המנהל, מחוברים עכשיו, ניהול משתמשים והזמנות.
 import { api, get, h, raw, $, $$, sheet, toast, S, ils, ilsT, n, dmy, dt, field, esc, kebab, confirmAction, historySheet, refresh, bindSubmit } from './core.js';
-import { inviteForm } from './auth.js';
+import { inviteForm, waShareSheet } from './auth.js';
 
 const O = () => S.me?.isOwner;
 const ST = { draft: 'planned', pending: 'warn', returned: 'overdue', approved: 'paid', rejected: 'void', withdrawn: 'void' };
@@ -157,27 +157,37 @@ export async function usersView(main) {
   const [list, invs] = await Promise.all([get('/api/users'), get('/api/invites')]);
   const IS = { pending: 'planned', used: 'paid', expired: 'void', revoked: 'void' };
   const MS = { delivered: 'paid', sent: 'planned', delayed: 'planned', failed: 'overdue', bounced: 'overdue', complained: 'overdue', not_configured: 'overdue' };
-  const FAIL = { wrong: 'קוד שגוי', 'קוד שגוי': 'קוד שגוי', superseded: 'הוזן קוד ישן (נשלח קוד חדש יותר)', code_expired: 'הקוד פג', code_used: 'קוד שכבר נוצל', locked: 'הקוד ננעל אחרי ניסיונות שגויים', expired: 'ההזמנה פגה', revoked: 'ההזמנה בוטלה', used: 'כבר הופעל', ticket_expired: 'עבר זמן רב מדי בין האימות להשלמה', username: 'שם משתמש לא תקין', username_taken: 'שם משתמש תפוס', password: 'סיסמה חלשה' };
+  const FAIL = { wrong: 'קוד שגוי', 'קוד שגוי': 'קוד שגוי', superseded: 'הוזן קוד ישן (נשלח קוד חדש יותר)', code_expired: 'הקוד פג', code_used: 'קוד שכבר נוצל', locked: 'הקוד ננעל אחרי ניסיונות שגויים', expired: 'ההזמנה פגה', revoked: 'ההזמנה בוטלה', used: 'כבר הופעל', ticket_expired: 'עבר זמן רב מדי בין האימות להשלמה', username: 'שם משתמש לא תקין', username_taken: 'שם משתמש תפוס', password: 'סיסמה חלשה', wa_failed: 'שליחת הקוד בוואטסאפ נכשלה', mail_failed: 'שליחת המייל נכשלה', need_email: 'חסרה כתובת דוא״ל', email_taken: 'כתובת בשימוש בחשבון אחר', awaiting_approval: 'ממתין לאישורך', approved: 'אושר', rejected: 'נדחה', whatsapp: 'נשלח בוואטסאפ', email: 'נשלח בדוא״ל' };
+  const OKR = new Set(['whatsapp', 'email', 'approved', 'awaiting_approval']);
   const left = (ms) => { const m = Math.floor(ms / 60e3); return m >= 60 ? `${Math.floor(m / 60)} שע׳ ${m % 60} דק׳` : `${m} דק׳`; };
   const review = list.filter(u => u.origin?.review);
   main.innerHTML = h`<h1 style="margin-bottom:10px">ניהול משתמשים והזמנות</h1>
-    <p class="small muted">חשבון חדש נפתח רק מהזמנה אישית שלך, אחרי שהמוזמן הזין את הקוד שנשלח לדוא״ל שהזמנת. אין הרשמה ציבורית.</p>
+    <p class="small muted">חשבון חדש נפתח רק מהזמנה אישית שלך, אחרי שהמוזמן הזין קוד שנשלח לטלפון או לכתובת שאישרת. אין הרשמה ציבורית.</p>
+    ${invs.some(i => i.awaitingApproval) ? h`<div class="card warn-card"><h3>🟣 ממתינים לאישורך (${invs.filter(i => i.awaitingApproval).length})</h3>
+      <p class="small">המוזמנים האלה השלימו הרשמה ואימתו בקוד כתובת דוא״ל <b>שלא הגדרת בהזמנה</b>. החשבון ייפתח רק אם תאשר. אם אינך מכיר את הכתובת — דחה.</p>
+      <ul class="list">${invs.filter(i => i.awaitingApproval).map(i => h`<li><div class="main"><b>${i.name || ''} · ${i.roleLabel}</b>
+        <span class="small num ltr" dir="ltr" style="display:block;text-align:right">${i.claimEmail}</span>
+        <span class="tiny muted">שם משתמש מבוקש: ${i.pendingUsername}${i.phone ? ' · הוזמן בטלפון ' + i.phone : ''}</span></div>
+        <div class="row" style="gap:6px"><button class="btn sm good" data-approve="${i.id}">אישור</button><button class="btn sm ghost" data-reject="${i.id}">דחייה</button></div></li>`)}</ul></div>` : ''}
     <div class="card"><h3>הזמן משתמש</h3><div id="newinv"></div></div>
     ${review.length ? h`<div class="card"><h3>⚠️ חשבונות לבדיקה (${review.length})</h3>
       <p class="small">לחשבונות האלה אין הזמנה מאומתת בדוא״ל במנגנון החדש. הגישה שלהם <b>לא שונתה</b>. בדוק כל אחד והחלט אם להשאיר או לחסום (במסך המשתמשים למטה).</p>
       <ul class="list">${review.map(u => h`<li><div class="main"><b>${u.name}</b><span class="tiny muted">${u.login}${u.username ? ' · ' + u.username : ''} · נוצר ${dt(u.created_at)} · ${u.origin.label}${u.active ? '' : ' · חסום'}</span></div></li>`)}</ul></div>` : ''}
     <div class="card"><h3>הזמנות</h3>
-      <p class="tiny muted">🔵 המייל נשלח · 🟡 ממתין לאימות (המוזמן התחיל) · 🟢 החשבון הופעל · 🔴 ההזמנה פגה · 🟠 שליחת המייל נכשלה · ⚫ ההזמנה בוטלה</p>
+      <p class="tiny muted">🔵 המייל נשלח / ההזמנה הוכנה לוואטסאפ · 🟡 ממתין לאימות (המוזמן התחיל) · 🟣 ממתין לאישורך לכתובת המייל · 🟢 החשבון הופעל · 🔴 ההזמנה פגה · 🟠 שליחת המייל נכשלה · ⚫ ההזמנה בוטלה</p>
       ${invs.length ? h`<ul class="list">${invs.map(i => h`<li><div class="main"><b><span class="inv-stage">${i.stageIcon} ${i.stageLabel}</span> · ${i.name || ''}</b>
-        <span class="small num ltr" dir="ltr" style="display:block;text-align:right">${i.email}</span>
+        <span class="small num ltr" dir="ltr" style="display:block;text-align:right">${i.email || ''}${i.email && i.phone ? ' · ' : ''}${i.phone || ''}</span>
+        <span class="tiny inv-meta">הזמנה ב${i.channel === 'whatsapp' ? '🟢 וואטסאפ' : '📧 דוא״ל'}${i.channel === 'whatsapp' && !i.email ? ' · ללא כתובת — כתובת שהמוזמן יזין תחכה לאישורך' : ''}${i.verifiedChannel ? ' · אומת ב' + (i.verifiedChannel === 'whatsapp' ? 'וואטסאפ' : 'דוא״ל') : ''}</span>
         <span class="tiny inv-meta">תפקיד: ${i.roleLabel}${i.partnerName ? ' · שותף: ' + i.partnerName : ' · ללא שיוך לשותף'}</span>
         <span class="tiny muted inv-meta">נשלחה ${dt(i.sentAt)} · ${i.status === 'pending' ? h`פוקעת ${dt(i.expiresAt)} · <b>נותרו ${left(i.leftMs)}</b>` : i.status === 'expired' ? h`פגה ${dt(i.expiresAt)}` : ''}${i.usedAt ? ' · הופעלה ' + dt(i.usedAt) : ''}${i.revokedAt ? ' · בוטלה ' + dt(i.revokedAt) : ''}</span>
-        <span class="tiny inv-meta">מסירת המייל: <span class="chip wrap ${MS[i.mail] || ''}">${i.mailLabel}</span></span>
+        <span class="tiny inv-meta">${i.channel === 'whatsapp' && !i.mail ? 'שליחה' : 'מסירת המייל'}: <span class="chip wrap ${MS[i.mail] || ''}">${i.mailLabel}</span></span>
         ${i.mailError ? h`<span class="tiny bad inv-meta">סיבה: ${i.mailError}</span>` : ''}
         ${i.mailNote ? h`<span class="tiny muted inv-meta">${i.mailNote}</span>` : ''}
         <span class="tiny muted inv-meta">ניסיון אימות אחרון: ${i.lastAttemptAt ? dt(i.lastAttemptAt) : 'עדיין לא'}${i.lastFail ? h` · <span class="bad">סיבת כישלון: ${FAIL[i.lastFail] || i.lastFail}</span>` : ''}</span></div>
         ${kebab([
-          { icon: '📨', label: 'שליחת הזמנה מחדש (קוד חדש + תוקף חדש)', hide: !i.canResend, fn: () => resendInv(i.id) },
+          { icon: '✅', label: 'אישור כתובת המייל והפעלת החשבון', hide: !i.canApprove, good: true, fn: () => approveInv(i) },
+          { icon: '❌', label: 'דחיית כתובת המייל', hide: !i.canApprove, danger: true, fn: () => rejectInv(i) },
+          { icon: i.channel === 'whatsapp' ? '🟢' : '📨', label: i.channel === 'whatsapp' ? 'שליחה מחדש בוואטסאפ (קישור נוסף + תוקף חדש)' : 'שליחת הזמנה מחדש (קוד חדש + תוקף חדש)', hide: !i.canResend, fn: () => resendInv(i.id) },
           { icon: '🔢', label: 'שליחת קוד אימות חדש', hide: !i.canCode, fn: () => codeInv(i.id) },
           { icon: '⏳', label: 'הארכת תוקף ב-48 שעות', hide: !i.canExtend, fn: () => doit(`/api/invites/${i.id}/extend`, {}, 'תוקף ההזמנה הוארך ב-48 שעות') },
           { icon: '✏️', label: 'תיקון כתובת או פרטים והנפקה מחדש', hide: !i.canEdit, fn: () => editInvite(i, reload) },
@@ -215,8 +225,18 @@ export async function usersView(main) {
     const ok = await confirmAction({ title: 'מחיקת הזמנות ישנות', what: 'כל ההזמנות שנוצלו, בוטלו או שפג תוקפן', needReason: false, okLabel: 'מחיקה', restorable: true, effects: ['הזמנות ממתינות לא נמחקות', 'החשבונות שנפתחו מההזמנות לא מושפעים'] });
     if (ok === null) return; await doit('/api/invites/cleanup', {}, 'ההזמנות הישנות נמחקו');
   };
+  $$('[data-approve]', main).forEach(b => b.onclick = () => approveInv(invs.find(i => i.id === Number(b.dataset.approve))));
+  $$('[data-reject]', main).forEach(b => b.onclick = () => rejectInv(invs.find(i => i.id === Number(b.dataset.reject))));
+  async function approveInv(i) {
+    const ok = await confirmAction({ title: 'אישור כתובת המייל', what: 'כתובת', name: i.claimEmail, needReason: false, danger: false, okLabel: 'אישור והפעלת החשבון', effects: [`ייפתח חשבון ${i.roleLabel} עם שם המשתמש ${i.pendingUsername}`, 'המוזמן יקבל הודעה בדוא״ל שהחשבון אושר', 'כל כניסה שלו תחייב קוד שיישלח לכתובת הזו'] });
+    if (ok !== null) await doit(`/api/invites/${i.id}/approve`, {}, 'הכתובת אושרה והחשבון הופעל');
+  }
+  async function rejectInv(i) {
+    const ok = await confirmAction({ title: 'דחיית כתובת המייל', what: 'כתובת', name: i.claimEmail, needReason: false, okLabel: 'דחייה', effects: ['לא ייפתח חשבון', 'ההזמנה נשארת פתוחה: המוזמן יוכל להירשם שוב, ותוכל גם לבטל אותה'] });
+    if (ok !== null) await doit(`/api/invites/${i.id}/reject`, {}, 'הכתובת נדחתה');
+  }
   async function resendInv(id) {
-    try { const o = await api('POST', `/api/invites/${id}/resend`, {}); toast(o.mail === 'sent' ? 'ההזמנה נשלחה מחדש עם קוד חדש' : 'השליחה נכשלה: ' + (o.mailError || o.mailLabel), o.mail !== 'sent'); } catch (e) { toast(e.message, true); }
+    try { const o = await api('POST', `/api/invites/${id}/resend`, {}); if (o.share) { waShareSheet(o); refresh(); return; } toast(o.mail === 'sent' ? 'ההזמנה נשלחה מחדש עם קוד חדש' : 'השליחה נכשלה: ' + (o.mailError || o.mailLabel), o.mail !== 'sent'); } catch (e) { toast(e.message, true); }
     refresh();
   }
   async function codeInv(id) {
@@ -225,17 +245,17 @@ export async function usersView(main) {
   }
   async function attemptsInv(i) {
     const d = await get(`/api/invites/${i.id}/attempts`);
-    sheet(`היסטוריית אימות · ${i.email}`, h`
-      <h3>ניסיונות</h3>${d.attempts.length ? h`<ul class="list">${d.attempts.map(a => h`<li><div class="main"><b>${a.ok ? '✅' : '❌'} ${a.kindLabel}</b><span class="tiny muted">${dt(a.at)}${a.device ? ' · ' + a.device : ''}${a.ip ? ' · ' + a.ip : ''}${a.reason ? h` · <span class="bad">${FAIL[a.reason] || a.reason}</span>` : ''}</span></div></li>`)}</ul>` : h`<p class="muted small">המוזמן עדיין לא פתח את הקישור ולא ניסה לאמת קוד.</p>`}
-      <h3>קודים שנשלחו</h3>${d.codes.length ? h`<ul class="list">${d.codes.map(c => h`<li><div class="main"><b>${c.statusLabel}</b><span class="tiny muted">נשלח ${dt(c.created_at)} ${c.by_whom === 'invitee' ? '(לבקשת המוזמן)' : c.by_whom === 'owner' ? '(על ידך)' : ''} · בתוקף עד ${dt(c.expires_at)}${c.tries ? ' · ניסיונות שגויים: ' + c.tries : ''}</span></div></li>`)}</ul>` : ''}
+    sheet(`היסטוריית אימות · ${i.email || i.phone}`, h`
+      <h3>ניסיונות</h3>${d.attempts.length ? h`<ul class="list">${d.attempts.map(a => h`<li><div class="main"><b>${a.ok ? '✅' : '❌'} ${a.kindLabel}</b><span class="tiny muted">${dt(a.at)}${a.device ? ' · ' + a.device : ''}${a.ip ? ' · ' + a.ip : ''}${a.reason ? h` · <span class="${OKR.has(a.reason) ? '' : 'bad'}">${FAIL[a.reason] || a.reason}</span>` : ''}</span></div></li>`)}</ul>` : h`<p class="muted small">המוזמן עדיין לא פתח את הקישור ולא ניסה לאמת קוד.</p>`}
+      <h3>קודים שנשלחו</h3>${d.codes.length ? h`<ul class="list">${d.codes.map(c => h`<li><div class="main"><b>${c.statusLabel} · ${c.channel === 'whatsapp' ? '🟢 וואטסאפ' : '📧 דוא״ל'}</b><span class="tiny muted">נשלח ${dt(c.created_at)} ${c.by_whom === 'invitee' ? '(לבקשת המוזמן)' : c.by_whom === 'owner' ? '(על ידך)' : ''} · בתוקף עד ${dt(c.expires_at)}${c.tries ? ' · ניסיונות שגויים: ' + c.tries : ''}</span></div></li>`)}</ul>` : ''}
       <p class="tiny muted">הקודים עצמם לא נשמרים ולא מוצגים — רק מתי נשלחו ומה מצבם.</p>`);
   }
   async function revokeInv(i) {
-    const ok = await confirmAction({ title: 'ביטול הזמנה', what: 'הזמנה', name: i.email, needReason: false, okLabel: 'ביטול ההזמנה', effects: ['הקישור והקוד יפסיקו לעבוד מיד'] });
+    const ok = await confirmAction({ title: 'ביטול הזמנה', what: 'הזמנה', name: i.email || i.phone, needReason: false, okLabel: 'ביטול ההזמנה', effects: ['הקישור והקוד יפסיקו לעבוד מיד'] });
     if (ok !== null) await doit(`/api/invites/${i.id}/revoke`, {}, 'ההזמנה בוטלה');
   }
   async function deleteInv(i) {
-    const ok = await confirmAction({ what: 'הזמנה', name: i.email, needReason: false, restorable: true, effects: ['ההזמנה תוסר מהרשימה ותעבור לסל המחזור'] });
+    const ok = await confirmAction({ what: 'הזמנה', name: i.email || i.phone, needReason: false, restorable: true, effects: ['ההזמנה תוסר מהרשימה ותעבור לסל המחזור'] });
     if (ok !== null) await doit(`/api/invites/${i.id}/delete`, {}, 'ההזמנה נמחקה');
   }
   async function resetLink(id) {
@@ -279,14 +299,15 @@ async function editUser(u, done) {
 async function editInvite(i, done) {
   const meta = await get('/api/invites/meta');
   const s = sheet('תיקון פרטי הזמנה', h`
-    <div class="note-box small">שמירה מבטלת מיד את הקישור והקוד שנשלחו, ושולחת הזמנה חדשה לכתובת המעודכנת.</div>
-    ${field('דוא״ל המוזמן', raw(`<input id="ei-e" class="ltr" type="email" value="${esc(i.email)}">`))}
+    <div class="note-box small">${i.channel === 'whatsapp' ? 'שינוי הטלפון או הכתובת מבטל את הקישורים והקוד שנשלחו. בסיום תוכן הודעת וואטסאפ חדשה לשליחה.' : 'שמירה מבטלת מיד את הקישור והקוד שנשלחו, ושולחת הזמנה חדשה לכתובת המעודכנת.'}</div>
+    ${i.channel === 'whatsapp' ? field('טלפון המוזמן (וואטסאפ)', raw(`<input id="ei-ph" class="ltr" type="tel" value="${esc(i.phone || '')}">`)) : ''}
+    ${field(i.channel === 'whatsapp' ? 'דוא״ל המוזמן (מומלץ)' : 'דוא״ל המוזמן', raw(`<input id="ei-e" class="ltr" type="email" value="${esc(i.email)}">`))}
     ${field('שם (לא חובה)', raw(`<input id="ei-n" value="${esc(i.name || '')}">`))}
     ${field('שותף משויך', raw(`<select id="ei-p">${meta.partners.map(p => `<option value="${p.id}" ${p.id === i.partnerId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}<option value="none" ${i.partnerId ? '' : 'selected'}>ללא שיוך — לא שותף</option></select>`))}
     ${field('הרשאה', raw(`<select id="ei-r">${meta.roles.map(r => `<option value="${r.v}" ${r.v === i.role ? 'selected' : ''}>${r.label}</option>`).join('')}</select>`))}
     <button class="btn block good" id="ei-ok">שמירה ושליחה מחדש</button>`);
   bindSubmit(s.el, '#ei-ok', async () => {
-    const o = await api('POST', `/api/invites/${i.id}/edit`, { email: $('#ei-e', s.el).value, name: $('#ei-n', s.el).value, partnerId: $('#ei-p', s.el).value === 'none' ? 'none' : Number($('#ei-p', s.el).value), role: $('#ei-r', s.el).value });
-    s.close(true); toast(o.mail === 'sent' || o.view?.mail === 'sent' ? 'ההזמנה עודכנה ונשלחה מחדש' : 'ההזמנה עודכנה'); done();
+    const o = await api('POST', `/api/invites/${i.id}/edit`, { ...($('#ei-ph', s.el) ? { phone: $('#ei-ph', s.el).value } : {}), email: $('#ei-e', s.el).value, name: $('#ei-n', s.el).value, partnerId: $('#ei-p', s.el).value === 'none' ? 'none' : Number($('#ei-p', s.el).value), role: $('#ei-r', s.el).value });
+    s.close(true); if (o.share) waShareSheet(o); else toast(o.mail === 'sent' || o.view?.mail === 'sent' ? 'ההזמנה עודכנה ונשלחה מחדש' : 'ההזמנה עודכנה'); done();
   });
 }

@@ -87,10 +87,16 @@ await U.page.waitForSelector('#act');
 assert.equal(await U.page.locator('#act').innerText(), 'קיבלתי הזמנה – הפעלת חשבון');
 await U.shot('login-with-activate-button');
 
-// ---------- 3. פתיחת הקישור מהמייל באייפון (כמה פעמים), הדבקת קוד עם תווים נסתרים, הפעלה ----------
-for (let k = 0; k < 2; k++) { await U.page.goto(`${base}/join/${token1}`); await U.page.waitForSelector('#vc'); }
+// ---------- 3. פתיחת הקישור מהמייל באייפון (כמה פעמים): שם משתמש וסיסמה → הקוד מהמייל (כבר נשלח) → הדבקה → הפעלה ----------
+for (let k = 0; k < 2; k++) { await U.page.goto(`${base}/join/${token1}`); await U.page.waitForSelector('#un'); }
 assert.match(U.page.url(), new RegExp(`/#/join/${token1}$`), 'הכתובת הומרה לניתוב הפנימי');
 await U.shot('join-step1-iphone');
+await U.page.fill('#un', 'osher');
+await U.page.fill('#pw', 'OsherPass2026'); await U.page.fill('#pw2', 'OsherPass2026');
+await U.page.click('#go');
+await U.page.waitForSelector('#vc');
+assert.match(await U.page.locator('#sent').innerText(), /הקוד נשלח בדוא״ל/, 'קוד מהמייל כבר בתוקף — מדלגים ישר להזנה');
+await U.shot('join-step3-code');
 // קוד שגוי (הקלדה ידנית) → הודעה מדויקת, אפשר לנסות שוב
 const wrong = code1 === '000000' ? '111111' : '000000';
 await U.page.fill('#vc', wrong);
@@ -100,11 +106,6 @@ await U.shot('join-wrong-code');
 // הדבקה של הקוד כפי שמועתק מאפליקציית דוא״ל בעברית: סימני כיוון, רווחים
 await U.page.fill('#vc', '');
 await U.paste('#vc', `‏ ${code1.slice(0, 3)} ${code1.slice(3)}‎\n`);
-await U.page.waitForSelector('#un');
-await U.shot('join-step2');
-await U.page.fill('#un', 'osher');
-await U.page.fill('#pw', 'OsherPass2026'); await U.page.fill('#pw2', 'OsherPass2026');
-await U.page.click('#go');
 await U.page.waitForSelector('nav.tabs');
 const me = await U.api('GET', '/api/me');
 assert.equal(me.me.username, 'osher'); assert.equal(me.me.supervised, true, 'אדמין משני בפיקוח — כפי שהוגדר בהזמנה');
@@ -183,7 +184,88 @@ await O.page.waitForSelector('.sheet');
 assert.match(await O.page.locator('.sheet').innerText(), /הזנת קוד אימות/);
 await O.shot('owner-attempts');
 await E.page.goto(`${base}/join/${t3}`); await E.page.reload();
-await E.page.waitForSelector('#vc');
+await E.page.waitForSelector('#un');
+
+// ---------- 8. הזמנה בוואטסאפ הפרטי של המנהל (בלי כתובת): הודעה מוכנה → הרשמה → וואטסאפ לא זמין → קוד במייל → אישור המנהל ----------
+await O.page.goto(base + '/#/users'); await O.page.reload(); // סגירת החלון שנשאר פתוח
+await O.page.waitForSelector('#ich');
+assert.ok(await O.page.locator('#ich button[data-v="whatsapp"].on').count(), 'ברירת המחדל בטופס: וואטסאפ');
+await O.page.fill('#iph', '052-765 4321'); await O.page.fill('#in', 'דנה');
+await O.page.selectOption('#ip', 'none');
+await O.shot('owner-invite-whatsapp-form');
+await O.page.click('#ig');
+await O.page.waitForSelector('#wa-open');
+const waHref = await O.page.locator('#wa-open').getAttribute('href');
+assert.match(waHref, /^https:\/\/wa\.me\/972527654321\?text=/);
+const waText = decodeURIComponent(waHref.split('text=')[1]);
+assert.doesNotMatch(waText, /\b\d{6}\b/, 'אין קוד בהודעת הוואטסאפ');
+const waLink = /https?:\/\/\S+\/join\/[A-Za-z0-9_-]+/.exec(waText)[0];
+await O.shot('owner-whatsapp-share');
+const W = await newUser(devices['iPhone 13']);
+await W.page.goto(waLink);
+await W.page.waitForSelector('#em');
+await W.shot('wa-join-step1');
+await W.page.fill('#em', 'dana@test.local'); await W.page.fill('#un', 'dana');
+await W.page.fill('#pw', 'DanaPass2026'); await W.page.fill('#pw2', 'DanaPass2026');
+await W.page.click('#go');
+await W.page.waitForSelector('#send');
+assert.ok(await W.page.locator('input[name=vch][value=whatsapp]').isDisabled(), 'וואטסאפ לא זמין');
+assert.ok(await W.page.locator('input[name=vch][value=email]').isChecked(), 'מוצג אוטומטית אימות במייל');
+assert.match(await W.page.locator('#wa-why').innerText(), /אימות בוואטסאפ אינו זמין כרגע/);
+await W.shot('wa-join-step2-channel');
+await W.page.click('#send');
+await W.page.waitForSelector('#vc');
+await W.shot('wa-join-step3-code');
+await W.page.fill('#vc', mail.codeOf(mail.last('dana@test.local')));
+await W.page.waitForSelector('h2:has-text("ההרשמה ממתינה לאישור")');
+await W.shot('wa-join-awaiting-approval');
+await O.page.reload();
+await O.page.waitForSelector('[data-approve]');
+await O.shot('owner-approval-card');
+await O.page.click('[data-approve]');
+await O.page.click('#ca-ok');
+await O.page.waitForTimeout(800);
+assert.ok(app.db.prepare("SELECT 1 FROM users WHERE username='dana' AND email='dana@test.local'").get(), 'החשבון נפתח אחרי אישור המנהל');
+
+// ---------- 9. שירות וואטסאפ מחובר: קוד בוואטסאפ → ״לא קיבלתי קוד בוואטסאפ – שלח לי קוד במייל״ ----------
+const waSent = [];
+const waSrv = http.createServer(async (q, s2) => { const b = []; for await (const c of q) b.push(c); const m = JSON.parse(Buffer.concat(b).toString()); waSent.push(m.template.components[0].parameters[0].text); s2.writeHead(200, { 'Content-Type': 'application/json' }); s2.end(JSON.stringify({ messages: [{ id: 'w1' }] })); });
+await new Promise(f => waSrv.listen(0, f));
+Object.assign(process.env, { WHATSAPP_API_URL: `http://localhost:${waSrv.address().port}`, WHATSAPP_TOKEN: 'x', WHATSAPP_PHONE_ID: '1' });
+const inv9 = await O.api('POST', '/api/invites', { channel: 'whatsapp', phone: '0541112233', email: 'yoni@test.local', name: 'יוני', role: 'viewer', partnerId: 'none' });
+const Y = await newUser(devices['iPhone 13']);
+await Y.page.clock.install(); // שעון מדומה: אפשר לקדם את 60 השניות עד ״קוד חדש״
+await Y.page.goto(inv9.share.link);
+await Y.page.waitForSelector('#un');
+await Y.page.fill('#un', 'yoni'); await Y.page.fill('#pw', 'YoniPass2026'); await Y.page.fill('#pw2', 'YoniPass2026');
+await Y.page.click('#go');
+await Y.page.waitForSelector('#send');
+assert.ok(await Y.page.locator('input[name=vch][value=whatsapp]').isChecked(), 'ברירת מחדל: וואטסאפ');
+await Y.shot('wa-configured-step2');
+await Y.page.click('#send');
+await Y.page.waitForSelector('#wa2mail');
+assert.equal(waSent.length, 1);
+assert.match(await Y.page.locator('#sent').innerText(), /בוואטסאפ למספר/);
+await Y.shot('wa-code-sent');
+app.db.prepare('UPDATE invites SET code_at=code_at-61000 WHERE id=?').run(inv9.id);
+assert.ok(await Y.page.locator('#wa2mail').isDisabled(), 'נעול 60 שניות');
+await Y.page.clock.fastForward(61000);
+await Y.page.click('#wa2mail');
+await Y.page.waitForSelector('#sent:has-text("בדוא״ל")');
+await Y.shot('wa-to-mail');
+await Y.page.fill('#vc', waSent[0]);
+await Y.page.waitForSelector('#ae .err-box');
+assert.match(await Y.page.locator('#ae .err-box').innerText(), /נשלח קוד חדש יותר/, 'הקוד מוואטסאפ בוטל אחרי שהמייל נשלח');
+await Y.page.fill('#vc', '');
+await Y.page.fill('#vc', mail.codeOf(mail.last('yoni@test.local')));
+await Y.page.waitForSelector('nav.tabs');
+// הגדרות: שיטת האימות
+await O.page.goto(base + '/#/settings');
+await O.page.waitForSelector('input[name=vp]');
+assert.ok(await O.page.locator('input[name=vp][value=wa_fallback]').isChecked(), 'ברירת מחדל: וואטסאפ עם מעבר אוטומטי למייל');
+await O.page.locator('#vpol').scrollIntoViewIfNeeded();
+await O.shot('settings-verify-policy');
+waSrv.close();
 
 await browser.close(); server.close(); mail.close();
 if (errors.length) { console.error('שגיאות בדפדפן:\n' + errors.join('\n')); process.exit(1); }

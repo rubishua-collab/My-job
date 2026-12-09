@@ -271,3 +271,8 @@ hr.sep { border: 0; border-top: 1px solid #e5e1d8; margin: 14px 0; }
 input.otp { unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
 .inv-stage { font-weight: bold; }
 .inv-meta { display: block; margin-top: 3px; }
+
+/* הזמנות בוואטסאפ: מוזמנים שממתינים לאישור, ואפשרות אימות לא זמינה */
+.warn-card { border: 2px solid #a855f7; }
+.choice .opt.off { opacity: .55; }
+#wa-text { overflow-wrap: anywhere; }
