@@ -347,6 +347,38 @@ test('בקשה ליצירת לקוח חדש לא נקשרת ללקוח אחר ש
   await sens(owner, 'POST', `/api/users/${partnerUserId}/secondary`, { on: false });
 });
 
+test('הזמנת משתמש שאינו שותף (כל השותפים כבר משויכים): הפעלה, כניסה, בקשה באישור — השותפים והחלוקה לא משתנים', async () => {
+  const meta = await owner.ok('GET', '/api/invites/meta');
+  assert.ok(meta.partners.every(p => !p.free), 'כל השותפים משויכים');
+  const before = await owner.ok('GET', '/api/partners/full');
+  // בלי partnerId כשאין שותף פנוי — ההזמנה נוצרת ללא שיוך (בעבר נכשלה)
+  const emp = client(S.base);
+  const { inv } = await inviteAndActivate(S, owner, emp, { email: 'emp@example.com', name: 'אושר', partnerId: 'none', role: 'secondary', username: 'osher', password: 'OsherPass123' });
+  assert.equal(inv.partnerId, null);
+  const u = (await owner.ok('GET', '/api/users')).find(x => x.login === 'emp@example.com');
+  assert.equal(u.partner_id, null); assert.equal(u.name, 'אושר'); assert.equal(u.roleLabel, 'אדמין משני בפיקוח');
+  const me = await emp.ok('GET', '/api/me');
+  assert.equal(me.me.partnerId, null); assert.equal(me.me.supervised, true);
+  // השותפים לא שונו (שם, מספר, אחוזים)
+  const after1 = await owner.ok('GET', '/api/partners/full');
+  assert.deepEqual(after1.partners.map(p => [p.id, p.name, p.profitPct, p.capital]), before.partners.map(p => [p.id, p.name, p.profitPct, p.capital]));
+  // אדמין משני ללא שיוך מגיש הוצאה — נכנסת רק אחרי אישור
+  const dash0 = await owner.ok('GET', '/api/dashboard');
+  const rq = await emp.ok('POST', '/api/expenses', { date: today, amount: 40, category: 'שילוח', source: 'cash' });
+  assert.ok(rq.pending || rq.requestId || rq.request, 'הפכה לבקשה');
+  assert.equal((await owner.ok('GET', '/api/dashboard')).expenses, dash0.expenses);
+  const my = await owner.ok('GET', `/api/requests/${rq.requestId}`);
+  assert.equal(my.user, 'אושר');
+  await sens(owner, 'POST', `/api/requests/${my.id}/approve`, { version: my.version, hash: my.hash });
+  assert.equal((await owner.ok('GET', '/api/dashboard')).expenses, dash0.expenses + ag(40));
+  // שיוך לשותף תפוס נחסם; המנהל הראשי לא יכול להיות ללא שיוך
+  const tk = await owner.post(`/api/users/${u.id}/edit`, { partnerId: P['שותף ב׳'] });
+  assert.ok([403, 409].includes(tk.status));
+  const ow = (await owner.ok('GET', '/api/users')).find(x => x.role === 'owner');
+  const r2 = await owner.post(`/api/users/${ow.id}/edit`, { partnerId: 'none' });
+  assert.ok([400, 403].includes(r2.status));
+});
+
 test('הנתונים נשמרים אחרי הפעלה מחדש של השרת', async () => {
   const cnt = (await owner.ok('GET', '/api/customers')).length;
   const { createApp } = await import('../server/index.js?' + Date.now());

@@ -80,16 +80,18 @@ export function registerInvites(app) {
     if (b.role && !ROLES[b.role]) throw err(400, 'תפקיד לא קיים');
     if (db.prepare('SELECT 1 FROM users WHERE login=? OR email=?').get(email, email)) throw err(409, 'כבר קיים משתמש עם הכתובת הזו');
     const taken = new Set(db.prepare('SELECT partner_id FROM users WHERE partner_id IS NOT NULL').all().map(x => x.partner_id));
-    const partner = b.partnerId ? db.prepare('SELECT * FROM partners WHERE id=?').get(Number(b.partnerId)) : db.prepare('SELECT * FROM partners ORDER BY sort, id').all().find(p => !taken.has(p.id));
-    if (!partner) throw err(400, 'אין שותף פנוי לשיוך המשתמש. כל השותפים כבר משויכים למשתמשים');
-    if (taken.has(partner.id)) throw err(409, `לשותף ${partner.name} כבר יש משתמש`);
+    // partnerId: מספר = שותף מסוים; 'none'/0/'' = משתמש שאינו שותף (עובד, רואה חשבון); לא נשלח = השותף הפנוי הראשון, ואם אין — ללא שיוך
+    const none = b.partnerId === 'none' || b.partnerId === 0 || b.partnerId === '' || b.partnerId === null;
+    const partner = none ? null : b.partnerId ? db.prepare('SELECT * FROM partners WHERE id=?').get(Number(b.partnerId)) : db.prepare('SELECT * FROM partners ORDER BY sort, id').all().find(p => !taken.has(p.id)) || null;
+    if (!none && b.partnerId && !partner) throw err(400, 'השותף לא נמצא');
+    if (partner && taken.has(partner.id)) throw err(409, `לשותף ${partner.name} כבר יש משתמש`);
     const now = Date.now();
     // הזמנה חדשה לאותה כתובת מבטלת הזמנה קודמת שעדיין ממתינה
     db.prepare('UPDATE invites SET revoked_at=?, code_hash=NULL WHERE contact=? AND used_at IS NULL AND revoked_at IS NULL').run(now, email);
     const id = Number(db.prepare('INSERT INTO invites(token_hash,contact_type,contact,name,partner_id,role,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)')
-      .run(sha256('inv:pending:' + rid(16)), 'email', email, clean(b.name, 60) || partner.name, partner.id, role, ctx.user.id, now, now + INVITE_HOURS * 3600e3).lastInsertRowid);
+      .run(sha256('inv:pending:' + rid(16)), 'email', email, clean(b.name, 60) || partner?.name || email.split('@')[0], partner ? partner.id : null, role, ctx.user.id, now, now + INVITE_HOURS * 3600e3).lastInsertRowid);
     const sent = await mailOut(row(id), await deliver(ctx, row(id), { rotateLink: true }));
-    auditPlain(ctx, 'שליחת הזמנה', { entity: 'invite', id, after: { email, role: ROLES[role], partner: partner.name, mail: MAIL[sent.status] } });
+    auditPlain(ctx, 'שליחת הזמנה', { entity: 'invite', id, after: { email, role: ROLES[role], partner: partner ? partner.name : 'ללא שיוך לשותף', mail: MAIL[sent.status] } });
     return { ...view(row(id)) };
   });
 
@@ -130,16 +132,16 @@ export function registerInvites(app) {
     if (b.role && !ROLES[b.role]) throw err(400, 'תפקיד לא קיים');
     const role = b.role || i.role || 'viewer';
     if (db.prepare('SELECT 1 FROM users WHERE (login=? OR email=?) AND deleted_at IS NULL').get(email, email)) throw err(409, 'כבר קיים משתמש עם הכתובת הזו');
-    const pid = b.partnerId ? Number(b.partnerId) : i.partner_id;
-    const partner = db.prepare('SELECT * FROM partners WHERE id=?').get(pid); if (!partner) throw err(400, 'יש לבחור שותף');
-    if (db.prepare('SELECT 1 FROM users WHERE partner_id=? AND deleted_at IS NULL').get(pid)) throw err(409, `לשותף ${partner.name} כבר יש משתמש`);
-    const name = b.name !== undefined ? (clean(b.name, 60) || partner.name) : i.name;
+    const pid = b.partnerId === undefined ? i.partner_id : (b.partnerId && b.partnerId !== 'none' ? Number(b.partnerId) : null);
+    const partner = pid ? db.prepare('SELECT * FROM partners WHERE id=?').get(pid) : null; if (pid && !partner) throw err(400, 'השותף לא נמצא');
+    if (pid && db.prepare('SELECT 1 FROM users WHERE partner_id=? AND deleted_at IS NULL').get(pid)) throw err(409, `לשותף ${partner.name} כבר יש משתמש`);
+    const name = b.name !== undefined ? (clean(b.name, 60) || partner?.name || email.split('@')[0]) : i.name;
     const before = { email: i.contact, role: ROLES[i.role || 'viewer'], partner: db.prepare('SELECT name FROM partners WHERE id=?').get(i.partner_id)?.name, name: i.name };
     if (email !== i.contact) db.prepare('UPDATE invites SET revoked_at=?, code_hash=NULL WHERE contact=? AND id<>? AND used_at IS NULL AND revoked_at IS NULL').run(Date.now(), email, i.id);
     db.prepare('UPDATE invites SET contact=?, role=?, partner_id=?, name=? WHERE id=?').run(email, role, pid, name, i.id);
     clearFails('invite:' + i.id);
     const sent = await mailOut(row(i.id), await deliver(ctx, row(i.id), { rotateLink: true }));
-    auditPlain(ctx, 'תיקון פרטי הזמנה (הקישור והקוד הקודמים בוטלו ונשלחו חדשים)', { entity: 'invite', id: i.id, before, after: { email, role: ROLES[role], partner: partner.name, name, mail: MAIL[sent.status] } });
+    auditPlain(ctx, 'תיקון פרטי הזמנה (הקישור והקוד הקודמים בוטלו ונשלחו חדשים)', { entity: 'invite', id: i.id, before, after: { email, role: ROLES[role], partner: partner ? partner.name : 'ללא שיוך לשותף', name, mail: MAIL[sent.status] } });
     return view(row(i.id));
   });
   // מחיקת הזמנה ישנה (שנוצלה, בוטלה או פגה) מהרשימה. הזמנה פתוחה — יש לבטל קודם.
@@ -241,12 +243,12 @@ export function registerInvites(app) {
       const claimed = db.prepare('UPDATE invites SET used_at=?, code_hash=NULL, verified_at=? WHERE id=? AND used_at IS NULL AND revoked_at IS NULL AND expires_at>? AND code_hash=?').run(now, now, i.id, now, i.code_hash).changes;
       if (claimed !== 1) throw err(404, GENERIC);
       if (db.prepare('SELECT 1 FROM users WHERE username=? OR login=?').get(uname, uname)) throw err(409, 'שם המשתמש תפוס. בחר שם אחר');
-      if (db.prepare('SELECT 1 FROM users WHERE login=? OR partner_id=?').get(i.contact, i.partner_id)) throw err(404, GENERIC);
+      if (db.prepare('SELECT 1 FROM users WHERE login=? OR (partner_id IS NOT NULL AND partner_id=?)').get(i.contact, i.partner_id)) throw err(404, GENERIC);
       // הדוא״ל אומת בקוד שנשלח אליו — הכתובת נשמרת כמאומתת
       const uid = Number(db.prepare('INSERT INTO users(name,email,login,role,partner_id,secondary_admin,pw,created_at,username,email_verified_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
         .run(name, i.contact, i.contact, 'partner', i.partner_id, i.role === 'secondary' ? 1 : 0, hashPassword(ctx.body.password), now, uname, now).lastInsertRowid);
       db.prepare('UPDATE invites SET used_by=? WHERE id=?').run(uid, i.id);
-      db.prepare('UPDATE partners SET name=? WHERE id=?').run(name, i.partner_id);
+      if (i.partner_id) db.prepare('UPDATE partners SET name=? WHERE id=?').run(name, i.partner_id);
       return db.prepare('SELECT * FROM users WHERE id=?').get(uid);
     });
     auditPlain({ ...ctx, user }, 'הפעלת חשבון מהזמנה (הדוא״ל אומת בקוד)', { entity: 'user', id: user.id, after: { email: i.contact, username: uname, role: ROLES[i.role] || ROLES.viewer } });

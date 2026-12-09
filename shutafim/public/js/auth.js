@@ -119,14 +119,14 @@ export async function inviteForm(el, onDone) {
     ${field('כתובת הדוא״ל של המוזמן', raw('<input id="ie" type="email" class="ltr" autocomplete="off" autocapitalize="none" placeholder="name@example.com">'))}
     <div class="field"><label>תפקיד</label>${raw(meta.roles.map((r, k) => `<label class="row small" style="gap:6px;margin:4px 0"><input type="radio" name="irole" value="${r.v}" ${k === 0 ? 'checked' : ''}> ${r.label}</label>`).join(''))}
       <span class="tiny muted">צפייה בלבד: רואה נתונים ולא משנה. אדמין משני בפיקוח: מכין שינויים, וכל שינוי נכנס רק אחרי אישורך.</span></div>
-    ${free.length > 1 ? field('משויך לשותף', raw(`<select id="ip">${free.map(p => `<option value="${p.id}">${p.name.replace(/</g, '&lt;')}</option>`).join('')}</select>`)) : ''}
+    ${field('משויך לשותף', raw(`<select id="ip">${free.map(p => `<option value="${p.id}">${p.name.replace(/</g, '&lt;')}</option>`).join('')}<option value="none" ${free.length ? '' : 'selected'}>ללא שיוך — לא שותף (עובד, רואה חשבון וכד׳)</option></select>`))}
+    <p class="tiny muted" style="margin-top:-6px">משתמש ללא שיוך לא מקבל חלק ברווחים ולא מופיע ברשימת השותפים. ההרשאות שלו לפי התפקיד שבחרת.</p>
     ${field('שם המוזמן (לא חובה)', raw('<input id="in" autocomplete="off">'))}
-    <div id="ier"></div><button class="btn block" id="ig" ${free.length ? '' : raw('disabled')}>שלח הזמנה</button>
-    ${free.length ? '' : h`<p class="tiny muted">כל השותפים כבר משויכים למשתמשים.</p>`}<div id="io"></div>`;
+    <div id="ier"></div><button class="btn block" id="ig">שלח הזמנה</button><div id="io"></div>`;
   $('#ig', el).onclick = async () => {
     const btn = $('#ig', el); btn.disabled = true; $('#ier', el).innerHTML = '';
     try {
-      const out = await api('POST', '/api/invites', { email: $('#ie', el).value, role: el.querySelector('input[name=irole]:checked').value, partnerId: $('#ip', el)?.value || (free[0] && free[0].id), name: $('#in', el).value });
+      const out = await api('POST', '/api/invites', { email: $('#ie', el).value, role: el.querySelector('input[name=irole]:checked').value, partnerId: $('#ip', el).value, name: $('#in', el).value });
       $('#io', el).innerHTML = out.mail === 'sent'
         ? h`<div class="ok-box">ההזמנה נשלחה אל <span class="num">${out.email}</span>. מצב הדוא״ל: ${out.mailLabel}. ״נמסר״ יופיע רק כשספק הדיוור יאשר מסירה.</div>`
         : h`<div class="err-box">ההזמנה נוצרה, אבל הדוא״ל לא נשלח: ${out.mailError || out.mailLabel}. אפשר לשלוח מחדש ממסך ההזמנות.</div>`;

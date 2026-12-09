@@ -217,13 +217,14 @@ export function registerManage(app) {
     if (username && !/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username)) throw err(400, 'שם משתמש: 3–30 תווים באנגלית, ספרות, נקודה או מקף');
     const email = b.email !== undefined ? String(b.email || '').trim().toLowerCase() : u.email;
     if (!validEmail(email)) throw err(400, 'כתובת דוא״ל לא תקינה');
-    const partnerId = b.partnerId !== undefined ? Number(b.partnerId) : u.partner_id;
-    if (!db.prepare('SELECT 1 FROM partners WHERE id=?').get(partnerId)) throw err(400, 'יש לבחור שותף');
+    const partnerId = b.partnerId === undefined ? u.partner_id : (b.partnerId && b.partnerId !== 'none' ? Number(b.partnerId) : null);
+    if (u.role === 'owner' && !partnerId) throw err(400, 'המנהל הראשי חייב להיות משויך לשותף');
+    if (partnerId && !db.prepare('SELECT 1 FROM partners WHERE id=?').get(partnerId)) throw err(400, 'השותף לא נמצא');
     const sec = b.role === undefined ? u.secondary_admin : b.role === 'secondary' ? 1 : 0;
     const out = tx(db, () => {
       if (username && db.prepare('SELECT 1 FROM users WHERE (username=? OR login=?) AND id<>?').get(username, username, u.id)) throw err(409, 'שם המשתמש תפוס');
       if (email !== u.email && db.prepare('SELECT 1 FROM users WHERE (email=? OR login=? OR username=?) AND id<>?').get(email, email, email, u.id)) throw err(409, 'הכתובת כבר בשימוש בחשבון אחר');
-      if (partnerId !== u.partner_id && db.prepare('SELECT 1 FROM users WHERE partner_id=? AND id<>? AND deleted_at IS NULL').get(partnerId, u.id)) throw err(409, 'לשותף הזה כבר משויך משתמש אחר');
+      if (partnerId && partnerId !== u.partner_id && db.prepare('SELECT 1 FROM users WHERE partner_id=? AND id<>? AND deleted_at IS NULL').get(partnerId, u.id)) throw err(409, 'לשותף הזה כבר משויך משתמש אחר');
       const emailChanged = email !== u.email;
       // כתובת חדשה מאומתת בכניסה הבאה: הקוד יישלח אליה, ורק מי שמחזיק בה יוכל להיכנס. כל החיבורים מנותקים.
       db.prepare('UPDATE users SET name=?, username=?, email=?, login=CASE WHEN login=? THEN ? ELSE login END, partner_id=?, secondary_admin=?, email_verified_at=CASE WHEN ? THEN NULL ELSE email_verified_at END WHERE id=?')

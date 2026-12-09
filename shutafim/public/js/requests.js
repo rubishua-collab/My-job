@@ -180,7 +180,7 @@ export async function usersView(main) {
         <p class="tiny muted">״שלח מחדש״ שולח קישור וקוד חדשים ומחדש את התוקף ל-48 שעות; הקישור והקוד הקודמים מפסיקים לעבוד. ״נמסר״ מוצג רק לפי אישור מסירה מספק הדיוור.</p>` : h`<p class="muted small">אין הזמנות.</p>`}
       <button class="btn ghost sm" id="rf">רענון מצב המסירה</button></div>
     <div class="card"><h3>משתמשים</h3><ul class="list">${list.map(u => h`<li><div class="main"><b>${u.name} · ${u.roleLabel}</b>
-      <span class="tiny">${u.status && u.status !== 'active' ? h`<span class="chip overdue">${u.statusLabel}</span> ` : ''}${u.partnerName ? h`שותף: ${u.partnerName} · ` : ''}התחברות אחרונה: ${u.last_login_at ? dt(u.last_login_at) : 'עוד לא התחבר'}</span>
+      <span class="tiny">${u.status && u.status !== 'active' ? h`<span class="chip overdue">${u.statusLabel}</span> ` : ''}${u.partnerName ? h`שותף: ${u.partnerName} · ` : u.role === 'owner' ? '' : 'לא שותף · '}התחברות אחרונה: ${u.last_login_at ? dt(u.last_login_at) : 'עוד לא התחבר'}</span>
       ${u.block_reason ? h`<span class="tiny muted" style="display:block">סיבה: ${u.block_reason}</span>` : ''}
       <span class="tiny muted">${u.username ? 'שם משתמש: ' + u.username + ' · ' : ''}${u.login} · דוא״ל לקודי אימות: ${u.email || '—'} (${u.email_verified_at ? 'מאומת' : 'טרם אומת — יאומת בכניסה הבאה'}) · חיבורים: ${u.sessions.length}</span>
       <span class="tiny muted" style="display:block">מקור: ${u.origin?.label || '—'}</span>
@@ -232,7 +232,7 @@ export async function usersView(main) {
   }
   async function deleteUser(u) {
     const r = await confirmAction({ title: 'מחיקת משתמש', what: 'משתמש', name: `${u.name} (${u.email || u.login})`, restorable: true,
-      effects: ['הגישה נחסמת וכל המכשירים מתנתקים מיד', 'הפעולות שעשה, הבקשות, הקבלות ויומן הפעילות נשמרים ולא נמחקים', `השותף ${u.partnerName || ''} מתפנה לשיוך חדש`, 'שחזור מסל המחזור מחזיר את המשתמש במצב מושעה'] });
+      effects: ['הגישה נחסמת וכל המכשירים מתנתקים מיד', 'הפעולות שעשה, הבקשות, הקבלות ויומן הפעילות נשמרים ולא נמחקים', ...(u.partnerName ? [`השותף ${u.partnerName} מתפנה לשיוך חדש`] : []), 'שחזור מסל המחזור מחזיר את המשתמש במצב מושעה'] });
     if (r !== null) await doit(`/api/users/${u.id}/delete`, { reason: r }, 'המשתמש נמחק ועבר לסל המחזור');
   }
 }
@@ -245,12 +245,12 @@ async function editUser(u, done) {
     ${field('שם', raw(`<input id="eu-n" value="${esc(u.name)}" maxlength="60">`))}
     ${field('שם משתמש', raw(`<input id="eu-u" class="ltr" value="${esc(u.username || '')}" autocapitalize="off">`))}
     ${field('דוא״ל לקודי אימות', raw(`<input id="eu-e" class="ltr" type="email" value="${esc(u.email || '')}">`), 'שינוי הכתובת מנתק את המשתמש, והכתובת החדשה תאומת בקוד בכניסה הבאה')}
-    ${field('שותף משויך', raw(`<select id="eu-p">${meta.partners.map(p => `<option value="${p.id}" ${p.id === u.partner_id ? 'selected' : ''} ${!p.free && p.id !== u.partner_id ? 'disabled' : ''}>${esc(p.name)}${!p.free && p.id !== u.partner_id ? ' (משויך)' : ''}</option>`).join('')}</select>`))}
+    ${field('שותף משויך', raw(`<select id="eu-p">${meta.partners.map(p => `<option value="${p.id}" ${p.id === u.partner_id ? 'selected' : ''} ${!p.free && p.id !== u.partner_id ? 'disabled' : ''}>${esc(p.name)}${!p.free && p.id !== u.partner_id ? ' (משויך)' : ''}</option>`).join('')}${u.role === 'owner' ? '' : `<option value="none" ${u.partner_id ? '' : 'selected'}>ללא שיוך — לא שותף</option>`}</select>`))}
     ${field('הרשאה', raw(`<select id="eu-r"><option value="viewer" ${!u.secondary_admin ? 'selected' : ''}>צפייה בלבד</option><option value="secondary" ${u.secondary_admin ? 'selected' : ''}>אדמין משני בפיקוח</option></select>`))}
     <p class="tiny muted">שמירה דורשת אימות בקוד מהדוא״ל שלך.</p>
     <button class="btn block good" id="eu-ok">שמירה</button>`);
   bindSubmit(s.el, '#eu-ok', async () => {
-    await api('POST', `/api/users/${u.id}/edit`, { name: $('#eu-n', s.el).value, username: $('#eu-u', s.el).value, email: $('#eu-e', s.el).value, partnerId: Number($('#eu-p', s.el).value), role: $('#eu-r', s.el).value });
+    await api('POST', `/api/users/${u.id}/edit`, { name: $('#eu-n', s.el).value, username: $('#eu-u', s.el).value, email: $('#eu-e', s.el).value, partnerId: $('#eu-p', s.el).value === 'none' ? 'none' : Number($('#eu-p', s.el).value), role: $('#eu-r', s.el).value });
     s.close(true); toast('פרטי המשתמש עודכנו'); done();
   });
 }
@@ -261,11 +261,11 @@ async function editInvite(i, done) {
     <div class="note-box small">שמירה מבטלת מיד את הקישור והקוד שנשלחו, ושולחת הזמנה חדשה לכתובת המעודכנת.</div>
     ${field('דוא״ל המוזמן', raw(`<input id="ei-e" class="ltr" type="email" value="${esc(i.email)}">`))}
     ${field('שם (לא חובה)', raw(`<input id="ei-n" value="${esc(i.name || '')}">`))}
-    ${field('שותף משויך', raw(`<select id="ei-p">${meta.partners.map(p => `<option value="${p.id}" ${p.id === i.partnerId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`))}
+    ${field('שותף משויך', raw(`<select id="ei-p">${meta.partners.map(p => `<option value="${p.id}" ${p.id === i.partnerId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}<option value="none" ${i.partnerId ? '' : 'selected'}>ללא שיוך — לא שותף</option></select>`))}
     ${field('הרשאה', raw(`<select id="ei-r">${meta.roles.map(r => `<option value="${r.v}" ${r.v === i.role ? 'selected' : ''}>${r.label}</option>`).join('')}</select>`))}
     <button class="btn block good" id="ei-ok">שמירה ושליחה מחדש</button>`);
   bindSubmit(s.el, '#ei-ok', async () => {
-    const o = await api('POST', `/api/invites/${i.id}/edit`, { email: $('#ei-e', s.el).value, name: $('#ei-n', s.el).value, partnerId: Number($('#ei-p', s.el).value), role: $('#ei-r', s.el).value });
+    const o = await api('POST', `/api/invites/${i.id}/edit`, { email: $('#ei-e', s.el).value, name: $('#ei-n', s.el).value, partnerId: $('#ei-p', s.el).value === 'none' ? 'none' : Number($('#ei-p', s.el).value), role: $('#ei-r', s.el).value });
     s.close(true); toast(o.mail === 'sent' || o.view?.mail === 'sent' ? 'ההזמנה עודכנה ונשלחה מחדש' : 'ההזמנה עודכנה'); done();
   });
 }
