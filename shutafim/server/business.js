@@ -26,6 +26,12 @@ export function registerBusiness(app) {
   // לאן נכנס תקבול (גם רשומות מלפני השדרוג)
   const receiptAcc = (x) => x.dest_acc || (x.dest === 'held' ? `held:${x.received_by}` : 'cash');
   const assertFunds = (acc, amount) => { const b = bal(acc); if (b < amount) throw err(409, `אין מספיק כסף ב${srcName(acc)}: יש ${ils(b)}, נדרש ${ils(amount)}`); };
+  // הוצאה ששולמה מכסף העסק: הודעה מפורשת שמדובר בהוצאה (ולא במכירה), ומה לעשות. כסף שהלקוח עוד לא שילם אינו בקופה.
+  const assertExpFunds = (e, src, cat) => {
+    if (src === `pay:${e.paid_by}` || bal(src) >= e.amount) return;
+    const fix = src === 'cash' ? 'אם שילמת מהכיס, בחר בהוצאה ״שותף מכיסו״ — העסק יחזיר לך מהתקבולים. אחרת, רשום קודם כסף שנכנס לקופה.' : 'בחר מקור תשלום אחר להוצאה, למשל ״שותף מכיסו״.';
+    throw err(409, `ההוצאה ״${cat}״ (${ils(e.amount)}) מסומנת כ״שולמה מ${srcName(src)}״, אבל שם יש עכשיו ${ils(bal(src))}. ${e.sale_id ? 'כסף שהלקוח עוד צריך לשלם עדיין לא נמצא בקופה. ' : ''}${fix}`, { kind: 'expense_funds' });
+  };
   const attachment = (v) => (v ? Number(v) || null : null);
   const by = (c) => c.user.id;
   const who = (c) => c.user.name;
@@ -723,7 +729,7 @@ export function registerBusiness(app) {
   }
   function postExpense(c, e, id, memoTail = '') {
     const { cat, src, lines } = expLines(e);
-    if (src !== `pay:${e.paid_by}`) assertFunds(src, e.amount);
+    assertExpFunds(e, src, cat);
     const txn = ledger.post({ kind: 'expense', date: e.date, memo: `${cat}${e.description ? ': ' + e.description : ''}${memoTail}`, refType: 'expense', refId: id, lines, by: by(c) });
     let ch = { inst: null, ct: null };
     if (e.charge_amount) ch = postCharge(c, e, id, cat);
@@ -759,7 +765,7 @@ export function registerBusiness(app) {
     }
     ledger.reverse(old.txn_id, { by: by(c), reason: why });
     const { src, lines, cat } = expLines(e);
-    if (src !== `pay:${e.paid_by}`) assertFunds(src, e.amount);
+    assertExpFunds(e, src, cat);
     const txn = ledger.post({ kind: 'expense', date: e.date, memo: `${cat}${e.description ? ': ' + e.description : ''} (מתוקן)`, refType: 'expense', refId: old.id, lines, by: by(c), reason: why });
     let chargeTxn = old.charge_txn_id, instId = old.charge_inst_id;
     if (chargeChanged) {
