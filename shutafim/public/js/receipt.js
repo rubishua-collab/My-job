@@ -38,7 +38,9 @@ export async function receiptView(main, id) {
   const d = await get(`/api/receipts/${id}/doc`);
   main.innerHTML = h`<div class="row" style="margin-bottom:10px"><a class="btn ghost sm" href="#/customer/${d.customerId}">→ ${d.customer.name}</a><span class="grow"></span></div>
     ${receiptHtml(d)}
-    <div class="row" style="margin-top:12px;gap:8px"><button class="btn grow" id="pdf">הורדת PDF</button><button class="btn sec grow" id="wa">שיתוף בוואטסאפ</button></div>`;
+    <div class="row" style="margin-top:12px;gap:8px"><button class="btn grow" id="pdf">הורדת PDF</button><button class="btn sec grow" id="wa">שיתוף בוואטסאפ</button></div>
+    <div id="internal" style="margin-top:12px"></div>`;
+  import('./routing.js').then(m => m.receiptInternal($('#internal', main), d.receiptId));
   $('#pdf', main).onclick = () => downloadPdf(d);
   $('#wa', main).onclick = () => shareReceipt(d);
 }

@@ -53,7 +53,7 @@ const tile = (k, v, key, sub = '', cls = '') => h`<button class="tile ${cls}" da
 
 // ---------- מסך הבית ----------
 export async function homeView(main) {
-  main.innerHTML = h`<div id="rqc"></div><div id="pb"></div>
+  main.innerHTML = h`<div id="rqc"></div><div id="rtc"></div><div id="pb"></div>
     ${W() ? h`<div class="quick">
       <button data-q="sale"><span>🧾</span>מכירה חדשה</button><button data-q="receipt"><span>💵</span>קבלת תשלום</button>
       <button data-q="invest"><span>📥</span>הוספת השקעה</button><button data-q="expense"><span>📤</span>הוספת הוצאה</button>
@@ -70,6 +70,7 @@ export async function homeView(main) {
     $$('[data-go]', el).forEach(li => li.onclick = () => { location.hash = li.dataset.go; });
   }).catch(() => {});
   homeCards($('#rqc', main));
+  import('./routing.js').then(m => m.routingsCard($('#rtc', main))).catch(() => {});
   periodBar($('#pb', main), reload);
   $$('[data-q]', main).forEach(b => b.onclick = () => ({ sale: () => saleForm({}), receipt: () => receiptForm({ onDone: reload }), invest: () => investmentForm({ onDone: reload }), expense: () => expenseForm({ onDone: reload }), move: () => moveForm({ onDone: reload }), settle: () => { location.hash = '#/settle'; }, close: () => { location.hash = '#/close'; } })[b.dataset.q]());
   financeBoard($('#fin', main)).catch(e => { const el = $('#fin', main); if (el) el.innerHTML = h`<div class="err-box">${e.message}</div>`.s; });
@@ -220,7 +221,7 @@ export async function customerView(main, id) {
       ${c.expenseHistory?.length ? h`<ul class="list exp-list">${c.expenseHistory.map(e => expenseRow(e, { canWrite: W(), onDone: reload, showLink: false }))}</ul>
         <p class="tiny muted">היסטוריית ההוצאות לפי תאריך. ${c.expenseHistory.some(e => !e.sale_id) ? 'הוצאות ללקוח בלי עסקה מסוימת נכללות ברווח הכולל מהלקוח.' : ''} <a href="#/expenses?customer=${c.id}">פתיחה במרכז ההוצאות</a></p>` : h`<p class="muted small">אין הוצאות ללקוח.</p>`}</div>
     <div class="card"><h3>תשלומים וקבלות</h3>${c.receipts.length ? h`<ul class="list">${c.receipts.map(r => h`<li><div class="main"><b class="${r.voided_at ? 'diff-from' : ''}">${dmy(r.date)} · ${ils(r.amount)} · ${r.method}</b>
-      <span class="tiny muted">${r.replaces ? 'מתקן תשלום קודם · ' : ''}${r.docNo ? `קבלה ${r.docNo}${r.docStatus === 'voided' ? ' · בוטלה' : ''} · ` : ''}קיבל: ${r.receivedByName} · ${r.dest === 'held' ? 'הכסף אצל השותף' : 'בקופה'}${r.voided_at ? ` · בוטל: ${r.void_reason}` : ''}${r.allocations.length ? ' · כיסה: ' + r.allocations.map(a => `${dmy(a.due_date)} ${ilsT(a.amount)}`).join(', ') : ''}</span>
+      <span class="tiny muted">${r.replaces ? 'מתקן תשלום קודם · ' : ''}${r.docNo ? `קבלה ${r.docNo}${r.docStatus === 'voided' ? ' · בוטלה' : ''} · ` : ''}קיבל: ${r.receivedByName} · ${r.dest === 'held' ? 'הכסף אצל השותף' : 'בקופה'}${r.voided_at ? ` · בוטל: ${r.void_reason}` : ''}${r.routing && !r.voided_at && r.routing.status !== 'legacy' ? ` · ניתוב: ${r.routing.label}` : ''}${r.allocations.length ? ' · כיסה: ' + r.allocations.map(a => `${dmy(a.due_date)} ${ilsT(a.amount)}`).join(', ') : ''}</span>
       ${r.attachment ? h`<a class="tiny" href="/api/files/${r.attachment}" target="_blank">אסמכתה</a>` : ''}</div>
       ${r.docNo ? h`<a class="btn sec sm" href="#/receipt/${r.id}">הצג קבלה</a>` : ''}
       ${receiptMenu(r, c, { onVoid: () => voidRecord({ table: 'receipts', id: r.id, what: 'תשלום מלקוח', name: `${dmy(r.date)} · ${r.method}${r.docNo ? ` · קבלה ${r.docNo}` : ''}`, amount: r.amount, effects: ['החוב של הלקוח יגדל בסכום הזה', 'הקבלה תסומן כמבוטלת'] }) })}</li>`)}</ul>` : h`<p class="muted small">אין תשלומים.</p>`}</div>`;
@@ -431,6 +432,8 @@ export async function partnersView(main) {
       { icon: '✏️', label: 'שינוי שם השותף', hide: !S.me?.isOwner, fn: () => renamePartner(p) },
       { icon: '📜', label: 'היסטוריית שינויים', hide: !S.me?.isOwner, fn: () => historySheet('partner', p.id, `היסטוריה · ${p.name}`) },
     ], { label: 'פעולות על השותף' })}</h2>
+      <div data-acct="${p.id}"><p class="muted small">טוען את חשבון השותף…</p></div>
+      <details class="more-calc"><summary class="small">פירוט נוסף: מלאי שבידיו, השקעות והיתרה המגיעה לו</summary>
       <div class="calc">
         <div class="line" style="cursor:pointer" data-go="#/activity?view=stock&partner=${p.id}"><span>מלאי שבידיו (${n(p.stockUnits)} יח׳)</span>${ils(p.stockValue)}</div>
         ${line('שילם מכיסו עבור העסק', p.paidForBusiness, 'paid_business:' + p.id)}
@@ -451,6 +454,7 @@ export async function partnersView(main) {
         <div class="line small muted"><span>מתוכה: החזר הוצאות ${ilsT(p.expenseDue)} · רווח להעברה ${ilsT(p.profitDue)}</span></div>
       </div>
       ${p.held ? h`<div class="calc">${line('כספי העסק המוחזקים אצלו', p.held, 'held:' + p.id, 'warn')}</div>` : ''}
+      </details>
       ${wbtn(h`<div class="row">${p.expenseDue > 0 ? h`<button class="btn sm sec" data-pay="reimburse" data-p="${p.id}" data-a="${p.expenseDue}">החזר הוצאה</button>` : ''}
         ${p.capital > 0 ? h`<button class="btn sm sec" data-pay="capital_return" data-p="${p.id}">החזר השקעה</button>` : ''}
         ${p.profitDue > 0 ? h`<button class="btn sm sec" data-pay="withdrawal" data-p="${p.id}" data-a="${p.profitDue}">משיכת רווח</button>` : ''}
@@ -483,6 +487,7 @@ export async function partnersView(main) {
       ], { label: 'פעולות על ההעברה' })}</li>`)}</ul>` : h`<p class="muted small">אין העברות.</p>`}</div>`;
   $$('[data-drill]', main).forEach(b => b.onclick = () => drill(b.dataset.drill));
   $$('[data-go]', main).forEach(b => b.onclick = () => { location.hash = b.dataset.go; });
+  import('./routing.js').then(m => $$('[data-acct]', main).forEach(el => m.partnerAccount(el, el.dataset.acct).catch(e => { el.innerHTML = h`<div class="err-box">${e.message}</div>`.s; })));
   const psum = () => { const t = $$('[data-pct]', main).reduce((a, i) => a + Number(i.value || 0), 0); const el = $('#psum', main); el.textContent = Math.round(t * 100) / 100 + '%'; el.classList.toggle('badsum', Math.abs(t - 100) > 1e-9); };
   $$('[data-pct]', main).forEach(i => i.oninput = psum); psum();
   if (W()) {

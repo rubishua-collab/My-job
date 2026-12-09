@@ -87,6 +87,8 @@ const pu = (await R.api('GET', '/api/users')).find(u => u.role === 'partner');
 await R.api('POST', `/api/users/${pu.id}/secondary`, { on: true });
 
 // ---- השותף: גבייה של 4,000 → "שלח לרובי לאישור" ----
+// מצב הגבייה באישור מנהל (ברירת המחדל החדשה: גבייה נרשמת מיד והניתוב ממתין לאישור)
+await R.api('POST', '/api/routing/settings', { receiptsDirect: false });
 await B.page.goto(base + '/#/customer/' + maor);
 await B.page.waitForSelector('#nr');
 await B.page.click('#nr');

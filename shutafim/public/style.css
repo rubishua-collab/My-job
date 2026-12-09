@@ -276,3 +276,21 @@ input.otp { unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
 .warn-card { border: 2px solid #a855f7; }
 .choice .opt.off { opacity: .55; }
 #wa-text { overflow-wrap: anywhere; }
+
+/* ניתוב כספים וחשבון שותף */
+.route-ed { background: #fbfaf6; border: 1px dashed var(--line); margin: 10px 0; }
+.rt-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
+.rt-sum > div { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; display: flex; flex-direction: column; min-width: 0; }
+.rt-sum span { font-size: .72rem; color: var(--muted); } .rt-sum b { font-size: .98rem; white-space: nowrap; }
+.r-line { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.r-line input[inputmode] { text-align: left; }
+.route-card.attn { border-inline-start: 4px solid var(--accent); }
+.route-card h3, .rt-item .row { display: flex; align-items: center; gap: 8px; }
+.acct-h { font-weight: 800; font-size: 1.02rem; padding: 8px 10px; border-top: 2px solid var(--brand); border-bottom: 2px solid var(--brand); margin: 6px 0; }
+.acct .line.click { cursor: pointer; } .acct .line.click:active { background: var(--brand-soft); }
+.acct .line.click span:first-child::after { content: ' ›'; color: var(--muted); }
+.acct .line.warn { color: var(--accent); }
+.more-calc { margin: 6px 0; } .more-calc > summary { cursor: pointer; padding: 6px 0; color: var(--muted); }
+.it-card { cursor: pointer; }
+.ord { padding-inline-start: 20px; margin: 6px 0; } .ord li { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
+.card.internal { border-inline-start: 4px solid var(--brand); }

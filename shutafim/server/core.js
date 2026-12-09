@@ -75,7 +75,9 @@ export function makeCore({ db, publicDir }) {
       const { user } = ctx;
       need(spec.owner ? isOwner(user) : canWrite(user), spec.owner ? 'הפעולה הזו שמורה למנהל הראשי' : 'יש לך הרשאת צפייה בלבד. המנהל הראשי יכול להפוך אותך לאדמין משני.');
       // שותף (אדמין משני בפיקוח): שום שינוי לא נכנס לחשבון לפני אישור המנהל הראשי — נשמרת בקשה
-      if (!isOwner(user) && !ctx.approval) {
+      // direct: פעולה שהשותף מבצע מיד (למשל קבלת תשלום אמיתית או הצעת ניתוב שממתינה לאישור במנגנון משלה)
+      const direct = typeof spec.direct === 'function' ? spec.direct(ctx) : !!spec.direct;
+      if (!isOwner(user) && !ctx.approval && !direct) {
         if (!hooks.submit) throw err(403, 'שינויים של השותף דורשים אישור של המנהל הראשי');
         return hooks.submit(ctx, handler);
       }

@@ -80,6 +80,8 @@ async function route() {
       case 'users': return await usersView(main);
       case 'bin': return await binView(main, q);
       case 'receipt': return await receiptView(main, parts[1]);
+      case 'routings': return await (await import('./routing.js')).routingsView(main, q);
+      case 'routing': return await (await import('./routing.js')).routingView(main, parts[1]);
       case 'drill': await homeView(main); return drill(parts[1]);
       default: await homeView(main); refreshUnseen();
     }

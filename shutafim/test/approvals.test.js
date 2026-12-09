@@ -159,6 +159,8 @@ test('הוצאה לעסקה: שליח 75 ₪ → רווח 5,225; עריכה ל־
 });
 
 test('ב. השותף מדווח 4,000 ממאור: עד האישור החוב 12,000; אחרי אישור — קבלה אחת ותשלום אחד; דחייה שומרת את החוב והסיבה', async () => {
+  // מצב ״קבלות של שותף ממתינות לאישור״ (ההגדרה הישנה, עדיין זמינה). ברירת המחדל החדשה — נרשמות מיד (routing.test.js)
+  await owner.ok('POST', '/api/routing/settings', { receiptsDirect: false });
   const sub = await partner.ok('POST', '/api/receipts', { customerId: maor, date: today, time: '12:00', amount: 4000, method: 'העברה בנקאית', receivedBy: P['שותף ב׳'], dest: 'held' }, { 'Idempotency-Key': 'p-pay-1' });
   assert.equal(sub.pending, true);
   // שליחה חוזרת של אותה בקשה לא יוצרת בקשה שנייה

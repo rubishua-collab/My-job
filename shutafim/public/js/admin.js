@@ -217,6 +217,7 @@ export async function settingsView(main, reloadMe) {
     <div class="card"><h3>🔔 חיבור האייפון שלי</h3><p class="small muted">${O() ? 'כל בקשה חדשה, שינוי או משיכה של בקשה, כניסה ממכשיר חדש, ניסיונות כניסה חריגים ושינויי הרשאות שולחים התראה לאייפון הזה. במסך הנעילה מופיע נוסח כללי בלבד; הפרטים נפתחים אחרי כניסה. רק המנהל הראשי משנה את המכשיר שמקבל התראות מנהל.' : 'תקבל התראה כשבקשה שלך אושרה, נדחתה או הוחזרה לתיקון.'}</p><div id="push"></div></div>
     ${O() ? h`
       <div class="card"><h3>משתמשים והזמנות</h3><p class="small muted">הזמנת משתמשים בוואטסאפ או בדוא״ל, מעקב מסירה, הרשאות וחסימה — במסך אחד.</p><a class="btn sm" href="#/users">למסך ניהול משתמשים והזמנות</a></div>
+      <div class="card" id="rset"><p class="small muted">טוען…</p></div>
       <div class="card" id="vpol"><h3>שיטת האימות של מוזמנים</h3><p class="small muted">טוען…</p></div>
       <div class="card"><h3>גיבויים</h3><div id="bk"></div></div>` : ''}
     <div class="card"><h3>האבטחה שלי</h3>
@@ -247,6 +248,7 @@ export async function settingsView(main, reloadMe) {
     async () => { await reloadMe(true); toast('כתובת הדוא״ל עודכנה ואומתה. שאר החיבורים נותקו.'); settingsView(main, reloadMe); });
   connectPhoneUI($('#push', main));
   if (!O()) return;
+  import('./routing.js').then(m => m.routingSettings($('#rset', main))).catch(e => { $('#rset', main).innerHTML = h`<div class="err-box small">${e.message}</div>`.s; });
   // שיטת אימות מועדפת (ברירת מחדל: וואטסאפ עם מעבר אוטומטי למייל)
   const pol = async () => {
     const box = $('#vpol', main); if (!box) return;

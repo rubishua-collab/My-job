@@ -146,14 +146,20 @@ export async function receiptForm({ customerId, onDone } = {}) {
     ${field('שעה', raw(`<input id="tm" type="time" value="${now}">`))}${field('אמצעי תשלום', methodSel('mt'))}
     ${field('מי קיבל את הכסף מהלקוח', collectorSel('rb', myPid()))}${field('איפה הכסף עכשיו', whereSel('ds'))}</div>
     <div class="hint" id="ptype"></div>
+    <div id="route"></div>
     <h3>איזה חוב התשלום מכסה</h3>
     <div class="seg wide" id="am2" style="margin:8px 0"><button class="on" data-v="auto">אוטומטי — מהמוקדם למאוחר</button><button data-v="manual">בחירה ידנית</button></div>
     <div id="inst"></div>
     <div id="exps"></div>
     ${fileField('att')}
     ${field('הערה', raw('<input id="nt">'))}
-    <button class="btn block" id="sv">שמירה והפקת קבלה</button>`);
-  const R = s.el; let alloc = 'auto', open = [], cu = null;
+    <button class="btn block" id="sv" ${S.settings?.receiptsDirect !== false ? raw('data-direct="1"') : ''}>שמירה והפקת קבלה</button>`);
+  const R = s.el; let alloc = 'auto', open = [], cu = null, ed = null;
+  // ניתוב הכסף: איפה הכסף עכשיו ולאן הוא מיועד
+  const srcNow = () => { const d = v(R, 'ds'), col = v(R, 'rb') || ''; if (d !== 'with') return d; return col.startsWith('p:') ? `held:${col.slice(2)}` : `hold:${col.slice(2)}`; };
+  import('./routing.js').then(async m => { ed = await m.routingEditor($('#route', R), { getAmount: () => toAg(v(R, 'am')), getSrc: srcNow }); }).catch(e => { $('#route', R).innerHTML = h`<div class="err-box small">${e.message}</div>`.s; });
+  let rt = null; const reroute = () => { clearTimeout(rt); rt = setTimeout(() => ed?.refresh(), 400); };
+  $('#rb', R).addEventListener('change', reroute); $('#ds', R).addEventListener('change', reroute);
   const load = async () => {
     const id = v(R, 'cu'); if (!id) return;
     cu = await get('/api/customers/' + id);
@@ -163,7 +169,7 @@ export async function receiptForm({ customerId, onDone } = {}) {
   };
   // תשלום מלא / חלקי — לפי היתרה הפתוחה של הלקוח
   const ptype = () => { const tot = open.reduce((a, i) => a + i.open, 0), a = toAg(v(R, 'am')); $('#ptype', R).textContent = !a ? '' : a > tot ? `הסכום גדול מהחוב (${ilsT(tot)})` : a === tot ? `תשלום מלא — החוב ייסגר` : `תשלום חלקי — יישאר חוב של ${ilsT(tot - a)}`; };
-  $('#am', R).oninput = () => ptype();
+  $('#am', R).oninput = () => { ptype(); reroute(); };
   const drawInst = () => {
     $('#inst', R).innerHTML = h`<table class="t"><thead><tr><th>עסקה</th><th>מועד</th><th>יתרה</th><th>${alloc === 'manual' ? 'סכום לכיסוי' : 'מצב'}</th></tr></thead><tbody>
       ${open.map(i => h`<tr><td class="small">${dmy(i.saleDate)} · ${i.qty} יח׳</td><td>${dmy(i.due_date)}</td><td>${ils(i.open)}</td>
@@ -184,9 +190,12 @@ export async function receiptForm({ customerId, onDone } = {}) {
   load();
   bindSubmit(R, '#sv', async (key) => {
     const allocations = alloc === 'manual' ? $$('[data-inst]', R).filter(i => toAg(i.value) > 0).map(i => ({ installmentId: i.dataset.inst, amount: i.value })) : undefined;
+    if (ed) ed.check();
     const attachment = await uploadFrom(R, 'att');
-    const out = await api('POST', '/api/receipts', { customerId: v(R, 'cu'), amount: v(R, 'am'), date: v(R, 'dt'), time: v(R, 'tm') || null, method: v(R, 'mt'), collector: v(R, 'rb'), destAcc: v(R, 'ds'), allocations, note: v(R, 'nt'), attachment }, { idem: key });
+    const routing = ed ? { lines: ed.lines() } : undefined;
+    const out = await api('POST', '/api/receipts', { customerId: v(R, 'cu'), amount: v(R, 'am'), date: v(R, 'dt'), time: v(R, 'tm') || null, method: v(R, 'mt'), collector: v(R, 'rb'), destAcc: v(R, 'ds'), allocations, note: v(R, 'nt'), attachment, routing }, { idem: key });
     s.close(true); onDone && onDone();
+    if (out.routing) toast(out.routing.status === 'approved' ? 'התשלום נרשם והניתוב בוצע' : `התשלום נרשם · הניתוב נשלח לאישור ${S.me.ownerName || 'המנהל'}`);
     if (out.doc) { const { receiptDone } = await import('./receipt.js'); receiptDone(out.doc); } else toast('התשלום נרשם');
   });
 }

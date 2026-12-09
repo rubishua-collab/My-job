@@ -13,6 +13,7 @@ export function openDb(file) {
   snapshotBefore(db, file, 'cycles', 'pre-capital-payback');
   snapshotBefore(db, file, 'invite_links', 'pre-invite-repair');
   snapshotBeforeCol(db, file, 'invites', 'verified_channel', 'pre-whatsapp-invites');
+  snapshotBefore(db, file, 'routings', 'pre-money-routing');
   db.exec(SCHEMA);
   migrate(db);
   return db;
@@ -177,7 +178,61 @@ CREATE TRIGGER IF NOT EXISTS settlements_no_edit BEFORE UPDATE OF at, date, amou
   addCol(db, 'invite_codes', 'channel', 'TEXT');
   addCol(db, 'invite_codes', 'dest', 'TEXT');
   db.exec("UPDATE invite_codes SET channel='email' WHERE channel IS NULL");
+  // ניתוב כספים: כל תקבול מלקוח מתחלק למטרות (החזר מלאי, הוצאות, השקעה, רווח, הפקדה). שותף מציע — המנהל הראשי מאשר.
+  addCol(db, 'payouts', 'category', 'TEXT');
+  addCol(db, 'payouts', 'routing_line_id', 'INTEGER');
+  addCol(db, 'money_moves', 'routing_line_id', 'INTEGER');
+  db.exec(ROUTING_SCHEMA);
+  // תקבולים שנרשמו לפני השדרוג נחשבים כמטופלים (לא ״ממתינים לניתוב״)
+  if (!db.prepare("SELECT 1 FROM kv WHERE k='routing_since'").get()) db.prepare("INSERT INTO kv(k,v) VALUES('routing_since',?)").run(JSON.stringify(Date.now()));
 }
+
+const ROUTING_SCHEMA = `
+CREATE TABLE IF NOT EXISTS routings(id INTEGER PRIMARY KEY, receipt_id INTEGER REFERENCES receipts(id), kind TEXT NOT NULL DEFAULT 'route' CHECK(kind IN ('route','transfer')),
+  line_id INTEGER, src_acc TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0),
+  status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','cancelled','reversed')),
+  proposed_by INTEGER NOT NULL, proposed_name TEXT, proposed_at INTEGER NOT NULL, note TEXT,
+  decided_by INTEGER, decided_name TEXT, decided_at INTEGER, reason TEXT, decision_note TEXT, original TEXT, before_snap TEXT, after_snap TEXT,
+  reversed_by INTEGER, reversed_at INTEGER, reverse_reason TEXT, idem TEXT UNIQUE, version INTEGER NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS routings_receipt ON routings(receipt_id, status);
+CREATE INDEX IF NOT EXISTS routings_status ON routings(status);
+CREATE TABLE IF NOT EXISTS routing_lines(id INTEGER PRIMARY KEY, routing_id INTEGER NOT NULL REFERENCES routings(id),
+  purpose TEXT NOT NULL CHECK(purpose IN ('stock','expense','capital','profit','cash','bank')), partner_id INTEGER, category TEXT,
+  amount INTEGER NOT NULL CHECK(amount>0), done_now INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'proposed' CHECK(state IN ('proposed','done','awaiting','transferred','void')),
+  payout_id INTEGER UNIQUE, move_id INTEGER UNIQUE, done_at INTEGER);
+CREATE INDEX IF NOT EXISTS routing_lines_r ON routing_lines(routing_id);
+-- נאכף במסד: בקשה חדשה תמיד ממתינה; רק המנהל הראשי מאשר, דוחה או מבטל; החלטה סופית לא חוזרת אחורה; לא מוחקים
+CREATE TRIGGER IF NOT EXISTS routings_insert_pending BEFORE INSERT ON routings WHEN NEW.status<>'pending' BEGIN SELECT RAISE(ABORT, 'ניתוב חדש נשמר תמיד כממתין לאישור'); END;
+CREATE TRIGGER IF NOT EXISTS routings_owner_decides BEFORE UPDATE OF status ON routings
+  WHEN NEW.status IN ('approved','rejected') AND NEW.status<>OLD.status AND NOT EXISTS (SELECT 1 FROM users WHERE id=NEW.decided_by AND role='owner')
+  BEGIN SELECT RAISE(ABORT, 'רק המנהל הראשי מאשר או דוחה ניתוב כספים'); END;
+CREATE TRIGGER IF NOT EXISTS routings_owner_reverses BEFORE UPDATE OF status ON routings
+  WHEN NEW.status='reversed' AND OLD.status<>'reversed' AND NOT EXISTS (SELECT 1 FROM users WHERE id=NEW.reversed_by AND role='owner')
+  BEGIN SELECT RAISE(ABORT, 'רק המנהל הראשי מבטל ניתוב שאושר'); END;
+CREATE TRIGGER IF NOT EXISTS routings_final BEFORE UPDATE OF status ON routings
+  WHEN NEW.status<>OLD.status AND (OLD.status IN ('rejected','cancelled','reversed') OR (OLD.status='approved' AND NEW.status<>'reversed') OR (OLD.status='pending' AND NEW.status='reversed'))
+  BEGIN SELECT RAISE(ABORT, 'החלטה על ניתוב היא סופית. לתיקון יש לבצע תנועת תיקון מתועדת.'); END;
+CREATE TRIGGER IF NOT EXISTS routings_locked BEFORE UPDATE OF receipt_id, src_acc, proposed_by, proposed_at, kind ON routings BEGIN SELECT RAISE(ABORT, 'פרטי ניתוב נעולים'); END;
+CREATE TRIGGER IF NOT EXISTS routings_no_delete BEFORE DELETE ON routings BEGIN SELECT RAISE(ABORT, 'ניתוב לא נמחק'); END;
+CREATE TRIGGER IF NOT EXISTS routing_lines_no_delete BEFORE DELETE ON routing_lines BEGIN SELECT RAISE(ABORT, 'שורת ניתוב לא נמחקת'); END;
+CREATE TRIGGER IF NOT EXISTS routing_lines_insert BEFORE INSERT ON routing_lines
+  WHEN NEW.state<>'proposed' OR (SELECT status FROM routings WHERE id=NEW.routing_id)<>'pending'
+  BEGIN SELECT RAISE(ABORT, 'שורת ניתוב נוספת רק לבקשה ממתינה'); END;
+-- אי אפשר לנתב יותר מהסכום שהתקבל בקבלה
+CREATE TRIGGER IF NOT EXISTS routing_lines_cap BEFORE INSERT ON routing_lines
+  WHEN (SELECT kind FROM routings WHERE id=NEW.routing_id)='route' AND (SELECT receipt_id FROM routings WHERE id=NEW.routing_id) IS NOT NULL
+   AND (SELECT COALESCE(SUM(l.amount),0) FROM routing_lines l JOIN routings g ON g.id=l.routing_id
+        WHERE g.receipt_id=(SELECT receipt_id FROM routings WHERE id=NEW.routing_id) AND g.kind='route' AND g.status IN ('pending','approved') AND l.state<>'void') + NEW.amount
+       > (SELECT amount FROM receipts WHERE id=(SELECT receipt_id FROM routings WHERE id=NEW.routing_id))
+  BEGIN SELECT RAISE(ABORT, 'אי אפשר לנתב יותר מהסכום שהתקבל'); END;
+-- ביצוע בפועל רק אחרי אישור המנהל הראשי
+CREATE TRIGGER IF NOT EXISTS routing_lines_exec BEFORE UPDATE OF state ON routing_lines
+  WHEN NEW.state IN ('done','awaiting','transferred') AND NEW.state<>OLD.state AND (SELECT status FROM routings WHERE id=NEW.routing_id)<>'approved'
+   AND NOT (NEW.state='transferred' AND OLD.state='awaiting')
+  BEGIN SELECT RAISE(ABORT, 'שורת ניתוב מבוצעת רק אחרי אישור המנהל הראשי'); END;
+CREATE TRIGGER IF NOT EXISTS routing_lines_amount BEFORE UPDATE OF amount, purpose, partner_id, category, routing_id ON routing_lines BEGIN SELECT RAISE(ABORT, 'שורת ניתוב נעולה. לשינוי נוצרת שורה חדשה.'); END;
+`;
 
 // הרצת פעולה בטרנזקציה אחת: או שהכול נשמר, או ששום דבר לא נשמר
 export function tx(db, fn) {
