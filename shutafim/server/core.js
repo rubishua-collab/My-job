@@ -97,7 +97,7 @@ export function makeCore({ db, publicDir }) {
 
   function needReauth(ctx) {
     const s = ctx.session;
-    if (!s || Date.now() - (s.reauth_at || 0) > REAUTH_WINDOW) throw err(403, 'נדרש אימות חוזר: הזן את הקוד מאפליקציית האימות', { reauth: true });
+    if (!s || Date.now() - (s.reauth_at || 0) > REAUTH_WINDOW) throw err(403, 'נדרש אימות חוזר: נשלח אליך קוד בדוא״ל', { reauth: true });
   }
 
   function auditPlain(ctx, action, extra = {}) {
@@ -163,7 +163,7 @@ export function makeCore({ db, publicDir }) {
       const ctx = { req, res, ip, ua, params, q: url.searchParams, session: sess?.s || null, user: sess?.u || null, secure: secure(req) };
       if (!route.opts.public) {
         if (!ctx.user) throw err(401, 'יש להתחבר');
-        if (ctx.session.stage !== 'full' && !route.opts.enroll) throw err(401, 'יש להשלים הגדרת אימות דו-שלבי', { enroll: true });
+        if (ctx.session.stage !== 'full') throw err(401, 'יש להתחבר');
       }
       ctx.body = req.method === 'GET' ? {} : await readBody(req, route.opts.limit || 256 * 1024);
       const key = req.headers['idempotency-key'];

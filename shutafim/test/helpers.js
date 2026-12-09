@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { totpNow } from '../server/util.js';
 
 export async function startServer() {
   process.env.PUSH_ALLOW_ANY = '1';
@@ -36,11 +35,26 @@ export function client(base, { ip } = {}) {
   };
 }
 
-export const secretOf = (s) => s.replace(/\s/g, '');
-let step = 0;
-// קוד אימות עתידי (חלון +30 שניות) כדי שכניסות רצופות בבדיקה לא ייחסמו כ"קוד שכבר שומש"
-export const code = (secret, ahead = 0) => totpNow(secret, Date.now() + ahead * 30000);
-export const nextCode = (secret) => { step = (step + 1) % 2; return totpNow(secret, Date.now() + 30000); };
+// כניסה כמו בדפדפן: שם משתמש + סיסמה → הקוד מהדוא״ל שהגיע לתיבת הבדיקה → חיבור
+export async function codeLogin(S, c, login, password, headers) {
+  const n = S.mail.inbox.length;
+  const r = await c.ok('POST', '/api/auth/login', { login, password }, headers);
+  const m = S.mail.inbox.slice(n).reverse().find(x => x.subject === 'קוד האימות שלך – חשבון שותפים');
+  if (!m) throw new Error('קוד הכניסה לא הגיע לתיבת הבדיקה');
+  return c.ok('POST', '/api/auth/login/verify', { challenge: r.challenge, code: S.mail.codeOf(m) }, headers);
+}
+// הקמה ראשונית ואז כניסה עם קוד בדוא״ל
+export async function setupOwner(S, c, body) {
+  await c.ok('POST', '/api/setup', body);
+  return codeLogin(S, c, body.email, body.password);
+}
+// אימות חוזר לפני פעולה רגישה: קוד לדוא״ל של המשתמש המחובר
+export async function reauthBy(S, c) {
+  const n = S.mail.inbox.length;
+  const r = await c.ok('POST', '/api/auth/reauth/send', {});
+  const m = S.mail.inbox.slice(n).reverse().find(x => x.subject === 'קוד האימות שלך – חשבון שותפים');
+  return c.ok('POST', '/api/auth/reauth', { challenge: r.challenge, code: S.mail.codeOf(m) });
+}
 
 // מכשיר Push מדומה: מפתחות ECDH אמיתיים, ושרת שמקבל את ההתראות ומפענח אותן (RFC 8291)
 export async function fakePushDevice() {
@@ -99,7 +113,7 @@ export async function fakeMailbox() {
     url: `http://localhost:${srv.address().port}`, inbox, events, close: () => srv.close(),
     fail: (status, body) => { failNext = { status, body }; },
     last: (to) => [...inbox].reverse().find(m => !to || m.to === to.toLowerCase()),
-    codeOf: (m) => /קוד האימות שלך: (\d{6})/.exec(m.text)[1],
+    codeOf: (m) => /קוד האימות שלך(?: הוא)?:\s*(\d{6})/.exec(m.text)[1],
     tokenOf: (m) => /#\/join\/([A-Za-z0-9_-]+)/.exec(m.text)[1],
   };
 }

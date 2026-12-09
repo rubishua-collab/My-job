@@ -7,9 +7,23 @@ export function openDb(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;');
+  snapshotBeforeEmailAuth(db, file);
   db.exec(SCHEMA);
   migrate(db);
   return db;
+}
+
+// גיבוי מלא של המסד לפני המעבר לאימות בדוא״ל (פעם אחת): <תיקיית הנתונים>/rollback/pre-email-auth-<זמן>.sqlite
+// מאפשר חזרה לגרסה הקודמת: עוצרים את השירות, מחזירים את הקובץ במקום shutafim.sqlite ופורסים את הגרסה הקודמת.
+function snapshotBeforeEmailAuth(db, file) {
+  const has = (t) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
+  if (!has('users') || has('email_codes')) return; // מסד חדש, או שהמעבר כבר בוצע
+  const dir = path.join(path.dirname(file), 'rollback');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const out = path.join(dir, `pre-email-auth-${new Date().toISOString().replace(/[:.]/g, '-')}.sqlite`);
+  db.exec(`VACUUM INTO '${out.replace(/'/g, "''")}'`);
+  fs.chmodSync(out, 0o600);
+  console.log('גיבוי לפני המעבר לאימות בדוא״ל נשמר:', out);
 }
 
 // הוספת עמודות לטבלאות קיימות (מסד שנוצר לפני השדרוג) — בלי לגעת בנתונים
@@ -31,6 +45,11 @@ function migrate(db) {
   // הזמנות בדוא״ל עם קוד: תפקיד, תוקף הקוד, מכסת שליחות ומעקב מסירה מול ספק הדיוור
   for (const [c, d] of [['role', 'TEXT'], ['code_expires', 'INTEGER'], ['sends', 'TEXT'], ['mail_status', 'TEXT'], ['mail_id', 'TEXT'], ['mail_error', 'TEXT'], ['mail_note', 'TEXT'], ['mail_at', 'INTEGER'], ['mail_checked', 'INTEGER']]) addCol(db, 'invites', c, d);
   db.exec('UPDATE invites SET manual_code=NULL WHERE manual_code IS NOT NULL');
+  // אימות בדוא״ל: כתובת מאומתת לכל משתמש. מפתחות אפליקציה שלא הושלמה הגדרתם (כולל מפתח שנחשף) — נמחקים,
+  // וחיבורים שעוד לא השלימו את ההגדרה הישנה מנותקים. אפליקציה פעילה נמחקת אוטומטית בכניסה הראשונה עם קוד מהדוא״ל.
+  addCol(db, 'users', 'email_verified_at', 'INTEGER');
+  db.exec("UPDATE users SET totp_secret=NULL, totp_step=0 WHERE totp_on=0 AND totp_secret IS NOT NULL");
+  db.exec("DELETE FROM sessions WHERE stage<>'full'");
   addCol(db, 'users', 'username', 'TEXT');
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_username ON users(username) WHERE username IS NOT NULL");
   addCol(db, 'sessions', 'active_at', 'INTEGER');
@@ -98,6 +117,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_owner ON users(role) WHERE role='owner';
 
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), stage TEXT NOT NULL DEFAULT 'full',
   created_at INTEGER, last_at INTEGER, reauth_at INTEGER DEFAULT 0, ua TEXT, ip TEXT);
+
+CREATE TABLE IF NOT EXISTS email_codes(id INTEGER PRIMARY KEY, user_id INTEGER, purpose TEXT NOT NULL, challenge_hash TEXT UNIQUE NOT NULL,
+  code_hash TEXT, code2_hash TEXT, sent_to TEXT, sent_to2 TEXT, data TEXT, session_id TEXT, created_at INTEGER, code_at INTEGER, expires_at INTEGER,
+  tries INTEGER NOT NULL DEFAULT 0, used_at INTEGER, ip TEXT, mail_status TEXT, mail_id TEXT, mail_error TEXT);
+CREATE INDEX IF NOT EXISTS email_codes_user ON email_codes(user_id, purpose);
+CREATE TABLE IF NOT EXISTS code_sends(user_id INTEGER, ip TEXT, at INTEGER);
+CREATE INDEX IF NOT EXISTS code_sends_at ON code_sends(at);
 
 CREATE TABLE IF NOT EXISTS invites(id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, contact_type TEXT NOT NULL, contact TEXT NOT NULL,
   name TEXT, partner_id INTEGER REFERENCES partners(id), created_by INTEGER, created_at INTEGER, expires_at INTEGER,

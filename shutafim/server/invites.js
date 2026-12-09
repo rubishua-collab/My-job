@@ -6,7 +6,7 @@ import { err, rid, sha256, hashPassword, strongPassword, clean } from './util.js
 import { tx } from './db.js';
 import { sendInviteMail, mailStatus, mailConfigured } from './delivery.js';
 
-export const INVITE_HOURS = 48, CODE_MINUTES = 10, CODE_TRIES = 5, RESEND_COOLDOWN = 60e3, SENDS_PER_HOUR = 5, IP_SENDS_PER_HOUR = 10;
+export const INVITE_HOURS = 48, CODE_MINUTES = 5, CODE_TRIES = 5, RESEND_COOLDOWN = 30e3, SENDS_PER_HOUR = 5, IP_SENDS_PER_HOUR = 10;
 export const ROLES = { viewer: 'צפייה בלבד', secondary: 'אדמין משני בפיקוח' };
 const MAIL = {
   not_configured: 'לא נשלח — שירות הדיוור לא מוגדר', failed: 'השליחה נכשלה', sent: 'התקבל אצל ספק הדיוור · ממתין לאישור מסירה',
@@ -199,16 +199,17 @@ export function registerInvites(app) {
       if (claimed !== 1) throw err(404, GENERIC);
       if (db.prepare('SELECT 1 FROM users WHERE username=? OR login=?').get(uname, uname)) throw err(409, 'שם המשתמש תפוס. בחר שם אחר');
       if (db.prepare('SELECT 1 FROM users WHERE login=? OR partner_id=?').get(i.contact, i.partner_id)) throw err(404, GENERIC);
-      const uid = Number(db.prepare('INSERT INTO users(name,email,login,role,partner_id,secondary_admin,pw,created_at,username) VALUES(?,?,?,?,?,?,?,?,?)')
-        .run(name, i.contact, i.contact, 'partner', i.partner_id, i.role === 'secondary' ? 1 : 0, hashPassword(ctx.body.password), now, uname).lastInsertRowid);
+      // הדוא״ל אומת בקוד שנשלח אליו — הכתובת נשמרת כמאומתת
+      const uid = Number(db.prepare('INSERT INTO users(name,email,login,role,partner_id,secondary_admin,pw,created_at,username,email_verified_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        .run(name, i.contact, i.contact, 'partner', i.partner_id, i.role === 'secondary' ? 1 : 0, hashPassword(ctx.body.password), now, uname, now).lastInsertRowid);
       db.prepare('UPDATE invites SET used_by=? WHERE id=?').run(uid, i.id);
       db.prepare('UPDATE partners SET name=? WHERE id=?').run(name, i.partner_id);
       return db.prepare('SELECT * FROM users WHERE id=?').get(uid);
     });
     auditPlain({ ...ctx, user }, 'הפעלת חשבון מהזמנה (הדוא״ל אומת בקוד)', { entity: 'user', id: user.id, after: { email: i.contact, username: uname, role: ROLES[i.role] || ROLES.viewer } });
     notifyOwner({ short: 'משתמש חדש הפעיל חשבון', detail: `${user.name} אימת את הדוא״ל שהוזמן והפעיל את החשבון. תפקיד: ${ROLES[i.role] || ROLES.viewer}.`, kind: 'invite', link: '#/users' });
-    newSession(ctx, user, 'enroll');
-    return { ok: true, me: meOf(user, { stage: 'enroll' }) };
+    newSession(ctx, user, 'full');
+    return { ok: true, me: meOf(user, { stage: 'full' }) };
   }, { public: true });
 
   // נתיבי המנגנון הקודם (אימות פרטי קשר שהמוזמן מקליד) — סגורים

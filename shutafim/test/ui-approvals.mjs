@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { totpNow, todayIL } from '../server/util.js';
+import { todayIL } from '../server/util.js';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const shots = process.argv[2] || path.join(os.tmpdir(), 'shutafim-shots-approvals');
@@ -45,8 +45,7 @@ const ok = (c, msg) => { if (!c) throw new Error('נכשל: ' + msg); console.lo
 const R = await phone('rubi');
 await R.page.goto(base + '/');
 await R.api('POST', '/api/setup', { setupCode: 'ui-setup-code', name: 'רובי', email: 'rubi@example.com', phone: '0501111111', password: 'StrongPass123', partnerName: 'שותף ב׳', productName: 'מארז', plannedPrice: 160 });
-const ot = await R.api('POST', '/api/auth/totp/start'); const oSecret = ot.secret.replace(/\s/g, '');
-await R.api('POST', '/api/auth/totp/confirm', { code: totpNow(oSecret) });
+{ const l = await R.api('POST', '/api/auth/login', { login: 'rubi@example.com', password: 'StrongPass123' }); await R.api('POST', '/api/auth/login/verify', { challenge: l.challenge, code: mail.codeOf(mail.last('rubi@example.com')) }); }
 const me = await R.api('GET', '/api/me'); const P = Object.fromEntries(me.partners.map(p => [p.name, p.id]));
 const locs = await R.api('GET', '/api/locations'); const L = Object.fromEntries(locs.map(l => [l.partnerId, l.id]));
 const prod = (await R.api('GET', '/api/products'))[0].id;
@@ -83,10 +82,8 @@ await R.api('POST', '/api/invites', { partnerId: P['שותף ב׳'], email: 'par
 const B = await phone('partner');
 const pm = mail.last('partner@example.com');
 await B.api('POST', `/api/join/${mail.tokenOf(pm)}/complete`, { code: mail.codeOf(pm), password: 'PartnerPass99', name: 'שותף ב׳', username: 'partner.b' });
-const pt = await B.api('POST', '/api/auth/totp/start'); const pSecret = pt.secret.replace(/\s/g, '');
-await B.api('POST', '/api/auth/totp/confirm', { code: totpNow(pSecret) });
 const pu = (await R.api('GET', '/api/users')).find(u => u.role === 'partner');
-await R.api('POST', '/api/auth/reauth', { code: totpNow(oSecret) });
+{ const ra = await R.api('POST', '/api/auth/reauth/send', {}); await R.api('POST', '/api/auth/reauth', { challenge: ra.challenge, code: mail.codeOf(mail.last('rubi@example.com')) }); }
 await R.api('POST', `/api/users/${pu.id}/secondary`, { on: true });
 
 // ---- השותף: גבייה של 4,000 → "שלח לרובי לאישור" ----

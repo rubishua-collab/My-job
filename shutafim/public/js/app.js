@@ -1,6 +1,6 @@
 // מעטפת האפליקציה: טעינת המשתמש, ניתוב לפי כתובת, כותרת וניווט תחתון.
 import { api, get, h, $, S, toast } from './core.js';
-import { loginView, setupView, joinView, enrollView, resetView } from './auth.js';
+import { loginView, setupView, joinView, resetView } from './auth.js';
 import { requestsView, requestView, onlineView, usersView } from './requests.js';
 import { receiptView } from './receipt.js';
 import { homeView, customersView, customerView, stockView, partnersView, expensesView, drill, purchaseView, suppliersView, supplierView } from './views.js';
@@ -42,7 +42,6 @@ async function route() {
   if (parts[0] === 'reset') { app.innerHTML = '<div id="main"></div>'; return resetView($('#main'), parts[1]); }
   if (parts[0] === 'join') { app.innerHTML = '<div id="main"></div>'; return joinView($('#main'), parts[1], reload); }
   if (!S.me) { if (!/^#\/login/.test(hash)) sessionStorage.setItem('after-login', hash); app.innerHTML = '<div id="main"></div>'; return loginView($('#main'), reload); }
-  if (S.me.stage === 'enroll') { app.innerHTML = '<div id="main"></div>'; return enrollView($('#main'), reload); }
   if (!$('nav.tabs')) shell();
   const main = $('#main');
   document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', hash.startsWith(a.dataset.tab) || (a.dataset.tab === '#/customers' && hash.startsWith('#/customer')) || (a.dataset.tab === '#/stock' && /^#\/(purchase|supplier)/.test(hash)) || (a.dataset.tab === '#/more' && /^#\/(expenses|closing|close|events|settings|audit|activity|requests|online|users)/.test(hash)) || (a.dataset.tab === '#/customers' && hash.startsWith('#/receipt'))));

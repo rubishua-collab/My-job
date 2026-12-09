@@ -1,48 +1,4 @@
-// שליחת קוד אימות לפרטי הקשר שבהזמנה.
-// דוא״ל: Resend (RESEND_API_KEY, MAIL_FROM). SMS: Twilio (TWILIO_SID, TWILIO_TOKEN, TWILIO_FROM).
-// כשלא הוגדר שירות שליחה: הקוד מוצג רק למנהל הראשי (מחובר עם אימות דו-שלבי), והוא מוסר אותו לשותף בעצמו.
-export async function sendCode(type, to, code) {
-  const text = `קוד האימות שלך לחשבון שותפים: ${code}. הקוד תקף ל-15 דקות. אם לא ביקשת — התעלם מההודעה.`;
-  try {
-    if (type === 'email' && process.env.RESEND_API_KEY && process.env.MAIL_FROM) {
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST', signal: AbortSignal.timeout(15000),
-        headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: process.env.MAIL_FROM, to: [to], subject: 'קוד אימות — חשבון שותפים', text }),
-      });
-      if (res.ok) return { via: 'email' };
-      console.error('Resend', res.status, await res.text().catch(() => ''));
-    }
-    if (type === 'phone' && process.env.TWILIO_SID && process.env.TWILIO_TOKEN && process.env.TWILIO_FROM) {
-      const intl = '+972' + to.replace(/^0/, '');
-      const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${process.env.TWILIO_SID}/Messages.json`, {
-        method: 'POST', signal: AbortSignal.timeout(15000),
-        headers: { Authorization: 'Basic ' + Buffer.from(`${process.env.TWILIO_SID}:${process.env.TWILIO_TOKEN}`).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ To: intl, From: process.env.TWILIO_FROM, Body: text }),
-      });
-      if (res.ok) return { via: 'sms' };
-      console.error('Twilio', res.status, await res.text().catch(() => ''));
-    }
-  } catch (e) { console.error('sendCode', e.message); }
-  return { via: 'manual', manual: true };
-}
-
-// הזמנה אישית בדוא״ל: קישור חד-פעמי ומוגבל בזמן. בלי שירות דוא״ל מוגדר — המנהל שולח את הקישור בעצמו.
-export async function sendInvite(to, name, link, expiresAt) {
-  if (!(process.env.RESEND_API_KEY && process.env.MAIL_FROM)) return 'manual';
-  const until = new Date(expiresAt).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' });
-  const text = `שלום ${name || ''},\nהוזמנת לחשבון שותפים. הקישור אישי, חד-פעמי ובתוקף עד ${until}:\n${link}\nבפתיחה תתבקש לאמת את כתובת הדוא״ל הזו בקוד, ולהגדיר שם משתמש, סיסמה ואימות דו-שלבי.\nאם לא ציפית להזמנה — התעלם מההודעה.`;
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST', signal: AbortSignal.timeout(15000),
-      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: process.env.MAIL_FROM, to: [to], subject: 'הזמנה לחשבון שותפים', text }),
-    });
-    if (res.ok) return 'email';
-    console.error('Resend invite', res.status, await res.text().catch(() => ''));
-  } catch (e) { console.error('sendInvite', e.message); }
-  return 'manual';
-}
+// שליחת דוא״ל דרך Resend (RESEND_API_KEY, MAIL_FROM). קודים, קישורים ומפתחות לא נכתבים ליומן השרת.
 
 // ---------- דוא״ל הזמנה עם קוד אימות (Resend) ----------
 // מחזיר { status, id, error }. status: sent (התקבל אצל הספק) / failed / not_configured.
@@ -98,4 +54,35 @@ export async function mailStatus(id) {
     const st = EVENT[body.last_event] || 'sent';
     return { status: st, error: st === 'bounced' ? 'תיבת הנמען דחתה את ההודעה (כתובת לא קיימת, תיבה מלאה או חסימה)' : st === 'complained' ? 'הנמען סימן את ההודעה כדואר זבל' : st === 'failed' ? 'ספק הדיוור לא הצליח לשלוח את ההודעה' : st === 'delayed' ? 'שרת הנמען מעכב את המסירה; הספק ינסה שוב' : null };
   } catch { return null; }
+}
+
+// ---------- קוד אימות חד-פעמי בדוא״ל (כניסה, שחזור סיסמה, שינוי סיסמה/דוא״ל, אימות חוזר) ----------
+export async function sendCodeMail({ to, name, code, minutes, purpose }) {
+  if (!mailConfigured()) return { status: 'not_configured', error: 'שירות הדיוור לא מוגדר בשרת (RESEND_API_KEY ו-MAIL_FROM)' };
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const text = [`שלום ${name || ''},`, '', 'קוד האימות שלך הוא:', '', code, '', `הקוד תקף למשך ${minutes} דקות ולשימוש חד-פעמי בלבד.`, purpose ? `הקוד נוצר עבור: ${purpose}.` : '', '',
+    'אין להעביר את הקוד לאדם אחר.', '', 'אם לא ביקשת את הקוד, יש להתעלם מהודעה זו ולדווח למנהל המערכת.', '', 'צוות חשבון שותפים.'].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
+  const html = `<!doctype html><html lang="he" dir="rtl"><body style="margin:0;background:#f3f1ec;padding:24px 12px;font-family:Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+<table role="presentation" width="100%" style="max-width:440px;background:#fff;border-radius:14px;padding:28px 24px;text-align:right" dir="rtl">
+<tr><td style="font-size:15px;color:#1b4d3e;font-weight:bold;padding-bottom:18px">חשבון שותפים</td></tr>
+<tr><td style="font-size:16px;color:#222;line-height:1.6">שלום ${esc(name || '')},<br>קוד האימות שלך הוא:</td></tr>
+<tr><td align="center" style="padding:20px 0"><div dir="ltr" style="display:inline-block;font-size:34px;font-weight:bold;letter-spacing:8px;color:#111;background:#f3f1ec;border-radius:10px;padding:12px 20px;font-family:Menlo,Consolas,monospace;user-select:all">${esc(code)}</div></td></tr>
+<tr><td style="font-size:15px;color:#333;line-height:1.7">הקוד תקף למשך ${minutes} דקות ולשימוש חד-פעמי בלבד.${purpose ? `<br><span style="color:#666">הקוד נוצר עבור: ${esc(purpose)}.</span>` : ''}<br><b>אין להעביר את הקוד לאדם אחר.</b></td></tr>
+<tr><td style="font-size:13px;color:#777;line-height:1.6;padding-top:18px;border-top:1px solid #eee">אם לא ביקשת את הקוד, יש להתעלם מהודעה זו ולדווח למנהל המערכת.<br>צוות חשבון שותפים.</td></tr>
+</table></td></tr></table></body></html>`;
+  try {
+    const res = await fetch(RESEND() + '/emails', {
+      method: 'POST', signal: AbortSignal.timeout(15000),
+      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: process.env.MAIL_FROM, to: [to], subject: 'קוד האימות שלך – חשבון שותפים', text, html }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body.id) return { status: 'sent', id: String(body.id) };
+    console.error('שליחת קוד אימות נכשלה:', res.status, body?.name || '');
+    return { status: 'failed', error: resendError(res.status, body) };
+  } catch (e) {
+    console.error('שליחת קוד אימות נכשלה:', e.name);
+    return { status: 'failed', error: 'אין חיבור לספק הדיוור (תקלת רשת או פסק זמן)' };
+  }
 }

@@ -1,11 +1,11 @@
 // בדיקת הקבלה מסעיף 9 — מריצה את הדוגמה מקצה לקצה מול השרת האמיתי ובודקת את היתרות בפועל.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, client, secretOf, code, fakePushDevice, wait, inviteAndActivate } from './helpers.js';
-import { todayIL, addMonths, totpNow } from '../server/util.js';
+import { startServer, client, fakePushDevice, wait, inviteAndActivate, codeLogin, reauthBy } from './helpers.js';
+import { todayIL, addMonths } from '../server/util.js';
 
 const ag = (n) => Math.round(n * 100);
-let S, owner, partner, anon, ownerSecret, partnerSecret, device, P = {}, customerId, saleId;
+let S, owner, partner, anon, device, P = {}, customerId, saleId;
 const today = todayIL();
 
 before(async () => { S = await startServer(); owner = client(S.base); partner = client(S.base); anon = client(S.base); device = await fakePushDevice(); });
@@ -18,10 +18,9 @@ test('הקמה ראשונית מאובטחת של המנהל הראשי + אימ
   await owner.ok('POST', '/api/setup', { setupCode: 'test-setup-1234', name: 'שותף א׳', email: 'owner@example.com', phone: '0501111111', password: 'StrongPass123', partnerName: 'שותף ב׳', productName: 'מוצר', plannedPrice: 90 });
   // לפני אימות דו-שלבי אין גישה לנתונים
   assert.equal((await owner.get('/api/dashboard')).status, 401);
-  const t = await owner.ok('POST', '/api/auth/totp/start');
-  ownerSecret = secretOf(t.secret);
-  const conf = await owner.ok('POST', '/api/auth/totp/confirm', { code: code(ownerSecret) });
-  assert.equal(conf.recovery.length, 8);
+  // כניסה: סיסמה ואז קוד שנשלח לדוא״ל של המנהל
+  await codeLogin(S, owner, 'owner@example.com', 'StrongPass123');
+  assert.equal(S.mail.last().to, 'owner@example.com');
   const me = await owner.ok('GET', '/api/me');
   assert.equal(me.me.role, 'owner');
   for (const p of me.partners) P[p.name] = p.id;
@@ -45,7 +44,7 @@ test('אדם ללא הזמנה חסום', async () => {
   assert.equal((await anon.get('/api/join/not-a-real-token')).status, 404);
   assert.equal((await anon.post('/api/auth/login', { login: 'owner@example.com', password: 'nope' })).status, 401);
   const r = await anon.post('/api/auth/login', { login: 'owner@example.com', password: 'StrongPass123' });
-  assert.equal(r.data.need2fa, true); // סיסמה נכונה בלי קוד — אין חיבור
+  assert.ok(r.data.challenge && !r.data.me); // סיסמה נכונה בלי הקוד מהדוא״ל — אין חיבור
   assert.equal((await anon.get('/api/customers')).status, 401);
   // בקשת שינוי בלי הכותרת המיוחדת (ניסיון מאתר זר) נחסמת
   const res = await fetch(S.base + '/api/investments', { method: 'POST', headers: { Cookie: owner.cookie, 'Content-Type': 'application/json' }, body: '{}' });
@@ -55,9 +54,6 @@ test('אדם ללא הזמנה חסום', async () => {
 test('הזמנת השותף: אישית, חד-פעמית, מוגבלת בזמן וקשורה לפרטי הקשר', async () => {
   const { inv, token } = await inviteAndActivate(S, owner, partner, { email: 'Partner@Example.com', name: 'שותף ב׳', partnerId: P['שותף ב׳'], username: 'partner.b', password: 'PartnerPass99' });
   assert.equal(S.mail.last().to, 'partner@example.com');
-  const t = await partner.ok('POST', '/api/auth/totp/start');
-  partnerSecret = secretOf(t.secret);
-  await partner.ok('POST', '/api/auth/totp/confirm', { code: code(partnerSecret) });
   // שימוש חוזר בהזמנה נחסם
   assert.equal((await anon.get(`/api/join/${token}`)).status, 404);
   assert.equal((await owner.ok('GET', '/api/invites')).find(i => i.id === inv.id).status, 'used');
@@ -139,7 +135,7 @@ test('סגירת חשבון וחלוקה 60%/40% מתוך 200 ₪', async () => 
   await wait(2100);
   const noAuth = await owner.post('/api/closings', body);
   assert.equal(noAuth.status, 403, JSON.stringify(noAuth.data)); assert.equal(noAuth.data.reauth, true);
-  await owner.ok('POST', '/api/auth/reauth', { code: code(ownerSecret) });
+  await reauthBy(S, owner);
   // אחוזים שלא מסתכמים ל־100% נדחים
   assert.equal((await owner.post('/api/closings', { ...body, distribution: { amount: 200, pcts: { [P['שותף א׳']]: 60, [P['שותף ב׳']]: 30 } } })).status, 400);
   // התאמת קופה עם פער דורשת הסבר
@@ -233,7 +229,7 @@ test('השותף כאדמין משני בפיקוח מבקש לשנות אחוז
   const pu = users.find(u => u.role === 'partner');
   const noRe = await owner.post(`/api/users/${pu.id}/secondary`, { on: true });
   // אימות חוזר נשאר בתוקף מהסגירה (5 דקות) — אם פג, מזינים קוד
-  if (noRe.status === 403) { await owner.ok('POST', '/api/auth/reauth', { code: code(ownerSecret) }); await owner.ok('POST', `/api/users/${pu.id}/secondary`, { on: true }); }
+  if (noRe.status === 403) { await reauthBy(S, owner); await owner.ok('POST', `/api/users/${pu.id}/secondary`, { on: true }); }
   // השותף לא יכול לתת לעצמו הרשאות
   assert.equal((await partner.post(`/api/users/${pu.id}/secondary`, { on: true })).status, 403);
   const n0 = device.received.length;
@@ -257,7 +253,7 @@ test('השותף כאדמין משני בפיקוח מבקש לשנות אחוז
   // שינוי אחוזים הוא פעולה רגישה: אישור דורש אימות חוזר
   await wait(2100);
   assert.equal((await owner.post(`/api/requests/${sub.requestId}/approve`, { version: rq.version, hash: rq.hash })).status, 403);
-  await owner.ok('POST', '/api/auth/reauth', { code: code(ownerSecret) });
+  await reauthBy(S, owner);
   await owner.ok('POST', `/api/requests/${sub.requestId}/approve`, { version: rq.version, hash: rq.hash });
   const audit = await owner.ok('GET', '/api/audit?q=' + encodeURIComponent('אחוזי'));
   assert.deepEqual(audit[0].before, { 'שותף א׳': 50, 'שותף ב׳': 50 });
@@ -315,7 +311,7 @@ test('עריכת הוצאה ע״י השותף: ״סכום הוצאה עודכן 
 test('תיקון חשבון סגור: סיבה, גרסה מתועדת והפרש להשלמה', async () => {
   const cl = (await owner.ok('GET', '/api/closings')).at(-1);
   assert.equal((await owner.post(`/api/closings/${cl.id}/reopen`, {})).status, 400);
-  await owner.ok('POST', '/api/auth/reauth', { code: code(ownerSecret) });
+  await reauthBy(S, owner);
   await owner.ok('POST', `/api/closings/${cl.id}/reopen`, { reason: 'הוצאה שנשכחה' });
   await owner.ok('POST', '/api/expenses', { date: today, amount: 20, category: 'אחר', description: 'שכחנו', source: 'cash' });
   const v = await owner.ok('POST', `/api/closings/${cl.id}/reclose`, { reason: 'הוצאה שנשכחה', recon: { cash: (await owner.ok('GET', '/api/closings/preview')).recon[0].expected / 100, held: { [P['שותף א׳']]: 0, [P['שותף ב׳']]: 0 } }, distribution: { amount: 180, pcts: { [P['שותף א׳']]: 60, [P['שותף ב׳']]: 40 } } });
@@ -337,6 +333,6 @@ test('ביטול גישה מנתק את השותף מיד', async () => {
   const pu = (await owner.ok('GET', '/api/users')).find(u => u.role === 'partner');
   await owner.ok('POST', `/api/users/${pu.id}/active`, { on: false });
   assert.equal((await partner.get('/api/dashboard')).status, 401);
-  const r = await partner.post('/api/auth/login', { login: 'partner@example.com', password: 'PartnerPass99', code: totpNow(partnerSecret, Date.now() + 30000) });
+  const r = await partner.post('/api/auth/login', { login: 'partner@example.com', password: 'PartnerPass99' });
   assert.equal(r.status, 403);
 });

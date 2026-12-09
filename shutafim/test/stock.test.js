@@ -1,7 +1,7 @@
 // מעקב מלאי לפי מקור: התרחיש מסעיף 6 מקצה לקצה, מכירה משני ספקים, החזרה חלקית, ספק, ספירה, פחת והסבת נתונים קודמים.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, client, secretOf, code } from './helpers.js';
+import { startServer, client, setupOwner } from './helpers.js';
 import { todayIL } from '../server/util.js';
 
 const ag = (n) => Math.round(n * 100);
@@ -10,9 +10,7 @@ let S, owner, P = {}, L = {}, prodId, pur1, pur2, saleDaniel, custDaniel;
 
 async function boot(srv, name = 'רובי') {
   const c = client(srv.base);
-  await c.ok('POST', '/api/setup', { setupCode: 'test-setup-1234', name, email: 'rubi@example.com', phone: '0501111111', password: 'StrongPass123', partnerName: 'שותף ב׳', productName: 'מארז', plannedPrice: 150 });
-  const t = await c.ok('POST', '/api/auth/totp/start');
-  await c.ok('POST', '/api/auth/totp/confirm', { code: code(secretOf(t.secret)) });
+  await setupOwner(srv, c, { setupCode: 'test-setup-1234', name, email: 'rubi@example.com', phone: '0501111111', password: 'StrongPass123', partnerName: 'שותף ב׳', productName: 'מארז', plannedPrice: 150 });
   return c;
 }
 const text = (segs) => segs.map(s => s.t).join('');

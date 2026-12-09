@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { totpNow, todayIL, addMonths } from '../server/util.js';
+import { todayIL, addMonths } from '../server/util.js';
 import { fakeMailbox } from './helpers.js';
 const mail = await fakeMailbox();
 process.env.RESEND_API_URL = mail.url; process.env.RESEND_API_KEY = 're_test_dummy'; process.env.MAIL_FROM = 'חשבון שותפים <invites@test.local>';
@@ -35,6 +35,15 @@ const api = async (method, url, data) => {
   const j = await r.json(); if (!r.ok()) throw new Error(url + ' ' + JSON.stringify(j)); return j;
 };
 const today = todayIL();
+// אימות חוזר לפני פעולה רגישה: חלון עם מסך הקוד, הקוד מגיע לדוא״ל של המנהל
+let reauthShot = false;
+const reauthIfAsked = async () => {
+  const box = await page.waitForSelector('.sheet #oc', { timeout: 2500 }).catch(() => null);
+  if (!box) return;
+  if (!reauthShot) { reauthShot = true; await shot('reauth-email-code'); }
+  await page.fill('.sheet #oc', mail.codeOf(mail.last('avi@example.com')));
+  await page.waitForSelector('.sheet #oc', { state: 'detached' });
+};
 
 // ---- הקמה ראשונית דרך המסכים ----
 await page.goto(base + '/');
@@ -43,22 +52,20 @@ await shot('setup-1');
 await page.fill('#sc1', 'ui-setup-code'); await page.fill('#nm', 'אבי'); await page.fill('#em', 'avi@example.com'); await page.fill('#ph', '0501234567');
 await page.fill('#pw', 'StrongPass123'); await page.fill('#pb', 'דני'); await page.fill('#pr', 'מארז מתנה'); await page.fill('#pp', '90');
 await page.click('#go');
-await page.waitForSelector('#tc');
-await shot('setup-2-totp');
-const secret = (await page.textContent('.code')).replace(/\s/g, '');
-await page.fill('#tc', totpNow(secret));
-await page.click('#tg');
-await page.waitForSelector('#saved');
-await shot('setup-2-recovery');
-await page.check('#saved'); await page.click('#cont');
+// הכניסה הראשונה של המנהל: קוד לדוא״ל שהוזן בהקמה (בלי אפליקציה, בלי קוד גרפי)
+await page.waitForSelector('#oc');
+if (!/אימות באמצעות דואר אלקטרוני/.test(await page.textContent('#sc h2'))) throw new Error('כותרת מסך הקוד');
+await shot('setup-1b-email-code');
+const ownerCode = () => mail.codeOf(mail.last('avi@example.com'));
+await page.fill('#oc', ownerCode()); // אימות אוטומטי אחרי הספרה השישית, בלי ללחוץ
 await page.waitForSelector('#pc');
-await shot('setup-3-phone');
+await shot('setup-2-phone');
 await page.click('#skip');
 await page.waitForSelector('#ie');
 await page.fill('#ie', 'dani@example.com'); await page.click('#ig');
 await page.waitForSelector('#io .ok-box');
 if (!mail.last('dani@example.com')) throw new Error('דוא״ל ההזמנה לא הגיע לתיבת הבדיקה');
-await shot('setup-4-invite');
+await shot('setup-3-invite');
 await page.click('#fin');
 await page.waitForSelector('.quick');
 const me = await api('GET', '/api/me');
@@ -173,10 +180,6 @@ await pp.waitForSelector('#vc');
 await pp.fill('#vc', mail.codeOf(msg)); await pp.fill('#un', 'dani'); await pp.fill('#pw', 'PartnerPass99'); await pp.fill('#pw2', 'PartnerPass99');
 await pp.screenshot({ path: path.join(shots, `${String(++n).padStart(2, '0')}-partner-join-code.png`), fullPage: true });
 await pp.click('#go');
-await pp.waitForSelector('#tc');
-const ps = (await pp.textContent('.code')).replace(/\s/g, '');
-await pp.fill('#tc', totpNow(ps)); await pp.click('#tg');
-await pp.waitForSelector('#saved'); await pp.check('#saved'); await pp.click('#cont');
 await pp.waitForSelector('.note-box');
 await pp.screenshot({ path: path.join(shots, `${String(++n).padStart(2, '0')}-partner-viewer-home.png`), fullPage: true });
 
@@ -187,7 +190,7 @@ await page.goto(base + '/#/users'); await page.waitForSelector('[data-role][valu
 await shot('users');
 await page.check('[data-role][value="1"]');
 await page.waitForTimeout(800);
-if (await page.$('#ra-code')) { await page.fill('#ra-code', totpNow(secret, Date.now() + 30000)); await page.click('#ra-ok'); }
+await reauthIfAsked();
 await page.waitForTimeout(600);
 // השותף משנה אחוזים
 await pp.goto(base + '/#/partners'); await pp.reload(); await pp.waitForSelector('#spct');
@@ -201,7 +204,7 @@ await page.click('[data-go]'); await page.waitForSelector('#ok');
 await shot('request-detail');
 await page.click('#ok');
 await page.waitForTimeout(800);
-if (await page.$('#ra-code')) { await page.fill('#ra-code', totpNow(secret, Date.now() + 30000)); await page.click('#ra-ok'); }
+await reauthIfAsked();
 await page.waitForSelector('text=אושרה ובוצעה');
 await page.goto(base + '/#/audit'); await page.waitForSelector('#al li'); await shot('audit');
 
@@ -213,6 +216,55 @@ await page.goto(base + '/#/customer/' + custId); await page.waitForSelector('.ti
 const anon = await (await browser.newContext({ ...devices['iPhone 13'] })).newPage();
 await anon.goto(base + '/#/customers'); await anon.waitForSelector('#lg');
 await anon.screenshot({ path: path.join(shots, `${String(++n).padStart(2, '0')}-anonymous-login.png`) });
+if ((await anon.request.get(base + '/api/customers', { headers: { 'X-Req': '1' } })).status() !== 401) throw new Error('גישה בלי כניסה');
+
+// כניסה מלאה מאייפון: שם משתמש + סיסמה → מסך קוד → קוד שגוי → קוד נכון → בית
+const ishot = async (pg, name) => { await pg.waitForTimeout(250); await pg.screenshot({ path: path.join(shots, `${String(++n).padStart(2, '0')}-${name}.png`), fullPage: true }); };
+await anon.fill('#lg', 'dani'); await anon.fill('#pw', 'PartnerPass99'); await anon.click('#go');
+await anon.waitForSelector('#oc');
+const t = await anon.textContent('#lc');
+for (const x of ['אימות באמצעות דואר אלקטרוני', 'שלחנו קוד בן 6 ספרות', 'd•', 'הקוד תקף עוד', 'שליחת קוד חדש', 'חזרה למסך ההתחברות'])
+  if (!t.includes(x)) throw new Error('מסך הקוד חסר: ' + x);
+const attrs = await anon.$eval('#oc', e => [e.inputMode, e.autocomplete, e.pattern]);
+if (attrs.join() !== 'numeric,one-time-code,[0-9]*') throw new Error('שדה הקוד: ' + attrs.join());
+if (!(await anon.$eval('#cb-rs', e => e.disabled))) throw new Error('שליחה חוזרת צריכה להיות חסומה 30 שניות');
+await ishot(anon, 'login-email-code-iphone');
+const good = mail.codeOf(mail.last('dani@example.com'));
+await anon.fill('#oc', 'ab' + (good === '111111' ? '222222' : '111111')); // הדבקה עם תווים לא ספרתיים
+await anon.waitForSelector('#cb-err .err-box');
+if (!/נותרו 4 ניסיונות/.test(await anon.textContent('#cb-err'))) throw new Error('הודעת קוד שגוי');
+await ishot(anon, 'login-wrong-code');
+await anon.fill('#oc', good);
+await anon.waitForSelector('nav.tabs');
+if (!/^#\/customers/.test(await anon.evaluate(() => location.hash))) throw new Error('חזרה למסך המבוקש אחרי הכניסה');
+await ishot(anon, 'login-done-iphone');
+
+// כניסה ממחשב: המנהל, עם שם המשתמש. הדבקת הקוד מתוך טקסט עם רווחים
+const desk = await (await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'he-IL', timezoneId: 'Asia/Jerusalem' })).newPage();
+desk.on('pageerror', e => errors.push('desktop: ' + e.message));
+await desk.goto(base + '/'); await desk.waitForSelector('#lg');
+await desk.fill('#lg', 'avi@example.com'); await desk.fill('#pw', 'StrongPass123'); await desk.press('#pw', 'Enter');
+await desk.waitForSelector('#oc');
+await ishot(desk, 'login-email-code-desktop');
+const dc = ownerCode();
+await desk.fill('#oc', dc.slice(0, 3) + ' ' + dc.slice(3));
+await desk.waitForSelector('nav.tabs');
+await ishot(desk, 'login-done-desktop');
+// חזרה למסך ההתחברות ממסך הקוד
+const back = await (await browser.newContext({ ...devices['iPhone 13'] })).newPage();
+await back.goto(base + '/'); await back.waitForSelector('#lg');
+await back.fill('#lg', 'dani'); await back.fill('#pw', 'PartnerPass99'); await back.click('#go');
+await back.waitForSelector('#cb-back'); await back.click('#cb-back'); await back.waitForSelector('#pw');
+if (await back.inputValue('#lg') !== 'dani') throw new Error('שם המשתמש נשמר אחרי חזרה');
+// שחזור סיסמה מהמסך
+await back.click('#fg'); await back.waitForSelector('#fp');
+await back.fill('#fl', 'dani'); await back.fill('#fp', 'PartnerPass2027'); await back.fill('#fp2', 'PartnerPass2027'); await back.click('#fs');
+await back.waitForSelector('.sheet #oc');
+await ishot(back, 'forgot-email-code');
+await back.fill('.sheet #oc', mail.codeOf(mail.last('dani@example.com')));
+await back.waitForSelector('.toast');
+await back.fill('#pw', 'PartnerPass2027'); await back.click('#go'); await back.waitForSelector('#oc');
+await back.fill('#oc', mail.codeOf(mail.last('dani@example.com'))); await back.waitForSelector('nav.tabs');
 
 await browser.close(); server.close();
 console.log(JSON.stringify({ shots, errors }, null, 1));

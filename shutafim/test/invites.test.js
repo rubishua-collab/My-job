@@ -2,13 +2,13 @@
 // הדוא״ל נשלח לספק מדומה בממשק של Resend (תיבת בדיקה ייעודית) — לא נשלחות הזמנות לכתובות אמיתיות.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, client, secretOf, code } from './helpers.js';
-import { todayIL, totpNow } from '../server/util.js';
+import { startServer, client, codeLogin, reauthBy } from './helpers.js';
+import { todayIL } from '../server/util.js';
 
 const today = todayIL();
 const TEST_BOX = 'qa-inbox@test.local';
-let S, owner, anon, ownerSecret, P = {}, L = {}, prodId, customerId, receiptId, fileId;
-let tester, testerSecret, testerId;
+let S, owner, anon, P = {}, L = {}, prodId, customerId, receiptId, fileId;
+let tester, testerId;
 
 const GENERIC = /הקישור אינו בתוקף/;
 const join = (who, token, sub = '', body) => body === undefined ? who.get(`/api/join/${token}${sub}`) : who.post(`/api/join/${token}${sub}`, body);
@@ -19,8 +19,8 @@ before(async () => {
   S = await startServer();
   owner = client(S.base, { ip: '10.0.0.1' }); anon = client(S.base, { ip: '10.9.9.9' });
   await owner.ok('POST', '/api/setup', { setupCode: 'test-setup-1234', name: 'רובי', email: 'rubi@example.com', phone: '0501111111', password: 'StrongPass123', partnerName: 'שותף ב׳', productName: 'מארז', plannedPrice: 160 });
-  ownerSecret = secretOf((await owner.ok('POST', '/api/auth/totp/start')).secret);
-  await owner.ok('POST', '/api/auth/totp/confirm', { code: code(ownerSecret) });
+  await codeLogin(S, owner, 'rubi@example.com', 'StrongPass123');
+  await reauthBy(S, owner);
   await owner.ok('POST', '/api/auth/username', { username: 'rubi' });
   for (const p of (await owner.ok('GET', '/api/me')).partners) P[p.name] = p.id;
   for (const l of await owner.ok('GET', '/api/locations')) L[l.partnerId] = l.id;
@@ -49,7 +49,7 @@ test('1. מקצה לקצה: המנהל שולח הזמנה → הדוא״ל מג
   assert.equal(m.subject, 'קוד הפעלה לחשבון שותפים');
   const c1 = S.mail.codeOf(m), token = S.mail.tokenOf(m);
   assert.match(c1, /^\d{6}$/);
-  assert.match(m.text, /תקף 10 דקות/);
+  assert.match(m.text, /תקף 5 דקות/);
   // התשובה למנהל לא כוללת את הקוד או את הקישור
   assert.ok(!JSON.stringify(inv).includes(c1) && !JSON.stringify(inv).includes(token) && !/\/join\//.test(JSON.stringify(inv)));
   assert.doesNotMatch(m.text + m.html, /לקוחה סודית|מארז|יתרה|₪|רובי/, 'אין בדוא״ל שמות לקוחות, סכומים או שם העסק');
@@ -64,9 +64,7 @@ test('1. מקצה לקצה: המנהל שולח הזמנה → הדוא״ל מג
 
   // הפעלה עם הקוד מתוך הדוא״ל
   const done = await B.ok('POST', `/api/join/${token}/complete`, { code: c1, username: 'qa.tester', password: 'TesterPass2026', name: 'בודק' });
-  assert.equal(done.me.stage, 'enroll');
-  testerSecret = secretOf((await B.ok('POST', '/api/auth/totp/start')).secret);
-  await B.ok('POST', '/api/auth/totp/confirm', { code: code(testerSecret) });
+  assert.equal(done.me.stage, 'full', 'הדוא״ל אומת בקוד ההזמנה — אין שלב הגדרה נוסף');
   const u = db().prepare('SELECT * FROM users WHERE username=?').get('qa.tester');
   assert.equal(u.email, TEST_BOX); assert.equal(u.role, 'partner'); assert.equal(u.secondary_admin, 0);
   testerId = u.id;
@@ -75,8 +73,7 @@ test('1. מקצה לקצה: המנהל שולח הזמנה → הדוא״ל מג
 
   // כניסה חוזרת בחיבור חדש עם שם המשתמש והסיסמה שנבחרו
   tester = client(S.base, { ip: '10.0.0.3' });
-  assert.equal((await tester.post('/api/auth/login', { login: 'qa.tester', password: 'TesterPass2026' })).data.need2fa, true);
-  await tester.ok('POST', '/api/auth/login', { login: 'qa.tester', password: 'TesterPass2026', code: totpNow(testerSecret, Date.now() + 30000) });
+  await codeLogin(S, tester, 'qa.tester', 'TesterPass2026');
   const me = await tester.ok('GET', '/api/me');
   assert.equal(me.me.username, 'qa.tester'); assert.equal(me.me.canWrite, false);
 
@@ -93,7 +90,7 @@ test('1. מקצה לקצה: המנהל שולח הזמנה → הדוא״ל מג
   assert.ok(audit.some(a => a.action === 'מצב דוא״ל הזמנה: נמסר'));
   // המנהל הראשי ממשיך להיכנס עם שם המשתמש והסיסמה הקיימים
   const o2 = client(S.base, { ip: '10.0.0.4' });
-  await o2.ok('POST', '/api/auth/login', { login: 'rubi', password: 'StrongPass123', code: totpNow(ownerSecret, Date.now() + 30000) });
+  await codeLogin(S, o2, 'rubi', 'StrongPass123');
   assert.equal((await o2.ok('GET', '/api/me')).me.isOwner, true);
 });
 
@@ -146,7 +143,7 @@ test('3. קוד שגוי, קוד שפג, קוד ישן אחרי בקשת קוד 
   // קוד חדש לפני שעברה דקה — נחסם (הגבלת קצב)
   assert.equal((await join(C, token, '/code', {})).status, 429);
   // בקשת קוד חדש: הקוד הקודם מפסיק לעבוד מיד
-  db().prepare('UPDATE invites SET code_at=? WHERE id=?').run(Date.now() - 61e3, inv.id);
+  db().prepare('UPDATE invites SET code_at=? WHERE id=?').run(Date.now() - 31e3, inv.id);
   await C.ok('POST', `/api/join/${token}/code`, {});
   m = S.mail.last(email); const newCode = S.mail.codeOf(m);
   assert.notEqual(newCode, oldCode);
@@ -158,7 +155,7 @@ test('3. קוד שגוי, קוד שפג, קוד ישן אחרי בקשת קוד 
   const ex = await join(C, token, '/complete', body(newCode));
   assert.equal(ex.status, 400); assert.match(ex.data.error, /פג תוקף/);
   // קוד חדש, ואז לחיצה כפולה במקביל: משתמש אחד בלבד
-  db().prepare('UPDATE invites SET code_at=? WHERE id=?').run(Date.now() - 61e3, inv.id);
+  db().prepare('UPDATE invites SET code_at=? WHERE id=?').run(Date.now() - 31e3, inv.id);
   await C.ok('POST', `/api/join/${token}/code`, {});
   const fresh = S.mail.codeOf(S.mail.last(email));
   const C2 = client(S.base, { ip: '10.0.0.21' });
@@ -226,14 +223,14 @@ test('5. מכסת קודים: לכל הזמנה ולכל כתובת IP', async (
   const token = S.mail.tokenOf(S.mail.last(email));
   const C = client(S.base, { ip: '10.5.0.1' });
   let st = [];
-  for (let k = 0; k < 6; k++) { db().prepare('UPDATE invites SET code_at=? WHERE id=?').run(Date.now() - 61e3, inv.id); st.push((await join(C, token, '/code', {})).status); }
+  for (let k = 0; k < 6; k++) { db().prepare('UPDATE invites SET code_at=? WHERE id=?').run(Date.now() - 31e3, inv.id); st.push((await join(C, token, '/code', {})).status); }
   assert.deepEqual(st, [200, 200, 200, 200, 429, 429], 'עד 5 שליחות בשעה להזמנה (כולל השליחה הראשונה)');
   await owner.ok('POST', `/api/invites/${inv.id}/revoke`);
   // כתובת IP אחת מול כמה הזמנות: עד 10 בקשות קוד בשעה
   const ip = client(S.base, { ip: '10.5.9.9' }); st = [];
   for (const e of ['qa-5a@test.local', 'qa-5b@test.local', 'qa-5c@test.local']) {
     const x = await owner.ok('POST', '/api/invites', { email: e }); const t = S.mail.tokenOf(S.mail.last(e));
-    for (let k = 0; k < 4; k++) { db().prepare('UPDATE invites SET code_at=? WHERE id=?').run(Date.now() - 61e3, x.id); st.push((await join(ip, t, '/code', {})).status); }
+    for (let k = 0; k < 4; k++) { db().prepare('UPDATE invites SET code_at=? WHERE id=?').run(Date.now() - 31e3, x.id); st.push((await join(ip, t, '/code', {})).status); }
     await owner.ok('POST', `/api/invites/${x.id}/revoke`);
   }
   assert.deepEqual(st, [...Array(10).fill(200), 429, 429], 'מכסה לכתובת IP');
@@ -269,14 +266,15 @@ test('8. חסימת משתמש מחובר: הבקשה הבאה שלו לנתונ
   const r = await tester.get('/api/customers');
   assert.equal(r.status, 401);
   assert.doesNotMatch(JSON.stringify(r.data), /לקוחה סודית/);
-  const again = await client(S.base, { ip: '10.8.0.1' }).post('/api/auth/login', { login: 'qa.tester', password: 'TesterPass2026', code: totpNow(testerSecret, Date.now() + 60000) });
+  const again = await client(S.base, { ip: '10.8.0.1' }).post('/api/auth/login', { login: 'qa.tester', password: 'TesterPass2026' });
   assert.equal(again.status, 403);
   assert.ok((await owner.ok('GET', '/api/audit')).some(a => /השהיית הגישה וניתוק כל המכשירים/.test(a.action)));
 });
 
 test('9. אין קודים, סיסמאות או קישורי הפעלה במסד וביומן — רק ערך מוגן', async () => {
-  const codes = S.mail.inbox.map(m => S.mail.codeOf(m)), tokens = S.mail.inbox.map(m => S.mail.tokenOf(m));
-  const dump = JSON.stringify(db().prepare('SELECT * FROM invites').all()) + JSON.stringify(db().prepare('SELECT * FROM audit').all());
+  const codes = S.mail.inbox.map(m => S.mail.codeOf(m)), tokens = S.mail.inbox.filter(m => /\/join\//.test(m.text)).map(m => S.mail.tokenOf(m));
+  assert.ok(codes.length > 10);
+  const dump = ['invites', 'audit', 'email_codes', 'sessions', 'users'].map(t => JSON.stringify(db().prepare(`SELECT * FROM ${t}`).all())).join('');
   for (const t of tokens) assert.ok(!dump.includes(t), 'קישור הפעלה מלא נשמר');
   for (const c of codes) assert.ok(!new RegExp(`(?<![0-9a-f])${c}(?![0-9a-f])`).test(dump), 'קוד גלוי נשמר: ' + c);
   assert.doesNotMatch(dump, /TesterPass2026|SecondPass2026|re_test_dummy/);

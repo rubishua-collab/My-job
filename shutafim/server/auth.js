@@ -1,7 +1,7 @@
 // התחברות, הקמה ראשונית מאובטחת, אימות דו-שלבי, אימות חוזר, הזמנת השותף וניהול הרשאות.
 // אין הרשמה ציבורית: אין שום נתיב שיוצר משתמש מלבד ההקמה הראשונית (פעם אחת, עם קוד הקמה) והזמנה אישית מהמנהל הראשי.
 import crypto from 'node:crypto';
-import { err, rid, sha256, hashPassword, checkPassword, strongPassword, b32enc, totpMatch, clean, toAg } from './util.js';
+import { err, rid, sha256, hashPassword, strongPassword, totpMatch, clean, toAg } from './util.js';
 import { tx } from './db.js';
 
 const normEmail = (s) => String(s || '').trim().toLowerCase();
@@ -35,7 +35,7 @@ export function registerAuth(app) {
   const meOf = (u, s) => ({
     id: u.id, name: u.name, role: u.role, partnerId: u.partner_id, secondaryAdmin: !!u.secondary_admin, login: u.login, username: u.username || null,
     ownerName: owner()?.name || 'המנהל הראשי', supervised: u.role !== 'owner' && !!u.secondary_admin,
-    canWrite: u.role === 'owner' || !!u.secondary_admin, isOwner: u.role === 'owner', totp: !!u.totp_on, stage: s?.stage || 'full',
+    canWrite: u.role === 'owner' || !!u.secondary_admin, isOwner: u.role === 'owner', emailMasked: u.email ? u.email.replace(/^(.)(.*?)(@.*)$/, (_, a, b, c) => a + '•'.repeat(Math.min(Math.max(b.length, 2), 6)) + c) : null, emailVerified: !!u.email_verified_at, stage: s?.stage || 'full',
   });
 
   // ---------- ניסיונות כניסה חריגים ----------
@@ -73,33 +73,12 @@ export function registerAuth(app) {
       return db.prepare('SELECT * FROM users WHERE id=?').get(uid);
     });
     auditPlain({ ...ctx, user }, 'הקמת חשבון המנהל הראשי', { entity: 'user', id: user.id });
-    newSession(ctx, user, 'enroll');
-    return { ok: true, me: meOf(user, { stage: 'enroll' }) };
+    // הכניסה הראשונה — כמו כל כניסה: שם משתמש וסיסמה ואז קוד שנשלח לדוא״ל (הדפדפן ממשיך מיד לשלב הקוד)
+    return { ok: true, login: user.email };
   }, { public: true });
 
-  // ---------- כניסה ----------
-  r.post('/api/auth/login', (ctx) => {
-    const login = String(ctx.body.login || '').trim().toLowerCase();
-    const loginKey = login.includes('@') ? login : normPhone(login) || login;
-    if (blocked(ctx, loginKey)) { auditPlain(ctx, 'ניסיון כניסה חריג: חסימה זמנית', { userName: loginKey }); throw err(429, 'יותר מדי ניסיונות כושלים. נסה שוב בעוד רבע שעה'); }
-    const u = db.prepare('SELECT * FROM users WHERE login=? OR username=?').get(loginKey, login);
-    if (!u || !checkPassword(ctx.body.password, u.pw)) { noteFail(ctx, loginKey, u ? 'סיסמה שגויה' : 'משתמש לא קיים', u?.id); throw err(401, 'שם המשתמש או הסיסמה שגויים'); }
-    if (!u.active) { noteFail(ctx, loginKey, 'משתמש מושבת', u.id); throw err(403, 'הגישה שלך בוטלה על ידי המנהל הראשי'); }
-    if (u.totp_on) {
-      if (!ctx.body.code) return { need2fa: true };
-      if (!checkTotp(u, ctx.body.code)) { noteFail(ctx, loginKey, 'קוד אימות שגוי', u.id); throw err(401, 'קוד האימות שגוי או שפג תוקפו', { need2fa: true }); }
-    }
-    fails.delete('u:' + loginKey);
-    newSession(ctx, u, u.totp_on ? 'full' : 'enroll');
-    auditPlain({ ...ctx, user: u }, 'כניסה למערכת', { entity: 'session', after: { device: deviceOf(ctx.ua) } });
-    // כניסה ממכשיר שלא נראה קודם אצל המשתמש הזה → התראה למנהל
-    const known = kvGet('devices:' + u.id) || [], fp = sha256('dev:' + ctx.ua);
-    if (!known.includes(fp)) {
-      kvSet('devices:' + u.id, [...known, fp].slice(-30));
-      if (known.length) notifyOwner({ short: 'כניסה ממכשיר חדש', detail: `${u.name} נכנס ממכשיר שלא היה בשימוש קודם: ${deviceOf(ctx.ua)} (כתובת ${ctx.ip}).`, kind: 'security', link: '#/online' });
-    }
-    return { ok: true, me: meOf(u, { stage: u.totp_on ? 'full' : 'enroll' }) };
-  }, { public: true });
+  // ---------- פרטי המשתמש המחובר ----------
+  // כניסה, שחזור סיסמה, שינוי סיסמה/דוא״ל ואימות חוזר: server/emailauth.js (קוד בדוא״ל)
 
   r.post('/api/auth/logout', (ctx) => {
     if (ctx.session) { db.prepare('DELETE FROM sessions WHERE id=?').run(ctx.session.id); auditPlain(ctx, 'יציאה מהמערכת', { entity: 'session' }); }
@@ -113,11 +92,12 @@ export function registerAuth(app) {
     return { me: meOf(ctx.user, ctx.session), partners: p.map(x => ({ id: x.id, name: x.name, profitPct: x.profit_bp / 100 })), settings: kvGet('settings') };
   }, { public: true });
 
-  // ---------- אימות דו-שלבי ----------
-  // בכניסה: אותו קוד לא מתקבל פעמיים. באימות חוזר בתוך חיבור קיים מותר להזין שוב את הקוד הנוכחי.
-  function checkTotp(u, code, allowSame = false) {
+  // ---------- אימות באפליקציה (מנגנון ישן) ----------
+  // נשאר רק לכניסת מעבר חד-פעמית של חשבון שהדוא״ל שלו עוד לא אומת. אחרי אימות הדוא״ל הסוד נמחק.
+  function checkLegacyTotp(u, code) {
+    if (!u.totp_on || !u.totp_secret) return false;
     const st = totpMatch(u.totp_secret, code);
-    if (st != null && (st > (u.totp_step || 0) || (allowSame && st === u.totp_step))) { db.prepare('UPDATE users SET totp_step=? WHERE id=?').run(st, u.id); return true; }
+    if (st != null && st > (u.totp_step || 0)) { db.prepare('UPDATE users SET totp_step=? WHERE id=?').run(st, u.id); return true; }
     const rc = String(code || '').toUpperCase().replace(/[^0-9A-F]/g, '');
     if (rc.length === 10) {
       const list = JSON.parse(u.recovery || '[]'); const i = list.indexOf(sha256('rc:' + rc));
@@ -125,28 +105,6 @@ export function registerAuth(app) {
     }
     return false;
   }
-  app.checkTotp = checkTotp;
-
-  r.post('/api/auth/totp/start', (ctx) => {
-    if (ctx.user.totp_on) throw err(409, 'האימות הדו-שלבי כבר פעיל');
-    const secret = b32enc(crypto.randomBytes(20));
-    db.prepare('UPDATE users SET totp_secret=?, totp_step=0 WHERE id=?').run(secret, ctx.user.id);
-    const label = encodeURIComponent('חשבון שותפים:' + ctx.user.login);
-    return { secret: secret.replace(/(.{4})/g, '$1 ').trim(), uri: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent('חשבון שותפים')}&digits=6&period=30` };
-  }, { enroll: true });
-
-  r.post('/api/auth/totp/confirm', (ctx) => {
-    const u = db.prepare('SELECT * FROM users WHERE id=?').get(ctx.user.id);
-    if (u.totp_on) throw err(409, 'האימות הדו-שלבי כבר פעיל');
-    if (!u.totp_secret) throw err(400, 'יש להתחיל את ההגדרה מחדש');
-    const st = totpMatch(u.totp_secret, ctx.body.code);
-    if (st == null) throw err(400, 'הקוד לא נכון. הזן את 6 הספרות שמופיעות עכשיו באפליקציית האימות');
-    const rec = Array.from({ length: 8 }, () => { const x = crypto.randomBytes(5).toString('hex').toUpperCase(); return x.slice(0, 5) + '-' + x.slice(5); });
-    db.prepare('UPDATE users SET totp_on=1, totp_step=?, recovery=? WHERE id=?').run(st, JSON.stringify(rec.map(c => sha256('rc:' + c.replace('-', '')))), u.id);
-    db.prepare("UPDATE sessions SET stage='full', reauth_at=? WHERE id=?").run(Date.now(), ctx.session.id);
-    auditPlain(ctx, 'הפעלת אימות דו-שלבי');
-    return { ok: true, recovery: rec };
-  }, { enroll: true });
 
   // שם משתמש קבוע לכניסה (בנוסף לדוא״ל)
   r.post('/api/auth/username', (ctx) => {
@@ -159,31 +117,7 @@ export function registerAuth(app) {
     notifyOwner({ short: 'שינוי בהגדרות הגישה', detail: `${ctx.user.name} הגדיר שם משתמש לכניסה: ${name}`, kind: 'security', link: '#/audit' });
     return { ok: true, username: name };
   });
-  // קודי שחזור חדשים (הקודמים מתבטלים) — דורש אימות חוזר
-  r.post('/api/auth/recovery', (ctx) => {
-    needReauth(ctx);
-    const rec = Array.from({ length: 8 }, () => { const x = crypto.randomBytes(5).toString('hex').toUpperCase(); return x.slice(0, 5) + '-' + x.slice(5); });
-    db.prepare('UPDATE users SET recovery=? WHERE id=?').run(JSON.stringify(rec.map(c => sha256('rc:' + c.replace('-', '')))), ctx.user.id);
-    auditPlain(ctx, 'הפקת קודי שחזור חדשים (הקודמים בוטלו)', { entity: 'user', id: ctx.user.id });
-    notifyOwner({ short: 'שינוי באמצעי השחזור', detail: `${ctx.user.name} הפיק קודי שחזור חדשים. הקודים הקודמים בוטלו.`, kind: 'security', link: '#/audit' });
-    return { recovery: rec };
-  });
-
   // ---------- איפוס סיסמה (שומר על התפקיד והבעלות) ----------
-  // 1) עצמי: שם משתמש + קוד מאפליקציית האימות או קוד שחזור
-  r.post('/api/auth/reset', (ctx) => {
-    const login = String(ctx.body.login || '').trim().toLowerCase();
-    const loginKey = login.includes('@') ? login : normPhone(login) || login;
-    if (blocked(ctx, loginKey)) throw err(429, 'יותר מדי ניסיונות. נסה שוב בעוד רבע שעה');
-    const u = db.prepare('SELECT * FROM users WHERE login=? OR username=?').get(loginKey, login);
-    if (!u || !u.totp_on || !u.active || !checkTotp(u, ctx.body.code)) { noteFail(ctx, loginKey, 'איפוס סיסמה: פרטים שגויים', u?.id); throw err(400, 'הפרטים שגויים. בלי אפליקציית האימות וקודי השחזור — בקש מהמנהל הראשי קישור איפוס.'); }
-    strongPassword(ctx.body.password);
-    db.prepare('UPDATE users SET pw=? WHERE id=?').run(hashPassword(ctx.body.password), u.id);
-    db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
-    auditPlain({ ...ctx, user: u }, 'איפוס סיסמה עם קוד אימות (כל החיבורים נותקו)', { entity: 'user', id: u.id });
-    notifyOwner({ short: 'איפוס סיסמה', detail: `הסיסמה של ${u.name} אופסה עם קוד אימות. כל החיבורים שלו נותקו.`, kind: 'security', link: '#/audit' });
-    return { ok: true };
-  }, { public: true });
   // 2) קישור איפוס חד-פעמי שהמנהל הראשי מפיק לשותף (24 שעות)
   r.post('/api/users/:id/reset-link', (ctx) => {
     need(isOwner(ctx.user), 'רק המנהל הראשי'); needReauth(ctx);
@@ -216,31 +150,13 @@ export function registerAuth(app) {
     return { ok: true };
   }, { public: true });
 
-  r.post('/api/auth/reauth', (ctx) => {
-    const u = db.prepare('SELECT * FROM users WHERE id=?').get(ctx.user.id);
-    if (!checkTotp(u, ctx.body.code, true)) { noteFail(ctx, u.login, 'קוד שגוי באימות חוזר', u.id); throw err(400, 'הקוד שגוי'); }
-    db.prepare('UPDATE sessions SET reauth_at=? WHERE id=?').run(Date.now(), ctx.session.id);
-    return { ok: true };
-  });
-
-  r.post('/api/auth/password', (ctx) => {
-    const u = db.prepare('SELECT * FROM users WHERE id=?').get(ctx.user.id);
-    if (!checkPassword(ctx.body.current, u.pw)) throw err(400, 'הסיסמה הנוכחית שגויה');
-    needReauth(ctx);
-    strongPassword(ctx.body.password);
-    db.prepare('UPDATE users SET pw=? WHERE id=?').run(hashPassword(ctx.body.password), u.id);
-    db.prepare('DELETE FROM sessions WHERE user_id=? AND id<>?').run(u.id, ctx.session.id);
-    auditPlain(ctx, 'שינוי סיסמה (כל החיבורים האחרים נותקו)');
-    return { ok: true };
-  });
-
   // הזמנות: server/invites.js
-  app.authKit = { newSession, meOf, noteFail, blocked, clearFails: (login) => fails.delete('u:' + login) };
+  app.authKit = { newSession, meOf, noteFail, blocked, deviceOf, checkLegacyTotp, clearFails: (login) => fails.delete('u:' + login) };
 
   // ---------- משתמשים והרשאות (מנהל ראשי בלבד) ----------
   r.get('/api/users', (ctx) => {
     need(isOwner(ctx.user), 'רק המנהל הראשי מנהל הרשאות');
-    return db.prepare('SELECT id,name,login,username,role,partner_id,secondary_admin,active,totp_on,created_at FROM users ORDER BY id').all().map(u => ({
+    return db.prepare('SELECT id,name,login,email,username,role,partner_id,secondary_admin,active,email_verified_at,created_at FROM users ORDER BY id').all().map(u => ({
       ...u, roleLabel: u.role === 'owner' ? 'מנהל ראשי' : u.secondary_admin ? 'אדמין משני בפיקוח' : 'צפייה בלבד', origin: app.accountOrigin ? app.accountOrigin(u) : null, sessions: sessionsOf(u.id, ctx) }));
   });
   // ---------- מי מחובר עכשיו ----------
@@ -302,12 +218,5 @@ export function registerAuth(app) {
     auditPlain(ctx, 'ניתוק כל החיבורים של השותף', { entity: 'user', id: u.id, after: { sessions: n } });
     return { ok: true, n };
   });
-  r.post('/api/users/:id/reset-2fa', (ctx) => {
-    need(isOwner(ctx.user), 'רק המנהל הראשי מנהל הרשאות'); needReauth(ctx);
-    const u = target(ctx);
-    db.prepare("UPDATE users SET totp_on=0, totp_secret=NULL, recovery='[]' WHERE id=?").run(u.id);
-    db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
-    auditPlain(ctx, 'איפוס אימות דו-שלבי לשותף', { entity: 'user', id: u.id });
-    return { ok: true };
-  });
+
 }

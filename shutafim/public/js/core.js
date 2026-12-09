@@ -56,7 +56,7 @@ export async function api(method, url, body, opts = {}) {
     const ok = await askReauth();
     if (ok) return api(method, url, body, { ...opts, noReauth: true });
   }
-  if (res.status === 401 && !opts.public && !data.need2fa) { if (data.enroll) location.hash = '#/enroll'; else if (!/^#\/(login|setup|join)/.test(location.hash)) location.hash = '#/login'; }
+  if (res.status === 401 && !opts.public && !/^#\/(login|setup|join|reset)/.test(location.hash)) location.hash = '#/login';
   if (!res.ok) throw new ApiError(res.status, data);
   if (data && data.pending && method !== 'GET' && !opts.raw) { pendingNotice(data); throw new PendingSignal(data); }
   return data;
@@ -64,21 +64,92 @@ export async function api(method, url, body, opts = {}) {
 export const get = (u) => api('GET', u);
 export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random());
 
-// אימות חוזר לפני פעולה רגישה
+// ---------- מסך קוד האימות מהדוא״ל (כניסה, שחזור סיסמה, אימות חוזר, שינוי סיסמה/דוא״ל) ----------
+// info: מה שהשרת החזיר (emailMasked, email2Masked, expiresAt, resendAt, sent). הודעת ״נשלח״ מוצגת רק אם ספק הדיוור אישר.
+// הזמנים מחושבים יחסית לרגע הקבלה (resendAt = רגע השליחה + 30 שניות), כדי ששעון לא מדויק בטלפון לא ישבש את הספירה.
+const RESEND_SEC = 30;
+const otpInput = (id) => `<input id="${id}" class="otp ltr" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" placeholder="••••••" aria-label="קוד בן 6 ספרות">`;
+export function codeBox(el, { info, onVerify, onResend, onBack, backLabel = 'חזרה למסך ההתחברות', note = '', extra } = {}) {
+  const two = !!info.email2Masked;
+  let exp = 0, rs = 0, busy = false, timer;
+  const stamp = (o) => { const sent = (o.resendAt || 0) - RESEND_SEC * 1000; exp = Date.now() + Math.max(0, (o.expiresAt || 0) - sent); rs = Date.now() + Math.max(0, (o.resendAt || 0) - sent); };
+  stamp(info);
+  el.innerHTML = h`<h2>אימות באמצעות דואר אלקטרוני</h2>
+    <div id="cb-sent">${info.sent ? h`<div class="ok-box small">${two ? h`שלחנו קוד בן 6 ספרות לכל אחת מהכתובות: <span class="num ltr">${info.emailMasked}</span> (הנוכחית) ו-<span class="num ltr">${info.email2Masked}</span> (החדשה).` : h`שלחנו קוד בן 6 ספרות אל <span class="num ltr">${info.emailMasked}</span>.`}</div>` : ''}</div>
+    ${note ? h`<p class="small muted">${note}</p>` : ''}
+    ${field(two ? h`הקוד שנשלח לכתובת הנוכחית (${info.emailMasked})` : 'קוד האימות מהדוא״ל', raw(otpInput('oc')))}
+    ${two ? field(h`הקוד שנשלח לכתובת החדשה (${info.email2Masked})`, raw(otpInput('oc2'))) : ''}
+    <p class="small" id="cb-exp" aria-live="polite"></p>
+    <div id="cb-err" aria-live="assertive"></div>
+    <button class="btn block" id="cb-go">אישור</button>
+    <div class="row" style="gap:8px;margin-top:8px;align-items:center"><button class="btn ghost sm" id="cb-rs">שליחת קוד חדש</button><span class="tiny muted" id="cb-rst"></span></div>
+    ${onBack ? h`<button class="btn ghost block" id="cb-back" style="margin-top:6px">${backLabel}</button>` : ''}
+    <p class="tiny muted">הקוד תקף 5 דקות ולשימוש חד-פעמי. לא מוצאים את ההודעה? בדקו בתיקיית הספאם או ״קידומי מכירות״. אין להעביר את הקוד לאיש.</p>
+    <div id="cb-extra"></div>`;
+  const i1 = $('#oc', el), i2 = $('#oc2', el);
+  const err = (m) => { $('#cb-err', el).innerHTML = m ? h`<div class="err-box">${m}</div>`.s : ''; };
+  const mm = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  const tick = () => {
+    if (!el.isConnected) return clearInterval(timer);
+    const left = exp - Date.now(), w = rs - Date.now();
+    $('#cb-exp', el).innerHTML = left > 0 ? h`הקוד תקף עוד <b class="num">${mm(left)}</b>`.s : h`<span class="bad">תוקף הקוד פג. בקשו קוד חדש.</span>`.s;
+    const b = $('#cb-rs', el); b.disabled = w > 0 || busy;
+    $('#cb-rst', el).textContent = w > 0 ? `אפשר לבקש קוד חדש בעוד ${Math.ceil(w / 1000)} שניות` : '';
+  };
+  const clean = (inp) => { const v = inp.value.replace(/\D/g, '').slice(0, 6); if (v !== inp.value) inp.value = v; return v; };
+  const ready = () => clean(i1).length === 6 && (!i2 || clean(i2).length === 6);
+  const submit = async () => {
+    if (busy) return;
+    if (!ready()) { err(two ? 'יש להזין את שני הקודים, 6 ספרות בכל אחד' : 'יש להזין את 6 הספרות מהדוא״ל'); return; }
+    if (exp - Date.now() <= 0) { err('תוקף הקוד פג. בקשו קוד חדש.'); return; }
+    busy = true; err(''); i1.disabled = true; if (i2) i2.disabled = true; $('#cb-go', el).disabled = true; $('#cb-go', el).textContent = 'בודק…';
+    try { await onVerify(i1.value, i2?.value); clearInterval(timer); return; }
+    catch (e) {
+      err(e.message);
+      if (e.data?.restart) { $('#cb-go', el).classList.add('hidden'); }
+      i1.value = ''; if (i2) i2.value = '';
+    }
+    busy = false; i1.disabled = false; if (i2) i2.disabled = false; $('#cb-go', el).disabled = false; $('#cb-go', el).textContent = 'אישור'; i1.focus(); tick();
+  };
+  for (const inp of [i1, i2].filter(Boolean)) {
+    inp.addEventListener('input', () => { clean(inp); if (inp === i1 && i2 && i1.value.length === 6 && i2.value.length < 6) i2.focus(); if (ready()) submit(); });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+  }
+  $('#cb-go', el).onclick = submit;
+  $('#cb-rs', el).onclick = async () => {
+    if (busy) return;
+    busy = true; tick(); err('');
+    try {
+      const o = await onResend();
+      stamp(o); i1.value = ''; if (i2) i2.value = '';
+      $('#cb-go', el).classList.remove('hidden');
+      $('#cb-sent', el).innerHTML = !o.sent ? h`<div class="note-box small">הבקשה התקבלה. אם הפרטים שייכים לחשבון פעיל, נשלח קוד חדש והקוד הקודם בוטל.</div>`.s : h`<div class="ok-box small">נשלח קוד חדש${o.email2Masked ? ' לשתי הכתובות' : h` אל <span class="num ltr">${o.emailMasked || info.emailMasked}</span>`}. הקוד הקודם כבר לא תקף.</div>`.s;
+      i1.focus();
+    } catch (e) { err(e.message); }
+    busy = false; tick();
+  };
+  if (onBack) $('#cb-back', el).onclick = () => { clearInterval(timer); onBack(); };
+  if (extra) extra($('#cb-extra', el));
+  tick(); timer = setInterval(tick, 1000);
+  setTimeout(() => i1.focus(), 60);
+  return { stop: () => clearInterval(timer) };
+}
+
+// אימות חוזר לפני פעולה רגישה: קוד נשלח לדוא״ל הרשום
 function askReauth() {
   return new Promise((resolve) => {
-    const s = sheet('אימות חוזר', h`
-      <p class="muted">לפעולה הזו נדרש אימות נוסף. הזן את הקוד בן 6 הספרות מאפליקציית האימות.</p>
-      <label class="f"><span>קוד אימות</span><input id="ra-code" inputmode="numeric" autocomplete="one-time-code" maxlength="11" placeholder="123456"></label>
-      <div id="ra-err"></div>
-      <button class="btn block" id="ra-ok">אישור</button>`, { onClose: () => resolve(false) });
-    const go = async () => {
-      try { await api('POST', '/api/auth/reauth', { code: $('#ra-code', s.el).value }, { noReauth: true }); s.close(true); resolve(true); }
-      catch (e) { $('#ra-err', s.el).innerHTML = h`<div class="err-box">${e.message}</div>`; }
-    };
-    $('#ra-ok', s.el).onclick = go;
-    $('#ra-code', s.el).onkeydown = (e) => { if (e.key === 'Enter') go(); };
-    setTimeout(() => $('#ra-code', s.el).focus(), 50);
+    let done = false;
+    const s = sheet('אימות חוזר', h`<p class="muted small">לפעולה הזו נדרש אימות נוסף.</p><div id="ra"><p>שולח קוד לדוא״ל…</p></div>`, { onClose: () => { if (!done) resolve(false); } });
+    const box = $('#ra', s.el);
+    api('POST', '/api/auth/reauth/send', {}, { noReauth: true }).then((o) => {
+      let ch = o.challenge;
+      codeBox(box, {
+        info: o,
+        onVerify: async (code) => { await api('POST', '/api/auth/reauth', { challenge: ch, code }, { noReauth: true }); done = true; s.close(true); resolve(true); },
+        onResend: () => api('POST', '/api/auth/reauth/resend', { challenge: ch }, { noReauth: true }),
+        onBack: () => s.close(), backLabel: 'ביטול',
+      });
+    }).catch((e) => { box.innerHTML = h`<div class="err-box">${e.message}</div>`.s; });
   });
 }
 

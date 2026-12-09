@@ -5,12 +5,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { startServer, client, secretOf, code, wait } from './helpers.js';
-import { todayIL, totpNow } from '../server/util.js';
+import { startServer, client, wait, codeLogin, setupOwner, reauthBy } from './helpers.js';
+import { todayIL } from '../server/util.js';
 
 const ag = (n) => Math.round(n * 100);
 const today = todayIL();
-let S, owner, anon, partner, P = {}, L = {}, prodId, ownerSecret, partnerSecret, partnerRecovery = [], partnerUserId;
+let S, owner, anon, partner, P = {}, L = {}, prodId, partnerUserId;
 let maor, maorSale, firstReceipt;
 
 const UA1 = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
@@ -21,15 +21,13 @@ async function approve(reqId, note) {
   return owner.ok('POST', `/api/requests/${reqId}/approve`, { version: v.version, hash: v.hash, note });
 }
 // אימות חוזר: הקוד הנוכחי, ואם כבר שומש קוד מתקדם יותר (כניסה ממכשיר נוסף) — הבא בתור
-const reauth = async () => { const r = await owner.post('/api/auth/reauth', { code: code(ownerSecret) }); if (r.status !== 200) await owner.ok('POST', '/api/auth/reauth', { code: code(ownerSecret, 1) }); };
+const reauth = () => reauthBy(S, owner);
 
 before(async () => {
   S = await startServer();
   owner = client(S.base); anon = client(S.base); partner = client(S.base);
   await owner.ok('POST', '/api/setup', { setupCode: 'test-setup-1234', name: 'רובי', email: 'rubi@example.com', phone: '0501111111', password: 'StrongPass123', partnerName: 'שותף ב׳', productName: 'מארז', plannedPrice: 160 });
-  const t = await owner.ok('POST', '/api/auth/totp/start');
-  ownerSecret = secretOf(t.secret);
-  await owner.ok('POST', '/api/auth/totp/confirm', { code: code(ownerSecret) });
+  await codeLogin(S, owner, 'rubi@example.com', 'StrongPass123');
   const me = await owner.ok('GET', '/api/me');
   for (const p of me.partners) P[p.name] = p.id;
   for (const l of await owner.ok('GET', '/api/locations')) L[l.partnerId] = l.id;
@@ -60,18 +58,15 @@ test('א. אין גישה בלי הזמנה; הזמנה שבוטלה או נוצ
   // בלי הקוד מהדוא״ל אין הפעלה
   assert.equal((await partner.post(`/api/join/${t3}/complete`, { password: 'PartnerPass99', username: 'maor.b' })).status, 400, 'בלי קוד אין הפעלה');
   await partner.ok('POST', `/api/join/${t3}/complete`, { code: S.mail.codeOf(m3), password: 'PartnerPass99', name: 'שותף ב׳', username: 'partner.b' });
-  const t = await partner.ok('POST', '/api/auth/totp/start');
-  partnerSecret = secretOf(t.secret);
-  const cf = await partner.ok('POST', '/api/auth/totp/confirm', { code: code(partnerSecret) });
-  partnerRecovery = cf.recovery;
   // הזמנה שנוצלה לא נפתחת שוב
   assert.equal((await anon.get(`/api/join/${t3}`)).status, 404);
   assert.equal((await owner.ok('GET', '/api/invites')).find(x => x.id === i3.id).status, 'used');
   // ״למחרת״: חיבור חדש — שם משתמש + סיסמה + קוד מאפליקציית האימות
   const nextDay = client(S.base);
   const r1 = await nextDay.post('/api/auth/login', { login: 'partner.b', password: 'PartnerPass99' });
-  assert.equal(r1.data.need2fa, true);
-  await nextDay.ok('POST', '/api/auth/login', { login: 'partner.b', password: 'PartnerPass99', code: totpNow(partnerSecret, Date.now() + 30000) });
+  assert.ok(r1.data.challenge && !r1.data.me, 'בלי הקוד מהדוא״ל אין חיבור');
+  assert.equal((await nextDay.get('/api/customers')).status, 401);
+  await codeLogin(S, nextDay, 'partner.b', 'PartnerPass99');
   const me = await nextDay.ok('GET', '/api/me');
   assert.equal(me.me.username, 'partner.b');
   assert.equal(me.me.role, 'partner');
@@ -83,7 +78,7 @@ test('א. אין גישה בלי הזמנה; הזמנה שבוטלה או נוצ
   await reauth();
   await owner.ok('POST', '/api/auth/username', { username: 'rubi' });
   const o2 = client(S.base);
-  await o2.ok('POST', '/api/auth/login', { login: 'rubi', password: 'StrongPass123', code: totpNow(ownerSecret, Date.now() + 30000) });
+  await codeLogin(S, o2, 'rubi', 'StrongPass123');
   assert.equal((await o2.ok('GET', '/api/me')).me.role, 'owner');
   // הפיכת השותף לאדמין משני בפיקוח
   await owner.ok('POST', `/api/users/${partnerUserId}/secondary`, { on: true });
@@ -288,8 +283,8 @@ test('גישה לחשבון סגור וייצוא מרוכז: בקשת גישה 
 
 test('ה. השותף בשני מכשירים: המנהל רואה את שניהם; ניתוק אחד חוסם את הפעולה הבאה שלו; השהיה חוסמת הכל וגם כניסה מחדש', async () => {
   const devA = client(S.base), devB = client(S.base);
-  await devA.ok('POST', '/api/auth/login', { login: 'partner.b', password: 'PartnerPass99', code: partnerRecovery[0] }, { 'User-Agent': UA1 });
-  await devB.ok('POST', '/api/auth/login', { login: 'partner@example.com', password: 'PartnerPass99', code: partnerRecovery[1] }, { 'User-Agent': UA2 });
+  await codeLogin(S, devA, 'partner.b', 'PartnerPass99', { 'User-Agent': UA1 });
+  await codeLogin(S, devB, 'partner@example.com', 'PartnerPass99', { 'User-Agent': UA2 });
   await devA.ok('POST', '/api/presence', { active: true });
   const on = await owner.ok('GET', '/api/online');
   const pu = on.users.find(u => u.id === partnerUserId);
@@ -309,7 +304,7 @@ test('ה. השותף בשני מכשירים: המנהל רואה את שניה�
   await owner.ok('POST', `/api/users/${partnerUserId}/active`, { on: false });
   assert.equal((await devA.get('/api/customers')).status, 401);
   assert.equal((await partner.get('/api/customers')).status, 401);
-  const re = await client(S.base).post('/api/auth/login', { login: 'partner.b', password: 'PartnerPass99', code: partnerRecovery[2] });
+  const re = await client(S.base).post('/api/auth/login', { login: 'partner.b', password: 'PartnerPass99' });
   assert.notEqual(re.status, 200);
   const au = await owner.ok('GET', '/api/audit?q=' + encodeURIComponent('ניתוק מכשיר'));
   assert.equal(au.length, 1);
@@ -324,7 +319,7 @@ test('איפוס סיסמה מקישור של המנהל שומר על התפק�
   await anon.ok('POST', `/api/reset/${tok}`, { password: 'NewPartner123' });
   assert.equal((await anon.post(`/api/reset/${tok}`, { password: 'Another12345' })).status, 404, 'קישור חד-פעמי');
   const c = client(S.base);
-  await c.ok('POST', '/api/auth/login', { login: 'partner.b', password: 'NewPartner123', code: partnerRecovery[3] });
+  await codeLogin(S, c, 'partner.b', 'NewPartner123');
   const me = (await c.ok('GET', '/api/me')).me;
   assert.equal(me.role, 'partner'); assert.equal(me.secondaryAdmin, true);
   assert.equal((await owner.ok('GET', '/api/me')).me.role, 'owner');

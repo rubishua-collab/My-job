@@ -197,3 +197,6 @@ a.tile { text-decoration: none; color: inherit; display: flex; flex-direction: c
 .calc .line.big { font-size: 1.08rem; }
 .calc .line.big b { color: var(--brand); }
 details > summary { cursor: pointer; padding: 4px 0; }
+/* שדה קוד האימות מהדוא״ל: גדול, ספרות בלבד, משמאל לימין */
+input.otp { font-family: ui-monospace, Menlo, monospace; font-size: 28px; letter-spacing: .35em; text-align: center; direction: ltr; padding: 12px 8px; }
+input.otp::placeholder { letter-spacing: .35em; color: #c9c3b8; }

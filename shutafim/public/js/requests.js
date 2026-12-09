@@ -174,13 +174,13 @@ export async function usersView(main) {
         <p class="tiny muted">״שלח מחדש״ שולח קישור וקוד חדשים ומחדש את התוקף ל-48 שעות; הקישור והקוד הקודמים מפסיקים לעבוד. ״נמסר״ מוצג רק לפי אישור מסירה מספק הדיוור.</p>` : h`<p class="muted small">אין הזמנות.</p>`}
       <button class="btn ghost sm" id="rf">רענון מצב המסירה</button></div>
     <div class="card"><h3>משתמשים</h3><ul class="list">${list.map(u => h`<li><div class="main"><b>${u.name} · ${u.roleLabel}</b>
-      <span class="tiny muted">${u.username ? 'שם משתמש: ' + u.username + ' · ' : ''}${u.login} · אימות דו-שלבי ${u.totp_on ? 'פעיל' : 'לא הוגדר'} · חיבורים: ${u.sessions.length}</span>
+      <span class="tiny muted">${u.username ? 'שם משתמש: ' + u.username + ' · ' : ''}${u.login} · דוא״ל לקודי אימות: ${u.email || '—'} (${u.email_verified_at ? 'מאומת' : 'טרם אומת — יאומת בכניסה הבאה'}) · חיבורים: ${u.sessions.length}</span>
       <span class="tiny muted" style="display:block">מקור: ${u.origin?.label || '—'}</span>
       ${u.active ? '' : h`<span class="chip overdue">חסום</span>`}
       ${u.role !== 'owner' ? h`<label class="row tiny" style="margin:6px 0"><input type="radio" name="r${u.id}" data-role="${u.id}" value="0" ${!u.secondary_admin ? raw('checked') : ''} ${u.active ? '' : raw('disabled')}> צפייה בלבד
         <input type="radio" name="r${u.id}" data-role="${u.id}" value="1" ${u.secondary_admin ? raw('checked') : ''} ${u.active ? '' : raw('disabled')}> אדמין משני בפיקוח</label>
         <div class="row" style="margin-top:6px;gap:6px">${u.active ? h`<button class="btn sm danger" data-off="${u.id}">חסימה</button>` : h`<button class="btn sm" data-on="${u.id}">ביטול חסימה</button>`}
-        <button class="btn sm sec" data-rl="${u.id}">קישור איפוס סיסמה</button><button class="btn sm ghost" data-r2="${u.id}">איפוס אימות דו-שלבי</button></div>` : ''}
+        <button class="btn sm sec" data-rl="${u.id}">קישור איפוס סיסמה</button></div>` : ''}
     </div></li>`)}</ul><p class="tiny muted">חסימה מנתקת מיד את כל המכשירים של המשתמש, כולל מכשיר שכבר מחובר: הבקשה הבאה שלו נדחית בשרת.</p></div>`;
   const reload = () => usersView(main);
   inviteForm($('#newinv', main), () => setTimeout(reload, 1500));
@@ -195,7 +195,6 @@ export async function usersView(main) {
       sheet('קישור לאיפוס סיסמה', h`<p>התפקיד וההרשאות נשמרים. כל החיבורים של המשתמש ינותקו אחרי האיפוס.</p><p class="code">${link}</p><p class="tiny muted">הקישור אישי וחד-פעמי, בתוקף עד ${dt(o.expiresAt)}. מסור אותו בערוץ פרטי בלבד.</p>`);
     } catch (e) { toast(e.message, true); }
   });
-  $$('[data-r2]', main).forEach(b => b.onclick = () => confirm('לאפס את האימות הדו-שלבי? המשתמש ינותק ויגדיר מחדש.') && doit(`/api/users/${b.dataset.r2}/reset-2fa`, {}, 'אופס'));
   $$('[data-rv]', main).forEach(b => b.onclick = () => confirm('לבטל את ההזמנה? הקישור והקוד יפסיקו לעבוד מיד.') && doit(`/api/invites/${b.dataset.rv}/revoke`, {}, 'ההזמנה בוטלה'));
   $$('[data-rs]', main).forEach(b => b.onclick = async () => {
     b.disabled = true;

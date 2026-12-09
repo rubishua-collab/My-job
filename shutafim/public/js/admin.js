@@ -1,5 +1,5 @@
 // סגירת חשבון וחלוקה, מרכז התראות, הגדרות (טלפון, הזמנות, הרשאות, גיבויים), יומן ביקורת ותנועות.
-import { range, api, get, h, raw, $, $$, sheet, toast, S, ils, ilsT, dmy, dt, todayIL, toAg, pname, DAYS, bindSubmit, field, fileField, uploadFrom, esc, segs } from './core.js';
+import { range, api, get, h, raw, $, $$, sheet, toast, S, ils, ilsT, dmy, dt, todayIL, toAg, pname, DAYS, bindSubmit, field, codeBox, fileField, uploadFrom, esc, segs } from './core.js';
 import { voidForm } from './forms.js';
 import { connectPhoneUI } from './push.js';
 
@@ -224,21 +224,31 @@ export async function settingsView(main, reloadMe) {
       <div class="card"><h3>משתמשים והזמנות</h3><p class="small muted">הזמנת משתמשים בדוא״ל, מעקב מסירה, הרשאות וחסימה — במסך אחד.</p><a class="btn sm" href="#/users">למסך ניהול משתמשים והזמנות</a></div>
       <div class="card"><h3>גיבויים</h3><div id="bk"></div></div>` : ''}
     <div class="card"><h3>האבטחה שלי</h3>
-      <p class="small">אימות דו-שלבי: <b class="good">פעיל</b> · שם משתמש: <b>${S.me.username || 'לא הוגדר'}</b></p>
+      <p class="small">כניסה: שם משתמש וסיסמה, ואז קוד חד-פעמי שנשלח לדוא״ל <span class="num ltr">${S.me.emailMasked || '—'}</span> ${S.me.emailVerified ? h`<b class="good">(מאומת)</b>` : h`<b class="bad">(טרם אומת)</b>`} · שם משתמש: <b>${S.me.username || 'לא הוגדר'}</b></p>
       <div class="row" style="gap:8px">${field('שם משתמש לכניסה', raw(`<input id="un" class="ltr" autocapitalize="none" value="${esc(S.me.username || '')}">`))}<button class="btn sm sec" id="sun" style="align-self:end">שמירה</button></div>
       <p class="tiny muted">אחרי ההגדרה — התנתק והיכנס פעם אחת עם שם המשתמש כדי לוודא שהוא עובד. הכניסה בדוא״ל ממשיכה לעבוד.</p>
-      <button class="btn sm sec" id="rcv">הפקת קודי שחזור חדשים</button>
-      ${field('סיסמה נוכחית', raw('<input id="cp" type="password" autocomplete="current-password">'))}${field('סיסמה חדשה', raw('<input id="np" type="password" autocomplete="new-password">'))}
-      <button class="btn sm sec" id="chp">שינוי סיסמה</button></div>`;
+      <h3 style="margin-top:14px">שינוי סיסמה</h3>
+      ${field('סיסמה נוכחית', raw('<input id="cp" type="password" autocomplete="current-password">'))}${field('סיסמה חדשה', raw('<input id="np" type="password" autocomplete="new-password">'), 'לפחות 10 תווים, אותיות ומספרים. יישלח קוד לדוא״ל לאישור.')}
+      <button class="btn sm sec" id="chp">שינוי סיסמה</button>
+      <h3 style="margin-top:14px">שינוי כתובת הדוא״ל</h3>
+      ${field('כתובת חדשה', raw('<input id="ne" type="email" class="ltr" autocapitalize="none" autocomplete="email">'), 'יישלח קוד לכתובת הנוכחית וקוד לכתובת החדשה. השינוי נכנס רק אחרי ששניהם הוזנו.')}
+      <button class="btn sm sec" id="che">שינוי כתובת</button></div>`;
   let ptype = st.periodType;
   $$('#pt button', main).forEach(b => b.onclick = () => { ptype = b.dataset.v; $$('#pt button', main).forEach(x => x.classList.toggle('on', x === b)); });
   if (W()) $('#ss', main).onclick = async () => { try { await api('POST', '/api/settings', { periodType: ptype, weekStart: $('#ws', main).value, reserve: $('#rv', main).value, categories: $('#ct', main).value.split(',').map(s => s.trim()), businessName: $('#bn', main).value, businessId: $('#bi', main).value, businessPhone: $('#bp', main).value, officialReceipts: $('#of', main).checked }); sessionStorage.removeItem('period'); await reloadMe(); toast('ההגדרות נשמרו'); } catch (e) { toast(e.message, true); } };
   $('#sun', main).onclick = async () => { try { await api('POST', '/api/auth/username', { username: $('#un', main).value }); await reloadMe(true); toast('שם המשתמש נשמר. נסה להיכנס איתו.'); } catch (e) { toast(e.message, true); } };
-  $('#rcv', main).onclick = async () => {
-    if (!confirm('להפיק קודי שחזור חדשים? הקודים הקודמים יפסיקו לעבוד.')) return;
-    try { const o = await api('POST', '/api/auth/recovery', {}); sheet('קודי שחזור חדשים', h`<p class="small">שמור אותם במקום בטוח (לא בטלפון הזה). כל קוד עובד פעם אחת.</p><p class="code">${o.recovery.join('  ')}</p>`); } catch (e) { toast(e.message, true); }
+  // שינוי סיסמה / דוא״ל: הבקשה נשלחת, ואז מסך קוד מהדוא״ל. השינוי נשמר רק אחרי קוד נכון.
+  const withCode = (title, start, kind, done) => async () => {
+    let out; try { out = await start(); } catch (e) { return toast(e.message, true); }
+    const s = sheet(title, h`<div id="wc"></div>`); const ch = out.challenge;
+    codeBox($('#wc', s.el), { info: out, backLabel: 'ביטול', onBack: () => s.close(true),
+      onVerify: async (code, code2) => { await api('POST', `/api/auth/${kind}/confirm`, { challenge: ch, code, code2 }); s.close(true); await done(); },
+      onResend: () => api('POST', `/api/auth/${kind}/resend`, { challenge: ch }) });
   };
-  $('#chp', main).onclick = async () => { try { await api('POST', '/api/auth/password', { current: $('#cp', main).value, password: $('#np', main).value }); toast('הסיסמה שונתה. שאר החיבורים נותקו.'); } catch (e) { toast(e.message, true); } };
+  $('#chp', main).onclick = withCode('שינוי סיסמה', () => api('POST', '/api/auth/password', { current: $('#cp', main).value, password: $('#np', main).value }), 'password',
+    () => { $('#cp', main).value = ''; $('#np', main).value = ''; toast('הסיסמה שונתה. שאר החיבורים נותקו.'); });
+  $('#che', main).onclick = withCode('שינוי כתובת הדוא״ל', () => api('POST', '/api/auth/email', { email: $('#ne', main).value }), 'email',
+    async () => { await reloadMe(true); toast('כתובת הדוא״ל עודכנה ואומתה. שאר החיבורים נותקו.'); settingsView(main, reloadMe); });
   connectPhoneUI($('#push', main));
   if (!O()) return;
   const bk = async () => {
