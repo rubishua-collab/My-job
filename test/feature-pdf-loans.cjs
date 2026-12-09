@@ -50,7 +50,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     pdf1 = await genPdf('acc.pdf'); const buf = fs.readFileSync(pdf1); assert.strictEqual(buf.slice(0, 5).toString(), '%PDF-');
   });
   await step('התוכן של הקובץ: ״פירוט הלוואות שנמסרו״ — ליאור נבא 10,000 ״1650 כפול 10״, רונן בוריסוב 3,200 ״חידוש״, איציק לחמני (בקשה מוקדמת); בלי בקשה שלא נמסרה ובלי יום אחר; כל הלוואה פעם אחת', async () => {
-    const r = await p.evaluate(async (id) => { const m = await import('/js/features/work-tools-lib.js'); const a = await (await fetch('/api/accounts/' + id)).json(); const base = { kind: 'work', date: a.date, entries: a.entries.filter(e => e && (e.n || e.a)), expenses: (a.expenses || []).filter(x => x && (x.n || x.a)) }; return { with: m.workHTML({ ...base, loans: (a._lreq || []).filter(q => q.given) }), without: m.workHTML(base) }; }, W);
+    const r = await p.evaluate(async (id) => { const m = await import('/js/features/work-tools-lib.js'); const a = await (await fetch('/api/accounts/' + id)).json(); const base = { kind: 'work', date: a.date, entries: a.entries.filter(e => e && (e.n || e.a)), expenses: (a.expenses || []).filter(x => x && (x.n || x.a)), _stl: a._stl }; return { with: m.workHTML({ ...base, loans: (a._lreq || []).filter(q => q.given) }), without: m.workHTML(base) }; }, W);
     html = r.with; htmlNoLoans = r.without;
     const box = await p.evaluate((h) => { const d = document.createElement('div'); d.innerHTML = h; document.body.appendChild(d); const el = d.querySelector('.lgv'); const t = [...el.querySelectorAll('.lgv-i')].map(i => i.querySelector('.lgv-top').innerText.replace(/\s+/g, ' ') + ' | ' + i.querySelector('.lgv-m').innerText.replace(/\s+/g, ' ') + ' | ' + (i.querySelector('.lgv-note')?.dataset.note || '') + ' | ' + (i.querySelector('.lgv-note')?.innerText || '')).join('\n'); const out = el.querySelector('.lgv-h').innerText + '\n' + t; d.remove(); return out; }, html);
     console.log('   ' + box.split('\n').join('\n   '));
@@ -78,8 +78,8 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     const r = await p.evaluate(async (h) => {
       const st = document.createElement('div'); st.id = 'wt-pdf-stage'; document.body.appendChild(st); st.innerHTML = '<article class="report wt-rep">' + h + '</article>';
       const W = 794, sR = st.getBoundingClientRect(), totalH = Math.ceil(st.scrollHeight), cand = [];
-      st.querySelectorAll('tbody tr, tfoot tr, .rl').forEach(tr => cand.push(tr.getBoundingClientRect().bottom - sR.top));
-      st.querySelectorAll('.rs, .cblock').forEach(s => cand.push(s.getBoundingClientRect().top - sR.top)); cand.sort((a, b) => a - b);
+      st.querySelectorAll('tbody tr, tfoot tr, .rl').forEach(tr => !tr.closest('.stl-box,.stl-sum') && cand.push(tr.getBoundingClientRect().bottom - sR.top)); // ״סיכום חשבון״ לא נחתך
+      st.querySelectorAll('.rs, .cblock, .stl-box, .stl-sum').forEach(s => cand.push(s.getBoundingClientRect().top - sR.top)); cand.sort((a, b) => a - b);
       const pageH = W * (277 / 190), sl = []; let y = 0;
       while (y < totalH - 1) { const lim = y + pageH; if (lim >= totalH) { sl.push([y, totalH]); break; } let bb = 0; for (const c of cand) if (c > y + pageH * 0.35 && c <= lim) bb = c; if (!bb) bb = lim; sl.push([y, bb]); y = bb; }
       const items = [...st.querySelectorAll('.lgv-i')].map(el => { const q = el.getBoundingClientRect(); return [q.top - sR.top, q.bottom - sR.top]; });

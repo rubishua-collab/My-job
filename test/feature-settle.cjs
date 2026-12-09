@@ -145,6 +145,11 @@ const T = (s) => String(s || '').replace(/\s+/g, ' ');
       const row = db.prepare("SELECT data FROM docs WHERE id=?").get(W); assert.ok(row && !String(row.data).includes('_stl'), 'לא נשמר'); db.close(); void d;
     });
     if (shots) { await o.goto(URL + '/#/acc/' + W); await o.waitForSelector('.stl-sum'); await o.locator('.stl-sum').screenshot({ path: path.join(shots, 'settle-sum.png') }); }
+    await step('הוצאה שנרשמת גם בחשבון הגובים (עותק מקושר) נוכה פעם אחת בלבד — גם כשבחשבון הגובים אין שורות גבייה', async () => {
+      await api('POST', '/api/accounts', { kind: 'collectors', date: DATE, opId: 'mk-cl' });
+      const r = await api('POST', '/api/day-expense', { date: DATE, c: BB, n: 'חניה דמה', a: 50, opId: 'dx-1' }); assert.ok(r.collId, 'נרשם עותק בחשבון הגובים');
+      const s = S(await stl(), BB); assert.strictEqual(s.exp, 150); assert.strictEqual(s.loan, 1000); assert.strictEqual(s.after, 850);
+    });
     await step('בלי שגיאות דף', async () => { assert.deepStrictEqual(errs, []); });
   } catch (e) { console.log('FATAL', e); results.push({ n: 'fatal', ok: 0 }); }
   finally {

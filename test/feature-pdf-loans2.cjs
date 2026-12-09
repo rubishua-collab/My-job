@@ -84,7 +84,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     execFileSync('pdftoppm', ['-r', '90', '-png', f, path.join(OUT, 'work')]);
   });
   await step('הסיכומים בקובץ זהים לסיכומים בלי התיבה; ״מתן הלוואה״ נספרת פעם אחת (6 הוצאות)', async () => {
-    const h = await lastStage(); const m = await p.evaluate(async (id) => { const D = await import('/js/features/work-day-pdf.js'); const a = await (await fetch('/api/accounts/' + id)).json(); return D.dayReportHTML({ kind: 'work', date: a.date, entries: a.entries.filter(e => e && (e.n || e.a)), expenses: (a.expenses || []).filter(x => x && (x.n || x.a)) }); }, W);
+    const h = await lastStage(); const m = await p.evaluate(async (id) => { const D = await import('/js/features/work-day-pdf.js'); const a = await (await fetch('/api/accounts/' + id)).json(); return D.dayReportHTML({ kind: 'work', date: a.date, entries: a.entries.filter(e => e && (e.n || e.a)), expenses: (a.expenses || []).filter(x => x && (x.n || x.a)), _stl: a._stl }); }, W); // כולל ״סיכום חשבון״ — כמו בקובץ
     const noTime = (x) => x.replace(/הופק: <span class="num">[^<]*<\/span>/, 'הופק'); // שעת ההפקה שונה בין שתי ההפקות
     assert.strictEqual(noTime(box1.noBox.replace(/^<article[^>]*>|<\/article>$/g, '')), noTime(m), 'בלי התיבה — זהה בדיוק');
     assert.ok(/סה״כ הוצאות \(6\)/.test(h)); assert.strictEqual((h.match(/מתן הלוואה — ליאור נבא/g) || []).length, 1);

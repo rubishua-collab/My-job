@@ -87,11 +87,14 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     await o.reload(); await o.waitForSelector('[data-wpdf-file]');
     await o.evaluate(() => { window.__pdf = []; new MutationObserver(() => { const s = document.getElementById('wt-pdf-stage'); if (s && s.innerHTML) window.__pdf.push(s.innerHTML); }).observe(document.body, { childList: true, subtree: true }); });
     await o.click('[data-wpdf-file]'); await o.waitForFunction(() => window.__pdf.length > 0, null, { timeout: 20000 });
-    const txt = (await o.evaluate(() => window.__pdf[window.__pdf.length - 1])).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    const raw = await o.evaluate(() => window.__pdf[window.__pdf.length - 1]);
+    const txt = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    // בלי ״סיכום חשבון״ (תיבה נפרדת שמציגה את אותו נאסף פעם נוספת, בכוונה)
+    const txt0 = await o.evaluate((h) => { const d = document.createElement('div'); d.innerHTML = h; d.querySelectorAll('.stl-box,.stl-sum').forEach(x => x.remove()); return d.innerHTML; }, raw).then(h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '));
     assert.match(txt, /19:00 ✓ איציק לחמני נגבה יותר 1,650 ₪ 1,850 ₪ מעבר למתוכנן 200 ₪/);
     assert.match(txt, /סה״כ בן \(2 לקוחות · 1 נגבו\) 2,100 ₪ 1,850 ₪ נשאר לגבייה 450 ₪ מתוכם שולם מעבר למתוכנן 200 ₪/);
     assert.match(txt, /צפוי \(3 לקוחות\) 2,800 ₪ נגבה בפועל \(1 לקוחות, כולל גבייה חלקית\) 1,850 ₪ נשאר לגבייה 1,150 ₪ מתוכם שולם מעבר למתוכנן 200 ₪/);
-    assert.strictEqual((txt.match(/1,850 ₪/g) || []).length, 4, 'השורה, הכותרת של בן, סיכום בן וסיכום היום — בלי כפילות');
+    assert.strictEqual((txt0.match(/1,850 ₪/g) || []).length, 4, 'השורה, הכותרת של בן, סיכום בן וסיכום היום — בלי כפילות');
   });
 
   assert.deepStrictEqual(errs, []);

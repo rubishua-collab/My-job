@@ -125,7 +125,7 @@ function lgMkRec(e,ref,src){
 }
 function lgMkExp(x,ref,src){
   const rc=cleanColl(x.c), by=lgByNorm(x.by,rc);
-  return {id:'x'+(++LG.seq),kind:'exp',refs:[ref],srcs:[src.k],date:src.date,draft:src.draft,n:String(x.n||'').trim()||'הוצאה',a:r2(num(x.a)),rc,rck:collKey(rc),by,byk:lgByKey(by),lk:String(x.lk||''),nf:!!x.nf,ord:ref.i};
+  return {id:'x'+(++LG.seq),kind:'exp',refs:[ref],srcs:[src.k],date:src.date,draft:src.draft,n:String(x.n||'').trim()||'הוצאה',a:r2(num(x.a)),rc,rck:collKey(rc),by,byk:lgByKey(by),lk:String(x.lk||''),nf:!!x.nf,ord:ref.i,wk:String(x._k||''),xk:String(x.xk||'')};
 }
 function lgBuildSrc(src){
   const A=lgArrays(src); src.recs=[]; src.exps=[];
@@ -199,12 +199,19 @@ function lgPairAll(srcs,notes){
     if(pn) notes.pair.push({c:C.date,w:best.date,n:pn});
   });
 }
+// עותק מקושר של הוצאה (״הוסף הוצאה״ / ״מתן הלוואה״ נרשמות גם באיסוף היום וגם בחשבון הגובים, עם xk = מזהה ההוצאה):
+// אותה הוצאה — נספרת פעם אחת, גם כשבחשבון הגובים אין שורות גבייה שאפשר להתאים לפיהן (lgPairAll לא מצא זוג)
+function lgLinkX(srcs){
+  const W=new Map(); srcs.forEach(s=>{ if(s.k!=='w'||s.skip) return; s.exps.forEach(w=>{ if(w.wk&&!w.hidden) W.set(s.date+'|'+w.wk,w); }); });
+  srcs.forEach(s=>{ if(s.k!=='c'||s.skip) return; s.exps.forEach(c=>{ if(!c.xk||c.pairW||c.hidden) return; const w=W.get(s.date+'|'+c.xk); if(!w||w.hidden) return;
+    w.hidden='pair'; w.pairOf=c; c.pairW=w; c.refs=c.refs.concat(w.refs); c.srcs.push('w'); if(!c.by&&w.by){ c.by=w.by; c.byk=w.byk; } if(!c.lk) c.lk=w.lk; if(w.nf) c.nf=true; }); });
+}
 function lgLedger(){
   if(LG.cache&&LG.cacheVer===LG.ver) return LG.cache;
   LG.seq=0;
   const notes={ver:[],pair:[],stale:null};
   const srcs=lgSources().map(lgBuildSrc);
-  lgVersions(srcs,notes); lgStale(srcs,notes); lgPairAll(srcs,notes);
+  lgVersions(srcs,notes); lgStale(srcs,notes); lgPairAll(srcs,notes); lgLinkX(srcs);
   const recs=[], exps=[];
   srcs.forEach(s=>{ if(s.skip) return; s.recs.forEach(r=>{ if(!r.hidden) recs.push(r); }); s.exps.forEach(x=>{ if(!x.hidden) exps.push(x); }); });
   const byLk=new Map(); exps.forEach(x=>{ if(x.lk&&!byLk.has(x.lk)) byLk.set(x.lk,x); });
