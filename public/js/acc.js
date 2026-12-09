@@ -507,11 +507,11 @@ function workView(ctx, vis) {
     <div class="list">${rows.map(e => workRow(ctx, e, g.name)).join('')}</div>
     ${gx.length && App.can.finance ? `<div class="wg-x"><h3 style="margin:10px 0 4px">הוצאות</h3><div class="list">${gx.map(x => `<div class="li noc"><div class="t">${x.t ? `<span class="num">${esc(x.t)}</span> · ` : ''}${esc(String(x.n || '').trim() || 'הוצאה')}</div><div class="a">${money(num(x.a))}</div></div>`).join('')}</div></div>` : ''}
     ${App.can.finance && g.name ? `<div class="small muted" style="margin-top:6px">צפוי פחות הוצאות (החישוב של התוכנה הקודמת): ${money(g.net)}</div>` : ''}
-    ${g.name && a._stl && !ctx.filter ? (settleCss(), groupSettle(a, g)) : ''}</div>`;
+    ${g.name && !ctx.filter ? (settleCss(), groupSettle(a, g)) : ''}</div>`;
   }).join('');
   const all = calcWork(es); const ex = sum(wExpList(a).map(x => x.a));
   return `<div class="kpis"><div class="kpi"><div class="l">צפוי</div><div class="v">${money(all.total)}</div></div><div class="kpi good"><div class="l">נגבה</div><div class="v">${money(all.gotTotal)}</div></div><div class="kpi bad"><div class="l">נשאר</div><div class="v">${money(all.left)}</div></div>${App.can.finance ? `<div class="kpi"><div class="l">הוצאות</div><div class="v">${money(ex)}</div></div>` : ''}</div>
-  ${html}${a._stl && !ctx.filter && !ctx.coll ? allSettle(a, groups) : ''}${App.can.finance ? '<p class="small muted">״נטו למסירה״ = נגבה בפועל פחות ההוצאות של הגובה באותו יום. ״גבייה ברוטו (צפוי)״ ו״נשאר״ — חובות הלקוחות בלבד.</p>' : ''}
+  ${html}${!ctx.filter && !ctx.coll ? allSettle(a) : ''}${App.can.finance ? '<p class="small muted">״נטו למסירה״ = נגבה בפועל פחות ההוצאות של הגובה באותו יום. ״גבייה ברוטו (צפוי)״ ו״נשאר״ — חובות הלקוחות בלבד.</p>' : ''}
   <button class="btn ghost no-print" id="hist">היסטוריית סימונים ותיקונים</button>`;
 }
 export function workRow(ctx, e, gname) {

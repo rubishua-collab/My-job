@@ -11,6 +11,8 @@ import { buildLedger, LG_SELF } from '../../public/js/features/ledger-calc.js';
 import { r2, num, sum, collKey, cleanColl, stripInv } from '../../public/js/calc.js';
 import { knownCollectors } from '../data.js';
 import { todayIL } from '../clock.js';
+import { verifyDay, verifyMsg, dayCalc, gotAg, ag } from '../../public/js/day-calc.js';
+import { normName } from '../../public/js/calc.js';
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const F = (n) => (Math.round((+n || 0) * 100) / 100).toLocaleString('he-IL', { maximumFractionDigits: 2 }) + ' ₪';
@@ -73,7 +75,7 @@ export async function register(ctx) {
       else holder = collKey(stripInv(rc.by));
       if (holder !== ck) continue;
       const partial = rc.st === 'part';
-      out.push({ kind: 'got', date: d, t: rc.t || '', n: rc.n, a: rc.got, eff: rc.got, note: [rc.rck !== ck ? 'עבור ' + (rc.rc || 'ללא גובה') : '', partial ? `חלקי מתוך ${F(rc.due)}` : '', note].filter(Boolean).join(' · ') });
+      out.push({ kind: 'got', date: d, t: rc.t || '', n: rc.n, a: rc.got, eff: rc.got, refs: (rc.refs || []).map(r => ({ k: r.k, id: r.id, date: r.date })), note: [rc.rck !== ck ? 'עבור ' + (rc.rc || 'ללא גובה') : '', partial ? `חלקי מתוך ${F(rc.due)}` : '', note].filter(Boolean).join(' · ') });
     }
     for (const t of L.trs) {
       const d = t.date || ''; if (!d || d < start) continue;
@@ -85,7 +87,7 @@ export async function register(ctx) {
       const d = x.date || ''; if (!d || d < start) continue;
       const k = expKeyOf(x, byId);
       const pending = !!k.key && pend.has(k.key);
-      out.push({ kind: x.nf ? 'xmgr' : pending ? 'xpend' : 'exp', date: d, n: x.n, a: x.a, ...(x.lk ? { lk: x.lk } : {}), eff: x.nf || pending ? 0 : -x.a, key: k.key, work: k.work,
+      out.push({ kind: x.nf ? 'xmgr' : pending ? 'xpend' : 'exp', date: d, n: x.n, a: x.a, refs: (x.refs || []).map(r => ({ k: r.k, id: r.id, date: r.date })), ...(x.lk ? { lk: x.lk } : {}), eff: x.nf || pending ? 0 : -x.a, key: k.key, work: k.work,
         note: x.nf ? 'שולם על ידי המנהל — לא מנוכה' : pending ? 'ממתינה לאישור — עוד לא נוכתה' : '' });
     }
     for (const h of db.prepare('SELECT * FROM handovers WHERE ck=? AND date>=? ORDER BY at').all(ck, start)) {
@@ -144,7 +146,61 @@ export async function register(ctx) {
   const mgrName = () => { try { const u = db.prepare("SELECT name FROM users WHERE role='owner' ORDER BY id LIMIT 1").get(); return (u && u.name) || 'המנהל'; } catch { return 'המנהל'; } };
   ctx.mgrName = mgrName;
   // כל הגובים של התאריך: מי שיש לו שורות או הוצאות באיסוף היום, ומי שאסף בפועל (״אסף בפועל״) באותו יום
-  r.get('/api/settle/day', (req, res, { user, q }) => settleAll(ISO.test(q.get('date') || '') ? q.get('date') : todayIL(), user));
+  // ״סיכום סוף יום״ מהשרת — אותו חישוב בדיוק של המסכים וה-PDF (day-calc.js) על רשימת האיסוף של התאריך. גובה — רק שלו.
+  r.get('/api/settle/day', (req, res, { user, q }) => {
+    const date = ISO.test(q.get('date') || '') ? q.get('date') : todayIL();
+    const Ws = listDocs('accounts').filter(x => !x.deleted && x.data.kind === 'work' && x.data.date === date);
+    const out = Ws.map(W => { const D = dayCalc(W.data); return { id: W.id, title: W.data.title || '', tot: D.tot, list: D.list, verify: verifyDay(W.data, D) }; });
+    if (can.finance(user)) return { date, accounts: out };
+    need(user.role === 'collector' && user.collector_name, 'אין הרשאה');
+    const k = collKey(cleanColl(user.collector_name));
+    return { date, accounts: out.map(a => ({ id: a.id, list: a.list.filter(g => g.k === k), verify: a.verify.filter(e => collKey(cleanColl(e.c)) === k) })) };
+  });
+  // ---- סריקה רטרואקטיבית: כל רשימות האיסוף, כל הגובים וכל התאריכים. קריאה בלבד — לא משנה שום נתון ----
+  // ״הסכום שהוצג״ = מה שהציגה תיבת סוף היום בגרסאות 107–108 (מחשבון ״החשבון בינינו״): נאסף אצל הגובה + העברות משליחים
+  //   − הוצאות והלוואות − העברות לאחרים − מסירות למנהל. ״הסכום הנכון״ = מהשורות של הטבלה (day-calc.js). לכל הפרש — הרשומות שגרמו לו.
+  r.get('/api/settle/audit', (req, res, { user }) => { need(can.finance(user)); return auditAll(); });
+  ctx.settleAudit = () => auditAll();
+  function auditAll() {
+    const Src = source(), byDate = new Map();
+    for (const W of listDocs('accounts')) { if (W.deleted || W.data.kind !== 'work' || !ISO.test(W.data.date || '')) continue; (byDate.get(W.data.date) || byDate.set(W.data.date, []).get(W.data.date)).push(W); }
+    const rows = [], verify = [], dups = [];
+    const F2 = (a) => (Math.round(a) / 100);
+    const srcOf = (m) => { const L2 = (m.refs || []).map(r => (r.k === 'c' ? 'חשבון גובים' : 'רשימת איסוף') + ' ' + String(r.date || '').split('-').reverse().join('.') + (r.id ? ' [' + r.id + ']' : '')); return L2.length ? ' — מקור: ' + L2.join(' + ') : ''; };
+    for (const [date, Ws] of [...byDate.entries()].sort((a, b) => b[0].localeCompare(a[0]))) {
+      if (Ws.length > 1) dups.push({ date, ids: Ws.map(W => W.id), titles: Ws.map(W => W.data.title || '') });
+      const G = new Map(); // לפי גובה, מכל רשימות התאריך
+      for (const W of Ws) {
+        const D = dayCalc(W.data); verifyDay(W.data, D).forEach(e => verify.push({ date, work: W.id, ...e }));
+        for (const g of D.list) { if (!g.real) continue; const t = G.get(g.k) || { c: g.c, got: 0, exp: 0, rowsGot: [], xs: [] }; t.got += g._ag.got; t.exp += g._ag.exp; t.xs.push(...g.x);
+          for (const e of (W.data.entries || [])) if (e && collKey(cleanColl(e.c)) === g.k && gotAg(e) > 0) t.rowsGot.push({ n: String(e.n || '').trim(), a: gotAg(e), by: e.by && e.by !== '@' ? cleanColl(e.by) : '' });
+          G.set(g.k, t); }
+      }
+      for (const [k, t] of G) {
+        let A; try { const C = cfg(); A = account(t.c, date, date, Src, date < C.start ? { ...C, start: date, open: {} } : null); } catch { continue; }
+        const P = A.period, mv = A.moves;
+        const shownGot = ag(P.got) + ag(P.trin), shownExp = ag(P.exp), shownEnd = shownGot - shownExp - ag(P.trout) - ag(P.hand), end = t.got - t.exp;
+        if (shownGot === t.got && shownEnd === end && shownExp === t.exp) continue;
+        const causes = [];
+        // גביות: מה שנספר ב״החשבון בינינו״ מול השורות של הגובה בטבלה (לפי שם וסכום)
+        const pool = t.rowsGot.map(x => ({ ...x, used: false }));
+        for (const m of mv.filter(m => m.kind === 'got')) { const hit = pool.find(x => !x.used && normName(x.n) === normName(m.n) && x.a === ag(m.a)); if (hit) { hit.used = true; continue; }
+          causes.push({ kind: 'extra-got', a: F2(ag(m.a)), text: `נספר אצל ${t.c} אך אין שורה כזו שלו בטבלה: ״${m.n}״ ${F2(ag(m.a)).toLocaleString('he-IL')} ₪` + (m.note ? ` (${m.note})` : '') + srcOf(m), src: m.refs }); }
+        for (const x of pool.filter(x => !x.used)) causes.push({ kind: 'missing-got', a: -F2(x.a), text: `שורה של ${t.c} בטבלה שלא נספרה אצלו: ״${x.n}״ ${F2(x.a).toLocaleString('he-IL')} ₪` + (x.by ? ` — אסף בפועל ${x.by}` : '') });
+        if (P.trin) causes.push({ kind: 'trin', a: P.trin, text: `העברות משליחים שנוספו: ${P.trin.toLocaleString('he-IL')} ₪` });
+        if (P.trout) causes.push({ kind: 'trout', a: -P.trout, text: `העברות לגובים אחרים שנוכו: ${P.trout.toLocaleString('he-IL')} ₪` });
+        if (P.hand) causes.push({ kind: 'hand', a: -P.hand, text: `מסירות כסף למנהל שנוכו באותו יום: ${P.hand.toLocaleString('he-IL')} ₪` });
+        // הוצאות
+        const xp = t.xs.map(x => ({ ...x, used: false }));
+        for (const m of mv.filter(m => m.kind === 'exp')) { const hit = xp.find(x => !x.used && normName(x.n) === normName(m.n) && ag(x.a) === ag(m.a)); if (hit) { hit.used = true; continue; }
+          causes.push({ kind: 'extra-exp', a: -m.a, text: `הוצאה שנוכתה ואינה ברשימת ההוצאות של ${t.c} באותו יום (או נוכתה פעם נוספת): ״${m.n}״ ${m.a.toLocaleString('he-IL')} ₪` + srcOf(m), src: m.refs }); }
+        for (const x of xp.filter(x => !x.used)) causes.push({ kind: 'missing-exp', a: x.a, text: `הוצאה ברשימה שלא נוכתה: ״${x.n}״ ${x.a.toLocaleString('he-IL')} ₪` + (mv.some(m => (m.kind === 'xpend' || m.kind === 'xmgr') && normName(m.n) === normName(x.n)) ? ' (סומנה ״ממתינה לאישור״ / ״שולם ע״י המנהל״)' : '') });
+        rows.push({ date, works: Ws.map(W => W.id), c: t.c, shownGot: F2(shownGot), got: F2(t.got), shownExp: F2(shownExp), exp: F2(t.exp), shownEnd: F2(shownEnd), end: F2(end), diff: F2(shownEnd - end), causes });
+      }
+    }
+    const sumDiff = rows.reduce((s2, x) => s2 + ag(x.diff), 0), sumAbs = rows.reduce((s2, x) => s2 + Math.abs(ag(x.diff)), 0);
+    return { at: now(), dates: byDate.size, rows, verify, dups, totals: { n: rows.length, colls: new Set(rows.map(x => x.c)).size, sumDiff: F2(sumDiff), sumAbs: F2(sumAbs) } };
+  }
   ctx.settleAll = (date, user) => settleAll(date, user);
   function settleAll(date, user) {
     const S = source(), names = new Map();
@@ -183,6 +239,10 @@ export async function register(ctx) {
     if (!ISO.test(d || '') || d > todayIL()) throw err(400, 'אפשר לסגור רק יום שכבר התחיל');
     if (d < C.start) throw err(400, 'התאריך לפני תחילת החשבון');
     if (isClosed(ck, d)) return { ok: true, already: true };
+    // בקרה חשבונאית לפני סגירה: רשימת האיסוף של היום — שורות מול סיכום, אגורה אחת אי התאמה = לא סוגרים
+    for (const W of listDocs('accounts').filter(x => !x.deleted && x.data.kind === 'work' && x.data.date === d)) {
+      const E = verifyDay(W.data, undefined, cName); if (E.length) throw Object.assign(err(409, verifyMsg(E, d)), { extra: { verify: E, work: W.id } });
+    }
     const o = C.open[ck] || null, open = r2(num(o && o.a)), all = movesOf(ck, S, C);
     const bl = blockersOf(ck, d, all);
     if (bl.length) throw Object.assign(err(409, `אי אפשר לסגור את ${dmyS(d)} ל${cleanColl(cName)}: ` + bl.join(' · ') + '. קודם מטפלים בהם.'), { extra: { blockers: bl } });

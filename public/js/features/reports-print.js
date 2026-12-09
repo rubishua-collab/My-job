@@ -1,5 +1,6 @@
 // חשבון מודפס (דוח), טקסט לשיתוף, השוואה לחשבון הקודם, PDF ושיתוף — הועתק מהתוכנה המקורית (app.html).
 // הפונקציות שמייצרות את הדוח הועתקו כמו שהן; כל הסכומים מגיעים מפונקציות החישוב המקוריות ב-calc.js.
+import { verifyDay, verifyMsg } from '../day-calc.js';
 import { custN, groupSettle, allSettle, SETTLE_CSS } from '../settle.js';
 import { calcMorning, calcCollectors, calcSplit, calcWork, workGroups, wExpList, num, r2, sum, normName, cleanPh, ST_GOT, ST_NOT, ST_NA, ST_PASS, CHANGE, NOC_SP , calcPLine} from '../calc.js';
 import { loadVendor } from '../registry.js';
@@ -295,6 +296,7 @@ export function splitHTML(acc,opts){
 function stageEl(){ let s=document.getElementById('pdf-stage'); if(!s){ s=document.createElement('div'); s.id='pdf-stage'; document.body.appendChild(s); } return s; }
 export async function buildPdf(html,acc,popts){
   popts=popts||{};
+  if(acc&&acc.kind==='work'){ const E=verifyDay(acc); if(E.length) throw new Error(verifyMsg(E,acc.date)); } // בקרה חשבונאית — אי התאמה: הדוח לא מופק
   await Promise.all([loadVendor('html2canvas.min.js'),loadVendor('jspdf.umd.min.js')]);
   lgvStyle(); const stage=stageEl(); stage.innerHTML='<article class="report">'+html+'</article>';
   try{
@@ -356,7 +358,7 @@ export async function sharePdf(html,acc,text,box,btn){
     download(blob,name); box.innerHTML=shareHelp(name,text,true);
     const rb=box.querySelector('[data-resave]'); if(rb) rb.onclick=()=>{ if(lastPdf) download(lastPdf.blob,lastPdf.name); };
   }catch(e){
-    box.innerHTML='<div class="note err">לא הצלחתי ליצור PDF. '+esc(e&&e.message||'')+'</div>';
+    box.innerHTML='<div class="note err" style="white-space:pre-line">לא הצלחתי ליצור PDF. '+esc(e&&e.message||'')+'</div>';
   }finally{ btn.disabled=false; btn.textContent=prev; }
 }
 

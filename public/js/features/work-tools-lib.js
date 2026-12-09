@@ -245,7 +245,7 @@ function wDupInfo(entries){
 // מקור: שורות 2931-2951
 function wCollAcc(acc,name){
   const cn=v=>collKey(cleanColl(v.c)), pick=v=>name===NOC_SP?!cn(v):cn(v)===collKey(name);
-  return {kind:'work',date:acc.date,coll:name,entries:(acc.entries||[]).filter(pick),expenses:(acc.expenses||[]).filter(pick),_stl:acc._stl?{...acc._stl,list:(acc._stl.list||[]).filter(x=>collKey(cleanColl(x.c))===collKey(name))}:null}; // ״סיכום חשבון״ — רק שלו
+  return {kind:'work',date:acc.date,coll:name,entries:(acc.entries||[]).filter(pick),expenses:(acc.expenses||[]).filter(pick)};
 }
 /* העתקה נפרדת לכל גובה: הבלוק של גובה אחד בלבד, כטקסט */
 function wCollText(acc,name){

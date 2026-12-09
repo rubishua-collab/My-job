@@ -1,9 +1,10 @@
 // ״סיכום חשבון״ לכל גובה — מודול אחד לכל המסכים וה-PDF (איסוף יום, דף הגבייה של המנהל ושל הגובה, דוחות PDF, תצוגה לפני הדפסה).
 // 1) ספירת לקוחות (custStats): לפי לקוח ולא לפי שורה — חלקים של אותו חוב (dg) הם לקוח אחד; ״שילם במלואו״ רק כשנאסף כל החוב,
 //    ״שילם חלקית״ כשנאסף פחות — והוא נשאר ״עם יתרה פתוחה״ עד שנסגר כל החוב; ״לא שילם״ — לא נאסף כלום.
-// 2) ההתחשבנות (S — מהשרת, a._stl): אותו חישוב של ״החשבון בינינו״ — יתרה קודמת + נאסף בפועל אצל הגובה + העברות משליחים
-//    − הוצאות שאושרו − הלוואות מכספי הגבייה − העברות לגובים אחרים − מסירות למנהל = יתרה סופית. כל תנועה נספרת פעם אחת.
+// 2) ״סיכום סוף יום״ (settleHTML / settleSumHTML): המספרים מ-day-calc.js בלבד — מאותן שורות והוצאות שבטבלה של אותו יום;
+//    נאסף בפועל − הוצאות = נשאר אצל הגובה סוף יום. בלי יתרות מימים קודמים.
 import { num, r2, normStatus, ST_GOT, collKey, cleanColl } from './calc.js';
+import { dayCalc, dayOf } from './day-calc.js';
 
 const fmt = (n) => (Math.round((+n || 0) * 100) / 100).toLocaleString('he-IL', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -29,63 +30,54 @@ export function custStats(rows) {
   }
   return { n: G.size, full, part, none, open, paid: full + part, due: r2(due), got: r2(got), left: r2(left) };
 }
-export const stlOf = (stl, name) => stl && Array.isArray(stl.list) ? stl.list.find(x => collKey(x.c) === collKey(cleanColl(name))) || null : null;
-const sameP = (a, b) => collKey(a) === collKey(b);
+export const stlOf = () => null; // (הוחלף) — ״סיכום סוף יום״ מחושב מהשורות בלבד: day-calc.js
 
-// נטו סוף יום של הגובה (רק היום): נאסף + העברות משליחים − הוצאות − הלוואות מכספי הגבייה − העברות לאחרים − מה שמסר למנהל
-export const dayNet = (S) => r2(S.after - (S.pre ? 0 : S.before));
-export function finalLine(S, name) {
-  const v = dayNet(S);
-  if (Math.abs(v) < 0.005) return { cls: 'zero', head: 'סוף יום – ' + name + ': מאוזן', amt: 0 };
-  if (v > 0) return { cls: 'pos', head: 'נשאר אצל ' + name + ' סוף יום', amt: v };
-  return { cls: 'neg', head: name + ' צריך לקבל', amt: -v };
+// ״סיכום סוף יום | גובה״ — מתחת לטבלה של כל גובה. רק היום הזה: צפוי, נאסף בפועל, נשאר לגבייה, פירוט הוצאות, ובגדול כמה נשאר אצלו.
+export function settleHTML({ g, date }) {
+  if (!g || !g.real) return '';
+  const row = (l, v, cls = '') => '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + l + '</td><td class="a">' + ils(v) + '</td></tr>';
+  const neg = g.end < 0, zero = Math.abs(g.end) < 0.005;
+  let h = '<div class="stl-box' + (neg ? ' stl-neg' : zero ? ' stl-zero' : '') + '" data-stl="' + esc(g.c) + '"><div class="stl-h"><b>סיכום סוף יום | ' + esc(g.c) + '</b><span class="num">' + esc(dmy(date)) + '</span></div><table class="stl-t"><tbody>';
+  h += row('סה״כ צפוי לגבייה', g.due) + row('סה״כ נאסף בפועל', g.got, 'stl-got') + row('נשאר לגבייה', g.left);
+  if (g.sp.length) h += '<tr class="stl-items"><td colspan="2">כולל גבייה מיוחדת: ' + g.sp.map(x => esc(x.n) + ' ' + ils(x.a)).join(' · ') + '</td></tr>';
+  if (g.x.length) { h += '<tr class="stl-sep"><td colspan="2">פירוט הוצאות</td></tr>' + g.x.map(x => row(esc(x.n), x.a, 'stl-xi')).join(''); }
+  h += row('סה״כ הוצאות', g.exp, 'stl-xt');
+  if (g.byOther.length) h += '<tr class="stl-items"><td colspan="2">לידיעה: ' + g.byOther.map(x => esc(x.n) + ' ' + ils(x.a) + ' — אסף בפועל ' + esc(x.by)).join(' · ') + '</td></tr>';
+  if (g.forOthers.length) h += '<tr class="stl-items"><td colspan="2">לידיעה: ' + esc(g.c) + ' אסף גם עבור גובים אחרים (נספר אצלם): ' + g.forOthers.map(x => esc(x.n) + ' ' + ils(x.a) + ' (' + esc(x.c) + ')').join(' · ') + '</td></tr>';
+  h += '</tbody></table><div class="stl-fin"><div class="stl-fh">' + (neg ? esc(g.c) + ' צריך לקבל סוף יום' : 'נשאר אצל ' + esc(g.c) + ' סוף יום') + '</div><div class="stl-fa">' + ils(Math.abs(g.end)) + '</div></div></div>';
+  return h;
 }
-
-// תיבה קצרה מתחת לכל גובה: מה נאסף, מה יצא, וכמה נשאר אצלו סוף יום
-export function settleHTML({ name, C, S }) {
-  if (!S) return '';
-  const F = finalLine(S, name), xs = (S.xs || []).filter(x => x.kind === 'exp' && !x.loan);
-  const parts = ['נאסף ' + ils(r2(S.got + (S.trin || 0)))];
-  if (S.exp) parts.push('הוצאות ' + ils(S.exp) + (xs.length ? ' <span class="stl-x">(' + xs.map(x => esc(x.n)).join(', ') + ')</span>' : ''));
-  if (S.loan) parts.push('הלוואות ' + ils(S.loan));
-  if (S.trout) parts.push('העביר לגובה אחר ' + ils(S.trout));
-  if (S.hand) parts.push('מסר למנהל ' + ils(S.hand));
-  let h = '<div class="stl-box stl-' + F.cls + '" data-stl="' + esc(name) + '"><div class="stl-l">' + parts.join(' · ') + '</div>';
-  h += '<div class="stl-fin"><span class="stl-fh">' + esc(F.head) + '</span>' + (F.cls === 'zero' ? '' : ' <b class="stl-fa">' + ils(F.amt) + '</b>') + '</div>';
-  const more = [];
-  if (C && C.left > 0.004) more.push('נותר לגבות מלקוחות ' + ils(C.left) + ' (' + C.open + ')');
-  if (!S.pre && Math.abs(S.before) > 0.004) more.push('עם יתרה מימים קודמים (' + ils(S.before) + '): ' + ils(S.after));
-  if (more.length) h += '<div class="stl-m">' + more.join(' · ') + '</div>';
-  return h + '</div>';
-}
-
-// סוף הדוח: לכל גובה כמה נשאר אצלו סוף יום, וסה״כ
-export function settleSumHTML(items) {
-  const L = items.filter(x => x.S);
-  if (!L.length) return '';
-  const rows = L.map(x => { const F = finalLine(x.S, x.name); return '<tr><td>' + esc(x.name) + '</td><td class="a stl-' + F.cls + 'c">' + (F.cls === 'neg' ? 'צריך לקבל ' : '') + ils(F.amt) + '</td></tr>'; }).join('');
-  const tot = r2(L.reduce((t, x) => t + dayNet(x.S), 0));
-  return '<section class="stl-sum"><table class="stl-st"><thead><tr><th>נשאר אצל כל גובה סוף יום</th><th class="a"></th></tr></thead><tbody>' + rows +
-    '<tr class="stl-tot"><td>סה״כ</td><td class="a">' + ils(tot) + '</td></tr></tbody></table></section>';
+// סוף הדוח: לכל גובה — נאסף, הוצאות, נשאר סוף יום; וסה״כ
+export function settleSumHTML(D) {
+  const L = (D && D.list || []).filter(g => g.real);
+  if (L.length < 2) return '';
+  const rows = L.map(g => '<tr><td>' + esc(g.c) + '</td><td class="a">' + ils(g.got) + '</td><td class="a">' + ils(g.exp) + '</td><td class="a' + (g.end < 0 ? ' stl-negc' : '') + '">' + ils(g.end) + '</td></tr>').join('');
+  const t = L.reduce((a, g) => ({ got: a.got + g._ag.got, exp: a.exp + g._ag.exp, end: a.end + g._ag.end }), { got: 0, exp: 0, end: 0 });
+  return '<section class="stl-sum"><table class="stl-st"><thead><tr><th>סיכום סוף יום — כל הגובים</th><th class="a">נאסף בפועל</th><th class="a">הוצאות</th><th class="a">נשאר סוף יום</th></tr></thead><tbody>' + rows +
+    '<tr class="stl-tot"><td>סה״כ</td><td class="a">' + ils(t.got / 100) + '</td><td class="a">' + ils(t.exp / 100) + '</td><td class="a">' + ils(t.end / 100) + '</td></tr></tbody></table></section>';
 }
 
 export const SETTLE_CSS = `
-.stl-box{break-inside:avoid;page-break-inside:avoid;border:2px solid #b8913f;border-radius:10px;margin:10px 0 14px;padding:8px 12px;background:#fff8ea;color:#14233a;direction:rtl;text-align:right}
-.stl-box.stl-neg{border-color:#b42318;background:#fdeeee}.stl-box.stl-zero{border-color:#1f8a5a;background:#eaf7f0}
-.stl-l{font-size:13.5px;line-height:1.6}.stl-l .num{font-weight:700}.stl-x{color:#5b6576;font-size:12px}
-.stl-fin{margin-top:4px;font-size:16px;font-weight:800}.stl-fa{font-size:22px;font-weight:900}
-.stl-pos .stl-fin{color:#7a4300}.stl-neg .stl-fin{color:#9b1c1c}.stl-zero .stl-fin{color:#14633f}
-.stl-m{font-size:12px;color:#5b6576;margin-top:2px}
-.stl-posc{color:#7a4300}.stl-negc{color:#b42318}.stl-zeroc{color:#14633f}
-.stl-sum{break-inside:avoid;page-break-inside:avoid;margin:16px 0;direction:rtl;text-align:right}
-.stl-st{width:100%;border-collapse:collapse;font-size:14px}.stl-st th{background:#1c3557;color:#fff;padding:6px 10px;text-align:right}.stl-st td{padding:6px 10px;border-bottom:1px solid #e6e9ef}.stl-st td.a{text-align:left;white-space:nowrap;font-weight:700}
+.stl-box{break-inside:avoid;page-break-inside:avoid;border:2px solid #b8913f;border-radius:12px;margin:12px 0 18px;overflow:hidden;background:#fff;color:#14233a;direction:rtl;text-align:right}
+.stl-box.stl-neg{border-color:#b42318}.stl-box.stl-zero{border-color:#1f8a5a}
+.stl-h{display:flex;justify-content:space-between;gap:8px;background:#1c3557;color:#fff;padding:8px 12px;font-size:15px}
+.stl-t{width:100%;border-collapse:collapse;font-size:14px}.stl-t td{padding:5px 12px;border-bottom:1px solid #e6e9ef}.stl-t td.a{text-align:left;white-space:nowrap;font-weight:700}
+.stl-sep td{background:#f1f4f8;font-weight:800;color:#1c3557}.stl-xi td{font-size:13px}.stl-xt td{font-weight:800}.stl-got td{font-weight:800}
+.stl-items td{font-size:12px;color:#5b6576;background:#fafbfc}
+.stl-fin{text-align:center;padding:10px 12px 12px;border-top:3px double #1c3557;background:#fff5e0;color:#7a4300}
+.stl-neg .stl-fin{background:#fdeaea;color:#9b1c1c}.stl-zero .stl-fin{background:#e8f6ee;color:#14633f}
+.stl-fh{font-weight:800;font-size:17px}.stl-fa{font-weight:900;font-size:30px;line-height:1.25}
+.stl-negc{color:#b42318}
+.stl-sum{break-inside:avoid;page-break-inside:avoid;margin:18px 0;direction:rtl;text-align:right}
+.stl-st{width:100%;border-collapse:collapse;font-size:13.5px}.stl-st th{background:#1c3557;color:#fff;padding:6px 8px;text-align:right}.stl-st th.a,.stl-st td.a{text-align:left;white-space:nowrap}.stl-st td{padding:6px 8px;border-bottom:1px solid #e6e9ef}.stl-st td.a{font-weight:700}
 .stl-st .stl-tot td{font-weight:900;border-top:2px solid #1c3557;background:#eef2f8}
+@media (max-width:520px){.stl-st{font-size:12px}.stl-st th,.stl-st td{padding:4px 5px}.stl-fa{font-size:26px}}
 `;
 let cssOn = false;
 export function settleCss() { if (cssOn || typeof document === 'undefined') return; cssOn = true; const s = document.createElement('style'); s.textContent = SETTLE_CSS; document.head.appendChild(s); }
 // ספירת הלקוחות של חישוב calcWork (נשמרת על האובייקט — מחושבת פעם אחת)
 export const custN = (c) => c._cs || (c._cs = custStats((c.rows || []).concat(c.sp || [])));
-// בלוק הסיכום של גובה אחד + הטבלה המרכזת בסוף — לשימוש בכל הדוחות של איסוף יום
-const realC = (n) => !!n && n !== 'ללא גובה' && n !== 'לשנות';
-export const groupSettle = (acc, g, C) => realC(g.name) ? settleHTML({ name: g.name, date: acc.date, C: C || custN(g.calc), S: stlOf(acc._stl, g.name), mgr: (acc._stl && acc._stl.mgr) || 'המנהל' }) : '';
-export const allSettle = (acc, gs, cOf) => acc._stl && (gs || []).filter(g => realC(g.name)).length > 1 ? settleSumHTML((gs || []).filter(g => realC(g.name)).map(g => ({ name: g.name, C: cOf ? cOf(g) : custN(g.calc), S: stlOf(acc._stl, g.name) })), acc._stl.mgr || 'המנהל') : '';
+// בלוק ״סיכום סוף יום״ של גובה וטבלה מרכזת — מאותו חישוב (dayCalc) על אותו חשבון שהטבלה מציגה
+export const dayOfAcc = (acc) => dayCalc(acc); // בכל ציור מחדש — מהנתונים העדכניים (בלי זיכרון מטמון)
+export const groupSettle = (acc, g) => settleHTML({ g: dayOf(dayOfAcc(acc), g.name || g.c), date: acc.date });
+export const allSettle = (acc) => settleSumHTML(dayOfAcc(acc));

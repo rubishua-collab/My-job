@@ -1,5 +1,6 @@
 // PDF של רשימת איסוף (כל הרשימה או גובה אחד) — buildPdf ו-sharePdf מהתוכנה המקורית (app.html 5180-5228),
 // עם html2canvas + jsPDF שנשמרו מקומית. העיצוב (app.html 241-293, 365, 413-418) מוגבל ל-.wt-rep כדי לא להתנגש בשאר המסכים.
+import { verifyDay, verifyMsg } from '../day-calc.js';
 import { SETTLE_CSS } from '../settle.js';
 import { lgvStyle } from './loans-box.js';
 import { loadVendor } from '../registry.js';
@@ -75,6 +76,8 @@ export function ensureStyle() { if (styled) return; styled = true; const s = doc
 
 // מקור: buildPdf (app.html 5180-5211)
 export async function buildPdf(html, acc) {
+  // בקרה חשבונאית לפני הפקה: אי התאמה של אגורה אחת — הדוח לא מופק
+  if (acc && acc.kind === 'work') { const E = verifyDay(acc); if (E.length) throw new Error(verifyMsg(E, acc.date)); }
   ensureStyle(); lgvStyle();
   await Promise.all([loadVendor('html2canvas.min.js'), loadVendor('jspdf.umd.min.js')]);
   let stage = document.getElementById('wt-pdf-stage');
@@ -137,6 +140,6 @@ export async function sharePdf(html, acc, text, box, btn) {
     } catch (e) { if (e && e.name === 'AbortError') return; }
     download(blob, name); box.innerHTML = shareHelp(name, text, true);
   } catch (e) {
-    box.innerHTML = '<div class="note err">לא הצלחתי ליצור PDF. ' + esc(e && e.message || '') + '</div>';
+    box.innerHTML = '<div class="note err" style="white-space:pre-line">לא הצלחתי ליצור PDF. ' + esc(e && e.message || '') + '</div>';
   } finally { btn.disabled = false; btn.textContent = prev; }
 }

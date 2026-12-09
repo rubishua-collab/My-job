@@ -60,7 +60,6 @@ r.get('/api/accounts/:id', (req, res, { user, params }) => {
     const ln = featureCtx.pmLine ? featureCtx.pmLine(a.id, d.data) : null; if (ln) extra._line = ln; // ״קרן הקו״ לפי השקעה מקורית (הקו עם צחי)
   }
   if (a.kind === 'work') attachNotes(listDocs, a); // הערות מהפיצול מתחת לשם הלקוח (תמיד מהנוסח העדכני)
-  if (a.kind === 'work' && featureCtx.settleAll && (can.finance(user) || user.collector_name)) { try { extra._stl = featureCtx.settleAll(a.date, user); } catch (e) { console.error('settle', e); } } // ״סיכום חשבון״ לכל גובה — אותו חישוב של ״החשבון בינינו״
   if (can.finance(user)) attachLoanReqs(listDocs, getDoc, a); // בקשות הלוואה שהועברו לתאריך הזה (לתצוגה בלבד)
   if (a.kind === 'split' && can.finance(user)) extra._day = dayInfo(listDocs, a.date); // הוצאות הגובים ו״נגבה בפועל״ מאיסוף היום של אותו תאריך
   if (a.kind === 'split' && can.finance(user)) {
