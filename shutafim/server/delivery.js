@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 // שליחת דוא״ל דרך Resend (RESEND_API_KEY, MAIL_FROM). קודים, קישורים ומפתחות לא נכתבים ליומן השרת.
 
 // ---------- דוא״ל הזמנה עם קוד אימות (Resend) ----------
@@ -14,24 +15,57 @@ const resendError = (status, body) => {
   if (status === 422 && /to/i.test(m)) return 'כתובת הנמען נדחתה על ידי ספק הדיוור';
   return `ספק הדיוור החזיר שגיאה (${status}${n ? ' ' + n : ''})`;
 };
-export async function sendInviteMail({ to, name, link, code, expiresAt, codeMinutes }) {
-  if (!mailConfigured()) return { status: 'not_configured', error: 'שירות הדיוור לא מוגדר בשרת (RESEND_API_KEY ו-MAIL_FROM)' };
+// כתובת השולח: אם MAIL_FROM הוא כתובת בלבד (למשל invites@domain), מוצג שם שולח ברור — ״חשבון שותפים״ (או MAIL_FROM_NAME)
+export function fromHeader() {
+  const f = String(process.env.MAIL_FROM || '').trim();
+  if (/<[^>]+>/.test(f)) return f;
+  const name = String(process.env.MAIL_FROM_NAME || 'חשבון שותפים').replace(/["<>\r\n]/g, '').trim();
+  return name ? `${name} <${f}>` : f;
+}
+const extra = () => (process.env.MAIL_REPLY_TO ? { reply_to: process.env.MAIL_REPLY_TO } : {});
+const escH = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---------- דוא״ל ההזמנה ----------
+// עברית מלאה מימין לשמאל, קוד גדול בספרות משמאל לימין (בלי תווים נסתרים בתוך הקוד), כפתור אחד, כתובת מלאה להעתקה,
+// גרסת HTML וגרסת טקסט. בלי תמונות, בלי קישורים מקוצרים, בלי JavaScript ובלי מעקב פתיחה.
+export function inviteMail({ to, name, link, site, code, expiresAt, codeMinutes, inviteHours }) {
   const until = new Date(expiresAt).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' });
-  const text = [`שלום${name ? ' ' + name : ''},`, '', 'הוזמנת להצטרף לחשבון שותפים.', '',
-    `קוד האימות שלך: ${code}`, `הקוד תקף ${codeMinutes} דקות. אם פג תוקפו — אפשר לבקש קוד חדש מתוך דף ההפעלה.`, '',
-    `דף ההפעלה (אישי, בתוקף עד ${until}):`, link, '',
-    `ההזמנה תקפה רק לכתובת ${to}. אחרי הזנת הקוד תבחר שם משתמש וסיסמה קבועים.`, 'אם לא ציפית להזמנה — התעלם מההודעה.'].join('\n');
-  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const html = `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px;line-height:1.6">
-<p>שלום${name ? ' ' + esc(name) : ''},</p><p>הוזמנת להצטרף לחשבון שותפים.</p>
-<p>קוד האימות שלך:<br><b style="font-size:28px;letter-spacing:4px;direction:ltr;display:inline-block">${esc(code)}</b><br>הקוד תקף ${codeMinutes} דקות.</p>
-<p><a href="${esc(link)}" style="display:inline-block;background:#1f6f5c;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">לדף ההפעלה</a></p>
-<p style="color:#666;font-size:13px">הקישור אישי ובתוקף עד ${esc(until)}. ההזמנה תקפה רק לכתובת ${esc(to)}.<br>אם לא ציפית להזמנה — התעלם מההודעה.</p></div>`;
+  const hello = `שלום${name ? ' ' + name : ''},`;
+  const subject = 'הזמנה אישית להצטרפות לחשבון שותפים';
+  const text = [hello, '', 'הוזמנת על ידי מנהל המערכת להצטרף לחשבון שותפים.', '',
+    'קוד האימות האישי שלך:', '', code, '', `הקוד בתוקף למשך ${codeMinutes} דקות. אם פג תוקפו — אפשר לבקש קוד חדש בעצמך, בלי הזמנה נוספת.`, '',
+    ...(link ? ['להפעלת החשבון:', link, ''] : []),
+    'אם הקישור אינו נפתח, אפשר להיכנס ישירות לאתר ולבחור באפשרות ״קיבלתי הזמנה – הפעלת חשבון״:', site, '',
+    `ההזמנה אישית לכתובת ${to} ובתוקף למשך ${inviteHours} שעות (עד ${until}).`, 'אין להעביר את קוד האימות לאדם אחר.',
+    'אם לא ציפית להזמנה זו, ניתן להתעלם מההודעה.', '', 'צוות חשבון שותפים'].join('\n');
+  const btn = link || site;
+  const html = `<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escH(subject)}</title></head>
+<body style="margin:0;padding:0;background:#f3f1ec">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f1ec"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" dir="rtl" style="max-width:480px;background:#ffffff;border-radius:14px;font-family:Arial,Helvetica,sans-serif;text-align:right">
+<tr><td style="padding:24px 24px 6px;font-size:17px;font-weight:bold;color:#14532d">חשבון שותפים</td></tr>
+<tr><td style="padding:8px 24px;font-size:16px;line-height:1.6;color:#222222">${escH(hello)}<br>הוזמנת על ידי מנהל המערכת להצטרף לחשבון שותפים.</td></tr>
+<tr><td style="padding:14px 24px 4px;font-size:15px;color:#333333">קוד האימות האישי שלך</td></tr>
+<tr><td align="center" style="padding:6px 24px 6px"><table role="presentation" cellpadding="0" cellspacing="0" dir="ltr"><tr><td dir="ltr" style="font-family:Menlo,Consolas,'Courier New',monospace;font-size:32px;font-weight:bold;letter-spacing:6px;color:#111111;background:#f3f1ec;border-radius:10px;padding:12px 18px;text-align:center">${escH(code)}</td></tr></table></td></tr>
+<tr><td style="padding:4px 24px 14px;font-size:14px;color:#555555;text-align:center">הקוד בתוקף למשך ${codeMinutes} דקות</td></tr>
+<tr><td align="center" style="padding:4px 24px 18px"><a href="${escH(btn)}" style="display:inline-block;background:#15803d;color:#ffffff;font-size:18px;font-weight:bold;text-decoration:none;padding:14px 34px;border-radius:10px">הפעלת החשבון</a></td></tr>
+<tr><td style="padding:0 24px 8px;font-size:14px;line-height:1.6;color:#333333">אם הכפתור אינו פעיל, ניתן להיכנס ישירות לאתר ולבחור באפשרות <b>״קיבלתי הזמנה – הפעלת חשבון״</b>:</td></tr>
+<tr><td dir="ltr" style="padding:0 24px 10px;font-size:14px;text-align:left;word-break:break-all;color:#14532d">${escH(site)}</td></tr>
+${link ? `<tr><td style="padding:0 24px 6px;font-size:13px;color:#555555">או העתק והדבק בדפדפן את קישור ההפעלה האישי:</td></tr>
+<tr><td dir="ltr" style="padding:0 24px 14px;font-size:13px;text-align:left;word-break:break-all;color:#14532d">${escH(link)}</td></tr>` : ''}
+<tr><td style="padding:12px 24px;font-size:13px;line-height:1.7;color:#555555;border-top:1px solid #eeeeee">ההזמנה אישית ובתוקף למשך ${inviteHours} שעות (עד ${escH(until)}).<br><b>אין להעביר את קוד האימות לאדם אחר.</b><br>אם לא ציפית להזמנה זו, ניתן להתעלם מההודעה.</td></tr>
+<tr><td style="padding:4px 24px 22px;font-size:13px;color:#777777">צוות חשבון שותפים</td></tr>
+</table></td></tr></table></body></html>`;
+  return { subject, text, html };
+}
+export async function sendInviteMail(args) {
+  if (!mailConfigured()) return { status: 'not_configured', error: 'שירות הדיוור לא מוגדר בשרת (RESEND_API_KEY ו-MAIL_FROM)' };
+  const { subject, text, html } = inviteMail(args);
   try {
     const res = await fetch(RESEND() + '/emails', {
       method: 'POST', signal: AbortSignal.timeout(15000),
       headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: process.env.MAIL_FROM, to: [to], subject: 'קוד הפעלה לחשבון שותפים', text, html }),
+      body: JSON.stringify({ from: fromHeader(), to: [args.to], subject, text, html, ...extra() }),
     });
     const body = await res.json().catch(() => ({}));
     if (res.ok && body.id) return { status: 'sent', id: String(body.id) };
@@ -41,6 +75,18 @@ export async function sendInviteMail({ to, name, link, code, expiresAt, codeMinu
     console.error('שליחת דוא״ל הזמנה נכשלה:', e.name);
     return { status: 'failed', error: 'אין חיבור לספק הדיוור (תקלת רשת או פסק זמן)' };
   }
+}
+// אימות חתימה של דיווח מסירה מ-Resend (תקן Svix). מחזיר את האירוע, או null אם החתימה לא תקינה / לא הוגדר סוד.
+export function verifyMailWebhook(headers, raw) {
+  const secret = process.env.RESEND_WEBHOOK_SECRET;
+  if (!secret || typeof raw !== 'string') return null;
+  const id = headers['svix-id'], ts = headers['svix-timestamp'], sig = String(headers['svix-signature'] || '');
+  if (!id || !ts || !sig || Math.abs(Date.now() / 1000 - Number(ts)) > 300) return null;
+  const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
+  const want = crypto.createHmac('sha256', key).update(`${id}.${ts}.${raw}`).digest();
+  const ok = sig.split(' ').some(p => { const [v, b] = p.split(','); if (v !== 'v1' || !b) return false; const got = Buffer.from(b, 'base64'); return got.length === want.length && crypto.timingSafeEqual(got, want); });
+  if (!ok) return null;
+  try { return JSON.parse(raw); } catch { return null; }
 }
 // מצב המסירה לפי ספק הדיוור. delivered רק כשהספק מאשר מסירה לתיבת הנמען.
 const EVENT = { delivered: 'delivered', opened: 'delivered', clicked: 'delivered', bounced: 'bounced', complained: 'complained', delivery_delayed: 'delayed', failed: 'failed', canceled: 'failed', sent: 'sent', queued: 'sent', scheduled: 'sent' };
@@ -75,7 +121,7 @@ export async function sendCodeMail({ to, name, code, minutes, purpose }) {
     const res = await fetch(RESEND() + '/emails', {
       method: 'POST', signal: AbortSignal.timeout(15000),
       headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: process.env.MAIL_FROM, to: [to], subject: 'קוד האימות שלך – חשבון שותפים', text, html }),
+      body: JSON.stringify({ from: fromHeader(), to: [to], subject: 'קוד האימות שלך – חשבון שותפים', text, html, ...extra() }),
     });
     const body = await res.json().catch(() => ({}));
     if (res.ok && body.id) return { status: 'sent', id: String(body.id) };

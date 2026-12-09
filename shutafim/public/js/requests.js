@@ -157,6 +157,8 @@ export async function usersView(main) {
   const [list, invs] = await Promise.all([get('/api/users'), get('/api/invites')]);
   const IS = { pending: 'planned', used: 'paid', expired: 'void', revoked: 'void' };
   const MS = { delivered: 'paid', sent: 'planned', delayed: 'planned', failed: 'overdue', bounced: 'overdue', complained: 'overdue', not_configured: 'overdue' };
+  const FAIL = { wrong: 'קוד שגוי', 'קוד שגוי': 'קוד שגוי', superseded: 'הוזן קוד ישן (נשלח קוד חדש יותר)', code_expired: 'הקוד פג', code_used: 'קוד שכבר נוצל', locked: 'הקוד ננעל אחרי ניסיונות שגויים', expired: 'ההזמנה פגה', revoked: 'ההזמנה בוטלה', used: 'כבר הופעל', ticket_expired: 'עבר זמן רב מדי בין האימות להשלמה', username: 'שם משתמש לא תקין', username_taken: 'שם משתמש תפוס', password: 'סיסמה חלשה' };
+  const left = (ms) => { const m = Math.floor(ms / 60e3); return m >= 60 ? `${Math.floor(m / 60)} שע׳ ${m % 60} דק׳` : `${m} דק׳`; };
   const review = list.filter(u => u.origin?.review);
   main.innerHTML = h`<h1 style="margin-bottom:10px">ניהול משתמשים והזמנות</h1>
     <p class="small muted">חשבון חדש נפתח רק מהזמנה אישית שלך, אחרי שהמוזמן הזין את הקוד שנשלח לדוא״ל שהזמנת. אין הרשמה ציבורית.</p>
@@ -165,19 +167,26 @@ export async function usersView(main) {
       <p class="small">לחשבונות האלה אין הזמנה מאומתת בדוא״ל במנגנון החדש. הגישה שלהם <b>לא שונתה</b>. בדוק כל אחד והחלט אם להשאיר או לחסום (במסך המשתמשים למטה).</p>
       <ul class="list">${review.map(u => h`<li><div class="main"><b>${u.name}</b><span class="tiny muted">${u.login}${u.username ? ' · ' + u.username : ''} · נוצר ${dt(u.created_at)} · ${u.origin.label}${u.active ? '' : ' · חסום'}</span></div></li>`)}</ul></div>` : ''}
     <div class="card"><h3>הזמנות</h3>
-      ${invs.length ? h`<ul class="list">${invs.map(i => h`<li><div class="main"><b><span class="num ltr">${i.email}</span> · ${i.roleLabel}</b>
-        <span class="tiny muted">${i.name ? i.name + ' · ' : ''}נשלחה ${dt(i.sentAt)} · בתוקף עד ${dt(i.expiresAt)}${i.usedAt ? ' · נוצלה ' + dt(i.usedAt) : ''}${i.revokedAt ? ' · בוטלה ' + dt(i.revokedAt) : ''}</span>
-        <span class="tiny" style="display:block;margin-top:4px">הזמנה: <span class="chip ${IS[i.status]}">${i.statusLabel}</span><br>דוא״ל: <span class="chip wrap ${MS[i.mail] || ''}">${i.mailLabel}</span></span>
-        ${i.mailError ? h`<span class="tiny bad" style="display:block">סיבה: ${i.mailError}</span>` : ''}
-        ${i.mailNote ? h`<span class="tiny muted" style="display:block">${i.mailNote}</span>` : ''}</div>
+      <p class="tiny muted">🔵 המייל נשלח · 🟡 ממתין לאימות (המוזמן התחיל) · 🟢 החשבון הופעל · 🔴 ההזמנה פגה · 🟠 שליחת המייל נכשלה · ⚫ ההזמנה בוטלה</p>
+      ${invs.length ? h`<ul class="list">${invs.map(i => h`<li><div class="main"><b><span class="inv-stage">${i.stageIcon} ${i.stageLabel}</span> · ${i.name || ''}</b>
+        <span class="small num ltr" dir="ltr" style="display:block;text-align:right">${i.email}</span>
+        <span class="tiny inv-meta">תפקיד: ${i.roleLabel}${i.partnerName ? ' · שותף: ' + i.partnerName : ' · ללא שיוך לשותף'}</span>
+        <span class="tiny muted inv-meta">נשלחה ${dt(i.sentAt)} · ${i.status === 'pending' ? h`פוקעת ${dt(i.expiresAt)} · <b>נותרו ${left(i.leftMs)}</b>` : i.status === 'expired' ? h`פגה ${dt(i.expiresAt)}` : ''}${i.usedAt ? ' · הופעלה ' + dt(i.usedAt) : ''}${i.revokedAt ? ' · בוטלה ' + dt(i.revokedAt) : ''}</span>
+        <span class="tiny inv-meta">מסירת המייל: <span class="chip wrap ${MS[i.mail] || ''}">${i.mailLabel}</span></span>
+        ${i.mailError ? h`<span class="tiny bad inv-meta">סיבה: ${i.mailError}</span>` : ''}
+        ${i.mailNote ? h`<span class="tiny muted inv-meta">${i.mailNote}</span>` : ''}
+        <span class="tiny muted inv-meta">ניסיון אימות אחרון: ${i.lastAttemptAt ? dt(i.lastAttemptAt) : 'עדיין לא'}${i.lastFail ? h` · <span class="bad">סיבת כישלון: ${FAIL[i.lastFail] || i.lastFail}</span>` : ''}</span></div>
         ${kebab([
-          { icon: '📨', label: 'שליחה מחדש (קישור וקוד חדשים)', hide: !i.canResend, fn: () => resendInv(i.id) },
-          { icon: '✏️', label: 'תיקון פרטי ההזמנה', hide: !i.canEdit, fn: () => editInvite(i, reload) },
+          { icon: '📨', label: 'שליחת הזמנה מחדש (קוד חדש + תוקף חדש)', hide: !i.canResend, fn: () => resendInv(i.id) },
+          { icon: '🔢', label: 'שליחת קוד אימות חדש', hide: !i.canCode, fn: () => codeInv(i.id) },
+          { icon: '⏳', label: 'הארכת תוקף ב-48 שעות', hide: !i.canExtend, fn: () => doit(`/api/invites/${i.id}/extend`, {}, 'תוקף ההזמנה הוארך ב-48 שעות') },
+          { icon: '✏️', label: 'תיקון כתובת או פרטים והנפקה מחדש', hide: !i.canEdit, fn: () => editInvite(i, reload) },
+          { icon: '📜', label: 'היסטוריית ניסיונות האימות', fn: () => attemptsInv(i) },
           { icon: '⛔', label: 'ביטול ההזמנה', hide: !i.canRevoke, danger: true, fn: () => revokeInv(i) },
           { icon: '🗑️', label: 'מחיקת ההזמנה', hide: !i.canDelete, danger: true, fn: () => deleteInv(i) },
         ], { label: 'פעולות על ההזמנה' })}</li>`)}</ul>
         ${invs.some(i => i.canDelete) ? h`<button class="btn ghost sm" id="inv-clean">🧹 מחיקת הזמנות ישנות (שנוצלו, בוטלו או פגו)</button>` : ''}
-        <p class="tiny muted">״שלח מחדש״ שולח קישור וקוד חדשים ומחדש את התוקף ל-48 שעות; הקישור והקוד הקודמים מפסיקים לעבוד. ״נמסר״ מוצג רק לפי אישור מסירה מספק הדיוור.</p>` : h`<p class="muted small">אין הזמנות.</p>`}
+        <p class="tiny muted">״שליחת הזמנה מחדש״ שולחת קוד חדש ומחדשת את התוקף ל-48 שעות. הקוד הקודם מפסיק לעבוד, אבל קישורים שכבר נשלחו ממשיכים לעבוד. תיקון כתובת הדוא״ל מבטל את הקישורים שנשלחו לכתובת הקודמת. קוד האימות עצמו לעולם לא מוצג כאן. ״נמסר״ מוצג רק לפי אישור מספק הדיוור.</p>` : h`<p class="muted small">אין הזמנות.</p>`}
       <button class="btn ghost sm" id="rf">רענון מצב המסירה</button></div>
     <div class="card"><h3>משתמשים</h3><ul class="list">${list.map(u => h`<li><div class="main"><b>${u.name} · ${u.roleLabel}</b>
       <span class="tiny">${u.status && u.status !== 'active' ? h`<span class="chip overdue">${u.statusLabel}</span> ` : ''}${u.partnerName ? h`שותף: ${u.partnerName} · ` : u.role === 'owner' ? '' : 'לא שותף · '}התחברות אחרונה: ${u.last_login_at ? dt(u.last_login_at) : 'עוד לא התחבר'}</span>
@@ -207,7 +216,19 @@ export async function usersView(main) {
     if (ok === null) return; await doit('/api/invites/cleanup', {}, 'ההזמנות הישנות נמחקו');
   };
   async function resendInv(id) {
-    const o = await api('POST', `/api/invites/${id}/resend`, {}); toast(o.mail === 'sent' ? 'נשלחו קישור וקוד חדשים' : 'השליחה נכשלה: ' + (o.mailError || o.mailLabel), o.mail !== 'sent'); refresh();
+    try { const o = await api('POST', `/api/invites/${id}/resend`, {}); toast(o.mail === 'sent' ? 'ההזמנה נשלחה מחדש עם קוד חדש' : 'השליחה נכשלה: ' + (o.mailError || o.mailLabel), o.mail !== 'sent'); } catch (e) { toast(e.message, true); }
+    refresh();
+  }
+  async function codeInv(id) {
+    try { const o = await api('POST', `/api/invites/${id}/code`, {}); toast(o.mail === 'sent' ? 'נשלח קוד אימות חדש למוזמן. הקוד הקודם בוטל' : 'השליחה נכשלה: ' + (o.mailError || o.mailLabel), o.mail !== 'sent'); } catch (e) { toast(e.message, true); }
+    refresh();
+  }
+  async function attemptsInv(i) {
+    const d = await get(`/api/invites/${i.id}/attempts`);
+    sheet(`היסטוריית אימות · ${i.email}`, h`
+      <h3>ניסיונות</h3>${d.attempts.length ? h`<ul class="list">${d.attempts.map(a => h`<li><div class="main"><b>${a.ok ? '✅' : '❌'} ${a.kindLabel}</b><span class="tiny muted">${dt(a.at)}${a.device ? ' · ' + a.device : ''}${a.ip ? ' · ' + a.ip : ''}${a.reason ? h` · <span class="bad">${FAIL[a.reason] || a.reason}</span>` : ''}</span></div></li>`)}</ul>` : h`<p class="muted small">המוזמן עדיין לא פתח את הקישור ולא ניסה לאמת קוד.</p>`}
+      <h3>קודים שנשלחו</h3>${d.codes.length ? h`<ul class="list">${d.codes.map(c => h`<li><div class="main"><b>${c.statusLabel}</b><span class="tiny muted">נשלח ${dt(c.created_at)} ${c.by_whom === 'invitee' ? '(לבקשת המוזמן)' : c.by_whom === 'owner' ? '(על ידך)' : ''} · בתוקף עד ${dt(c.expires_at)}${c.tries ? ' · ניסיונות שגויים: ' + c.tries : ''}</span></div></li>`)}</ul>` : ''}
+      <p class="tiny muted">הקודים עצמם לא נשמרים ולא מוצגים — רק מתי נשלחו ומה מצבם.</p>`);
   }
   async function revokeInv(i) {
     const ok = await confirmAction({ title: 'ביטול הזמנה', what: 'הזמנה', name: i.email, needReason: false, okLabel: 'ביטול ההזמנה', effects: ['הקישור והקוד יפסיקו לעבוד מיד'] });

@@ -265,7 +265,7 @@ test('מחיקת משתמש שומרת את ההיסטוריה העסקית; ש�
   // הזמנה ממתינה לא נמחקת לפני ביטול
   assert.notEqual((await owner.post(`/api/invites/${inv.id}/delete`, {})).status, 200);
   await owner.ok('POST', `/api/invites/${inv.id}/revoke`, {});
-  assert.equal((await anon.get(`/api/join/${newTok}`)).status, 404);
+  assert.equal((await anon.get(`/api/join/${newTok}`)).data.kind, "revoked", "קישור של הזמנה שבוטלה: הודעה מדויקת");
   await owner.ok('POST', `/api/invites/${inv.id}/delete`, {});
   assert.ok(!(await owner.ok('GET', '/api/invites')).some(i => i.id === inv.id));
   const bin = await owner.ok('GET', '/api/bin');

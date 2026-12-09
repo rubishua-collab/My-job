@@ -265,3 +265,9 @@ table.settle tr.sub td { font-weight: 700; padding-top: 10px; color: var(--brand
 @media (max-width: 380px) { nav.tabs a { font-size: .66rem; } nav.tabs a span { font-size: 1.1rem; } }
 @media print { .no-print { display: none !important; } .report .card { box-shadow: none; border: 1px solid #ddd; break-inside: avoid; } }
 .list .main b.wrap { white-space: normal; }
+/* הפעלת חשבון מהזמנה */
+hr.sep { border: 0; border-top: 1px solid #e5e1d8; margin: 14px 0; }
+.err-actions .btn { margin-top: 8px; }
+input.otp { unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
+.inv-stage { font-weight: bold; }
+.inv-meta { display: block; margin-top: 3px; }

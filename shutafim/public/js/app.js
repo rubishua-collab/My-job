@@ -1,6 +1,6 @@
 // מעטפת האפליקציה: טעינת המשתמש, ניתוב לפי כתובת, כותרת וניווט תחתון.
 import { api, get, h, $, S, toast, setUnseen } from './core.js';
-import { loginView, setupView, joinView, resetView } from './auth.js';
+import { loginView, setupView, joinView, resetView, activateView } from './auth.js';
 import { requestsView, requestView, onlineView, usersView } from './requests.js';
 import { receiptView } from './receipt.js';
 import { homeView, customersView, customerView, stockView, partnersView, expensesView, drill, purchaseView, suppliersView, supplierView } from './views.js';
@@ -9,6 +9,13 @@ import { binView, eventsView } from './manage.js';
 import { settleView, autoRefresh } from './capital.js';
 
 const app = $('#app');
+// קישור הפעלה מהדוא״ל מגיע כ-/join/<קישור> (בלי #, כדי שלא ייחתך באפליקציות דוא״ל), ו-/activate — לדף ״קיבלתי הזמנה״.
+// הכתובת מומרת לניתוב הפנימי בלי לטעון את הדף מחדש ובלי שהקישור יישאר בהיסטוריה.
+{
+  const m = /^\/join\/([A-Za-z0-9_-]{1,80})\/?$/.exec(location.pathname);
+  if (m) history.replaceState(null, '', '/#/join/' + m[1]);
+  else if (/^\/activate\/?$/.test(location.pathname)) history.replaceState(null, '', '/#/activate');
+}
 
 async function loadMe() {
   const m = await api('GET', '/api/me', undefined, { public: true });
@@ -43,7 +50,8 @@ async function route() {
   }
   if (parts[0] === 'reset') { app.innerHTML = '<div id="main"></div>'; return resetView($('#main'), parts[1]); }
   if (parts[0] === 'join') { app.innerHTML = '<div id="main"></div>'; return joinView($('#main'), parts[1], reload); }
-  if (!S.me) { if (!/^#\/login/.test(hash)) sessionStorage.setItem('after-login', hash); app.innerHTML = '<div id="main"></div>'; return loginView($('#main'), reload); }
+  if (parts[0] === 'activate') { app.innerHTML = '<div id="main"></div>'; return activateView($('#main'), reload); }
+  if (!S.me) { if (!/^#\/(login|activate)/.test(hash)) sessionStorage.setItem('after-login', hash); app.innerHTML = '<div id="main"></div>'; return loginView($('#main'), reload); }
   if (!$('nav.tabs')) shell();
   const main = $('#main');
   document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', hash.startsWith(a.dataset.tab) || (a.dataset.tab === '#/customers' && hash.startsWith('#/customer')) || (a.dataset.tab === '#/stock' && /^#\/(purchase|supplier)/.test(hash)) || (a.dataset.tab === '#/more' && /^#\/(expenses|closing|close|events|settings|audit|activity|requests|online|users|bin)/.test(hash)) || (a.dataset.tab === '#/customers' && hash.startsWith('#/receipt'))));

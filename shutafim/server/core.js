@@ -116,11 +116,13 @@ export function makeCore({ db, publicDir }) {
   }
 
   // ---------- טיפול בבקשה ----------
-  async function readBody(req, limit) {
+  async function readBody(req, limit, keepRaw) {
     const chunks = []; let n = 0;
     for await (const ch of req) { n += ch.length; if (n > limit) throw err(413, 'הקובץ או הבקשה גדולים מדי'); chunks.push(ch); }
-    if (!n) return {};
-    try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw err(400, 'בקשה לא תקינה'); }
+    if (!n) return keepRaw ? [{}, ''] : {};
+    const text = Buffer.concat(chunks).toString('utf8');
+    let out; try { out = JSON.parse(text); } catch { throw err(400, 'בקשה לא תקינה'); }
+    return keepRaw ? [out, text] : out;
   }
 
   const secure = (req) => req.headers['x-forwarded-proto'] === 'https' || /^https:/.test(process.env.PUBLIC_URL || '');
@@ -136,7 +138,8 @@ export function makeCore({ db, publicDir }) {
   const json = (res, req, status, obj) => { headers(res, req, 'application/json; charset=utf-8'); res.setHeader('Cache-Control', 'no-store'); res.writeHead(status); res.end(JSON.stringify(obj)); };
 
   function serveStatic(req, res, pathname) {
-    let p = pathname === '/' ? '/index.html' : pathname;
+    // קישורי הפעלה מהדוא״ל (/join/<קישור>) ודף ״קיבלתי הזמנה״ (/activate) — מעטפת האפליקציה, שממירה אותם לניתוב הפנימי
+    let p = pathname === '/' || /^\/(join\/[A-Za-z0-9_-]{1,80}|activate)\/?$/.test(pathname) ? '/index.html' : pathname;
     try { p = decodeURIComponent(p); } catch { /* */ }
     const file = path.normalize(path.join(publicDir, p));
     if (!file.startsWith(publicDir) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { headers(res, req, 'text/plain; charset=utf-8'); res.writeHead(404); return res.end('לא נמצא'); }
@@ -155,7 +158,8 @@ export function makeCore({ db, publicDir }) {
       const route = routes.find(x => x.method === req.method && x.re.test(url.pathname));
       if (!route) throw err(404, 'לא נמצא');
       // הגנה מבקשות מאתרים אחרים: כל שינוי חייב כותרת מיוחדת שדפדפן לא שולח מאתר זר
-      if (req.method !== 'GET' && req.headers['x-req'] !== '1') throw err(403, 'בקשה נחסמה');
+      // (חריג יחיד: דיווחי מסירה חתומים מספק הדיוור — נבדקים בחתימה קריפטוגרפית במקום הכותרת)
+      if (req.method !== 'GET' && req.headers['x-req'] !== '1' && !route.opts.csrfFree) throw err(403, 'בקשה נחסמה');
       const m = route.re.exec(url.pathname);
       const params = Object.fromEntries(route.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
       const sess = sessionOf(req);
@@ -165,7 +169,9 @@ export function makeCore({ db, publicDir }) {
         if (!ctx.user) throw err(401, 'יש להתחבר');
         if (ctx.session.stage !== 'full') throw err(401, 'יש להתחבר');
       }
-      ctx.body = req.method === 'GET' ? {} : await readBody(req, route.opts.limit || 256 * 1024);
+      if (req.method === 'GET') ctx.body = {};
+      else if (route.opts.raw) [ctx.body, ctx.rawBody] = await readBody(req, route.opts.limit || 256 * 1024, true);
+      else ctx.body = await readBody(req, route.opts.limit || 256 * 1024);
       const key = req.headers['idempotency-key'];
       if (key && req.method === 'POST') {
         ctx.idemKey = sha256((ctx.user?.id || 'anon') + ':' + String(key).slice(0, 100));

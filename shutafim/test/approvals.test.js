@@ -45,13 +45,14 @@ test('א. אין גישה בלי הזמנה; הזמנה שבוטלה או נוצ
   const i1 = await owner.ok('POST', '/api/invites', { partnerId: P['שותף ב׳'], email: 'partner@example.com', name: 'שותף ב׳' });
   const t1 = S.mail.tokenOf(S.mail.last('partner@example.com'));
   await owner.ok('POST', `/api/invites/${i1.id}/revoke`);
-  assert.equal((await anon.get(`/api/join/${t1}`)).status, 404);
+  const rv1 = await anon.get(`/api/join/${t1}`);
+  assert.equal(rv1.status, 410); assert.equal(rv1.data.kind, 'revoked', 'הקישור מזוהה — הודעה מדויקת: ההזמנה בוטלה');
   // הזמנה חדשה לאותה כתובת מבטלת את הקודמת שעוד ממתינה
   const i2 = await owner.ok('POST', '/api/invites', { partnerId: P['שותף ב׳'], email: 'partner@example.com', name: 'שותף ב׳' });
   const t2 = S.mail.tokenOf(S.mail.last('partner@example.com'));
   const i3 = await owner.ok('POST', '/api/invites', { partnerId: P['שותף ב׳'], email: 'partner@example.com', name: 'שותף ב׳' });
   const m3 = S.mail.last('partner@example.com'), t3 = S.mail.tokenOf(m3);
-  assert.equal((await anon.get(`/api/join/${t2}`)).status, 404, 'הזמנה קודמת בוטלה אוטומטית');
+  assert.equal((await anon.get(`/api/join/${t2}`)).data.kind, 'revoked', 'הזמנה קודמת בוטלה אוטומטית');
   const list = await owner.ok('GET', '/api/invites');
   assert.equal(list.find(x => x.id === i1.id).status, 'revoked');
   assert.equal(list.find(x => x.id === i3.id).status, 'pending');
@@ -59,7 +60,7 @@ test('א. אין גישה בלי הזמנה; הזמנה שבוטלה או נוצ
   assert.equal((await partner.post(`/api/join/${t3}/complete`, { password: 'PartnerPass99', username: 'maor.b' })).status, 400, 'בלי קוד אין הפעלה');
   await partner.ok('POST', `/api/join/${t3}/complete`, { code: S.mail.codeOf(m3), password: 'PartnerPass99', name: 'שותף ב׳', username: 'partner.b' });
   // הזמנה שנוצלה לא נפתחת שוב
-  assert.equal((await anon.get(`/api/join/${t3}`)).status, 404);
+  assert.equal((await anon.get(`/api/join/${t3}`)).data.kind, 'used');
   assert.equal((await owner.ok('GET', '/api/invites')).find(x => x.id === i3.id).status, 'used');
   // ״למחרת״: חיבור חדש — שם משתמש + סיסמה + קוד מאפליקציית האימות
   const nextDay = client(S.base);

@@ -59,7 +59,7 @@ export async function api(method, url, body, opts = {}) {
     const ok = await askReauth();
     if (ok) return api(method, url, body, { ...opts, noReauth: true });
   }
-  if (res.status === 401 && !opts.public && !/^#\/(login|setup|join|reset)/.test(location.hash)) location.hash = '#/login';
+  if (res.status === 401 && !opts.public && !/^#\/(login|setup|join|reset|activate)/.test(location.hash)) location.hash = '#/login';
   if (!res.ok) throw new ApiError(res.status, data);
   if (data && data.pending && method !== 'GET' && !opts.raw) { pendingNotice(data); throw new PendingSignal(data); }
   return data;
@@ -71,6 +71,20 @@ export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now(
 // info: מה שהשרת החזיר (emailMasked, email2Masked, expiresAt, resendAt, sent). הודעת ״נשלח״ מוצגת רק אם ספק הדיוור אישר.
 // הזמנים מחושבים יחסית לרגע הקבלה (resendAt = רגע השליחה + 30 שניות), כדי ששעון לא מדויק בטלפון לא ישבש את הספירה.
 const RESEND_SEC = 30;
+// קוד שהודבק: ספרות בכל כתב הופכות לספרות רגילות; רווחים, מקפים וסימני כיוון נסתרים (RTL/LTR) מוסרים. אפסים בהתחלה נשמרים.
+const ZEROS = [0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xe50, 0xed0, 0xf20, 0x1040, 0xff10];
+export const normCode = (s) => [...String(s ?? '')].map(ch => { const cp = ch.codePointAt(0); const z = ZEROS.find(z => cp >= z && cp <= z + 9); return z === undefined ? '' : String(cp - z); }).join('');
+// שדה קוד: בלי maxlength (כדי שהדבקה עם רווח או סימן נסתר בהתחלה לא תחתוך את הספרה האחרונה), כיוון משמאל לימין, מילוי אוטומטי מהדוא״ל/SMS
+export function bindOtp(inp, onFull) {
+  const fix = () => { const v = normCode(inp.value).slice(0, 6); if (v !== inp.value) inp.value = v; return v; };
+  inp.addEventListener('paste', (e) => {
+    const t = (e.clipboardData || window.clipboardData)?.getData('text');
+    if (t == null) return;
+    e.preventDefault(); inp.value = normCode(t).slice(0, 6); inp.dispatchEvent(new Event('input'));
+  });
+  inp.addEventListener('input', () => { if (fix().length === 6 && onFull) onFull(inp.value); });
+  return fix;
+}
 const otpInput = (id) => `<input id="${id}" class="otp ltr" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" placeholder="••••••" aria-label="קוד בן 6 ספרות">`;
 export function codeBox(el, { info, onVerify, onResend, onBack, backLabel = 'חזרה למסך ההתחברות', note = '', extra } = {}) {
   const two = !!info.email2Masked;
@@ -99,7 +113,7 @@ export function codeBox(el, { info, onVerify, onResend, onBack, backLabel = 'ח�
     const b = $('#cb-rs', el); b.disabled = w > 0 || busy;
     $('#cb-rst', el).textContent = w > 0 ? `אפשר לבקש קוד חדש בעוד ${Math.ceil(w / 1000)} שניות` : '';
   };
-  const clean = (inp) => { const v = inp.value.replace(/\D/g, '').slice(0, 6); if (v !== inp.value) inp.value = v; return v; };
+  const clean = (inp) => { const v = normCode(inp.value).slice(0, 6); if (v !== inp.value) inp.value = v; return v; };
   const ready = () => clean(i1).length === 6 && (!i2 || clean(i2).length === 6);
   const submit = async () => {
     if (busy) return;
@@ -115,6 +129,7 @@ export function codeBox(el, { info, onVerify, onResend, onBack, backLabel = 'ח�
     busy = false; i1.disabled = false; if (i2) i2.disabled = false; $('#cb-go', el).disabled = false; $('#cb-go', el).textContent = 'אישור'; i1.focus(); tick();
   };
   for (const inp of [i1, i2].filter(Boolean)) {
+    inp.addEventListener('paste', (e) => { const t = e.clipboardData?.getData('text'); if (t == null) return; e.preventDefault(); inp.value = normCode(t).slice(0, 6); inp.dispatchEvent(new Event('input')); });
     inp.addEventListener('input', () => { clean(inp); if (inp === i1 && i2 && i1.value.length === 6 && i2.value.length < 6) i2.focus(); if (ready()) submit(); });
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
   }

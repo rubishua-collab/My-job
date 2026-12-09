@@ -11,6 +11,7 @@ export function openDb(file) {
   snapshotBefore(db, file, 'recycle_bin', 'pre-data-management');
   snapshotBeforeCol(db, file, 'expenses', 'charge_amount', 'pre-sale-expenses');
   snapshotBefore(db, file, 'cycles', 'pre-capital-payback');
+  snapshotBefore(db, file, 'invite_links', 'pre-invite-repair');
   db.exec(SCHEMA);
   migrate(db);
   return db;
@@ -135,6 +136,7 @@ CREATE TABLE IF NOT EXISTS password_resets(id INTEGER PRIMARY KEY, token_hash TE
   addCol(db, 'users', 'block_reason', 'TEXT');
   addCol(db, 'users', 'last_login_at', 'INTEGER');
   addCol(db, 'invites', 'deleted_at', 'INTEGER');
+  for (const [c, d] of [['ticket_hash', 'TEXT'], ['ticket_expires', 'INTEGER'], ['last_attempt_at', 'INTEGER'], ['last_fail', 'TEXT']]) addCol(db, 'invites', c, d);
   addCol(db, 'receipts', 'replaces', 'INTEGER');
   addCol(db, 'receipts', 'replaced_by', 'INTEGER');
   addCol(db, 'payouts', 'replaces', 'INTEGER');
@@ -142,6 +144,14 @@ CREATE TABLE IF NOT EXISTS password_resets(id INTEGER PRIMARY KEY, token_hash TE
   db.exec("UPDATE users SET last_login_at=(SELECT MAX(created_at) FROM sessions WHERE user_id=users.id) WHERE last_login_at IS NULL");
   // החזר השקעה והתחשבנות: מחזורי השקעה, מחזיקי כסף (עובדים / גורמים אחרים), העברות כסף פנימיות, מסלול התקבול והתחשבנויות שאושרו
   db.exec(`
+-- הזמנות: כל קישור שנשלח (נשאר תקף כל עוד ההזמנה בתוקף), כל קוד שנשלח (רק HMAC) וכל ניסיון של המוזמן (בלי קודים)
+CREATE TABLE IF NOT EXISTS invite_links(id INTEGER PRIMARY KEY, invite_id INTEGER NOT NULL, token_hash TEXT UNIQUE NOT NULL, created_at INTEGER, revoked_at INTEGER);
+CREATE INDEX IF NOT EXISTS invite_links_inv ON invite_links(invite_id);
+CREATE TABLE IF NOT EXISTS invite_codes(id INTEGER PRIMARY KEY, invite_id INTEGER NOT NULL, code_hash TEXT NOT NULL, created_at INTEGER, expires_at INTEGER,
+  status TEXT NOT NULL DEFAULT 'active', tries INTEGER NOT NULL DEFAULT 0, used_at INTEGER, by_whom TEXT);
+CREATE INDEX IF NOT EXISTS invite_codes_inv ON invite_codes(invite_id, code_hash);
+CREATE TABLE IF NOT EXISTS invite_attempts(id INTEGER PRIMARY KEY, invite_id INTEGER NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, ok INTEGER NOT NULL, reason TEXT, ip TEXT, device TEXT);
+CREATE INDEX IF NOT EXISTS invite_attempts_inv ON invite_attempts(invite_id, at);
 CREATE TABLE IF NOT EXISTS cycles(id INTEGER PRIMARY KEY, name TEXT NOT NULL, start_date TEXT NOT NULL, note TEXT, created_by INTEGER, created_at INTEGER);
 CREATE TABLE IF NOT EXISTS holders(id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'employee', phone TEXT, active INTEGER NOT NULL DEFAULT 1, created_by INTEGER, created_at INTEGER);
 CREATE TABLE IF NOT EXISTS money_moves(id INTEGER PRIMARY KEY, date TEXT NOT NULL, time TEXT, from_acc TEXT NOT NULL, to_acc TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0),
@@ -157,6 +167,10 @@ CREATE TRIGGER IF NOT EXISTS settlements_no_edit BEFORE UPDATE OF at, date, amou
   addCol(db, 'receipts', 'pay_type', 'TEXT');
   db.exec("UPDATE receipts SET collector='p:'||received_by WHERE collector IS NULL AND received_by IS NOT NULL");
   db.exec("UPDATE receipts SET dest_acc=CASE WHEN dest='held' THEN 'held:'||received_by ELSE 'cash' END WHERE dest_acc IS NULL");
+  // קישורים של הזמנות קיימות עוברים לטבלת הקישורים (כדי שלא יפסיקו לעבוד)
+  db.exec("INSERT OR IGNORE INTO invite_links(invite_id,token_hash,created_at) SELECT id, token_hash, COALESCE(mail_at, created_at) FROM invites WHERE id NOT IN (SELECT invite_id FROM invite_links)");
+  // הקוד הפעיל של הזמנות קיימות נרשם בהיסטוריית הקודים
+  db.exec("INSERT INTO invite_codes(invite_id,code_hash,created_at,expires_at,status) SELECT id, code_hash, code_at, code_expires, 'active' FROM invites WHERE code_hash IS NOT NULL AND id NOT IN (SELECT invite_id FROM invite_codes)");
 }
 
 // הרצת פעולה בטרנזקציה אחת: או שהכול נשמר, או ששום דבר לא נשמר

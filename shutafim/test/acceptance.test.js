@@ -55,7 +55,7 @@ test('הזמנת השותף: אישית, חד-פעמית, מוגבלת בזמן 
   const { inv, token } = await inviteAndActivate(S, owner, partner, { email: 'Partner@Example.com', name: 'שותף ב׳', partnerId: P['שותף ב׳'], username: 'partner.b', password: 'PartnerPass99' });
   assert.equal(S.mail.last().to, 'partner@example.com');
   // שימוש חוזר בהזמנה נחסם
-  assert.equal((await anon.get(`/api/join/${token}`)).status, 404);
+  assert.equal((await anon.get(`/api/join/${token}`)).status, 409, "קישור של הזמנה שנוצלה: הודעה מדויקת — החשבון כבר הופעל");
   assert.equal((await owner.ok('GET', '/api/invites')).find(i => i.id === inv.id).status, 'used');
   // ברירת מחדל: צפייה בלבד
   assert.equal((await partner.post('/api/expenses', { amount: 1, category: 'אחר' })).status, 403);

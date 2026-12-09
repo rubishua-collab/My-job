@@ -113,8 +113,8 @@ export async function fakeMailbox() {
     url: `http://localhost:${srv.address().port}`, inbox, events, close: () => srv.close(),
     fail: (status, body) => { failNext = { status, body }; },
     last: (to) => [...inbox].reverse().find(m => !to || m.to === to.toLowerCase()),
-    codeOf: (m) => /קוד האימות שלך(?: הוא)?:\s*(\d{6})/.exec(m.text)[1],
-    tokenOf: (m) => /#\/join\/([A-Za-z0-9_-]+)/.exec(m.text)[1],
+    codeOf: (m) => /קוד האימות(?: האישי)? שלך(?: הוא)?:\s*(\d{6})/.exec(m.text)[1],
+    tokenOf: (m) => /\/join\/([A-Za-z0-9_-]+)/.exec(m.text)[1],
   };
 }
 

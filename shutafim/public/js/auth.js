@@ -1,5 +1,5 @@
 // מסכי כניסה (שם משתמש + סיסמה → קוד בדוא״ל), הקמה ראשונית, קבלת הזמנה ושחזור סיסמה. אין אפליקציית אימות ואין קוד גרפי.
-import { api, h, raw, $, sheet, toast, field, codeBox, S } from './core.js';
+import { api, h, raw, $, sheet, toast, field, codeBox, S, bindOtp } from './core.js';
 import { connectPhoneUI } from './push.js';
 
 const logo = h`<div class="logo"><div class="mark">₪</div><h1 style="margin-top:8px">חשבון שותפים</h1></div>`;
@@ -38,7 +38,9 @@ export function loginView(main, reload) {
       ${field('סיסמה', raw('<input id="pw" type="password" autocomplete="current-password">'))}
       <div id="er"></div>
       <button class="btn block" id="go">המשך</button>
-      <button class="btn ghost block" id="fg">שכחתי סיסמה</button>`.s;
+      <button class="btn ghost block" id="fg">שכחתי סיסמה</button>
+      <hr class="sep">
+      <a class="btn sec block" id="act" href="#/activate">קיבלתי הזמנה – הפעלת חשבון</a>`.s;
     if (keep.login) $('#lg', el).value = keep.login;
     $('#fg', el).onclick = () => forgotForm($('#lg', el).value);
     const go = async () => {
@@ -48,7 +50,7 @@ export function loginView(main, reload) {
       try {
         const out = await api('POST', '/api/auth/login', { login, password: $('#pw', el).value }, { public: true });
         loginCode(el, out, {
-          onDone: () => { const back = sessionStorage.getItem('after-login'); sessionStorage.removeItem('after-login'); location.hash = back && !/^#\/(login|join|reset|setup)/.test(back) ? back : '#/home'; reload(); },
+          onDone: () => { const back = sessionStorage.getItem('after-login'); sessionStorage.removeItem('after-login'); location.hash = back && !/^#\/(login|join|reset|setup|activate)/.test(back) ? back : '#/home'; reload(); },
           onBack: () => form({ login }),
         });
       } catch (e) { errBox($('#er', el), e.message); b.disabled = false; b.textContent = 'המשך'; }
@@ -138,43 +140,145 @@ export async function inviteForm(el, onDone) {
 }
 
 // ---------- הפעלת חשבון מהזמנה ----------
-// פתיחת הקישור לא מפעילה דבר. ההפעלה רק עם הקוד מהדוא״ל + שם משתמש וסיסמה.
+// שתי דרכים: מהקישור שבדוא״ל (#/join/<קישור>), או ישירות מהאתר (#/activate) עם כתובת הדוא״ל והקוד.
+// פתיחת הקישור או רענון הדף לא יוצרים קוד חדש ולא מנצלים את ההזמנה. שלב 1: אימות הקוד. שלב 2: שם משתמש וסיסמה → החשבון נוצר.
+const mmss = (ms) => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const ACT = {
+  resend: ['שלחו לי קוד חדש', 'resend'], login: ['למסך ההתחברות', '#/login'], activate: ['קיבלתי הזמנה – הפעלת חשבון', '#/activate'],
+  retry: ['נסה שוב', 'retry'], restart: ['אימות הקוד מחדש', 'restart'], home: ['למסך הכניסה', '#/login'],
+};
+const actionsFor = (kind) => ({
+  wrong: [], digits: [], code_expired: ['resend'], superseded: [], code_used: ['resend'], locked: ['resend'], no_code: ['resend'], code_revoked: ['resend'],
+  used: ['login'], expired: ['home'], revoked: ['home'], unknown_link: ['activate', 'home'], too_many: ['home'], mail_failed: ['retry'], cooldown: [],
+  ticket: ['restart'], bad_email: [],
+}[kind] || []);
+
+export function activateView(main, reload) {
+  main.innerHTML = h`<div class="auth">${logo}${steps(1, 2)}<div class="card" id="ac"></div></div>`.s;
+  activation($('#ac'), { mode: 'email', reload, main });
+}
+
 export async function joinView(main, token, reload) {
-  main.innerHTML = h`<div class="auth">${logo}<div class="card" id="jc"><p>בודק את הקישור…</p></div></div>`;
+  main.innerHTML = h`<div class="auth">${logo}${steps(1, 2)}<div class="card" id="jc"><p>בודק את ההזמנה…</p></div></div>`.s;
   const el = $('#jc');
-  const T = encodeURIComponent(token);
   let info;
-  try { info = await api('GET', `/api/join/${T}`, undefined, { public: true }); }
-  catch (e) { el.innerHTML = h`<h2>הקישור אינו בתוקף</h2><div class="err-box">${e.message}</div>`; return; }
-  el.innerHTML = h`<h2>הפעלת החשבון</h2>
-    <p class="small">שלחנו קוד בן 6 ספרות לכתובת <span class="num ltr">${info.emailMasked}</span>. הקוד תקף ${info.codeMinutes} דקות.</p>
-    ${field('קוד האימות מהדוא״ל', raw('<input id="vc" class="otp ltr" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="••••••">'))}
-    <div class="row" style="margin:-4px 0 10px"><button class="btn ghost sm" id="rc">שלחו לי קוד חדש</button><span class="tiny muted" id="rct"></span></div>
-    ${field('השם שלך', raw(`<input id="nm" value="${String(info.name || '').replace(/"/g, '&quot;')}">`))}
-    ${field('שם משתמש קבוע לכניסה', raw('<input id="un" class="ltr" autocapitalize="none" autocomplete="username" placeholder="למשל maor.b">'), '3–30 תווים באנגלית, ספרות, נקודה או מקף')}
-    ${field('סיסמה', raw('<input id="pw" type="password" autocomplete="new-password">'), 'לפחות 10 תווים, אותיות ומספרים')}
-    ${field('הסיסמה שוב', raw('<input id="pw2" type="password" autocomplete="new-password">'))}
-    <div id="je"></div><button class="btn block" id="go">הפעלת החשבון</button>`;
-  const err = (m) => { $('#je').innerHTML = h`<div class="err-box">${m}</div>`; };
-  let wait = info.resendIn || 0, timer;
-  const tick = () => { const b = $('#rc'); if (!b) return clearInterval(timer); b.disabled = wait > 0; $('#rct').textContent = wait > 0 ? `אפשר לבקש קוד חדש בעוד ${wait} שניות` : ''; if (wait > 0) wait--; };
-  tick(); timer = setInterval(tick, 1000);
-  $('#rc').onclick = async () => {
-    try { await api('POST', `/api/join/${T}/code`, {}, { public: true }); toast('נשלח קוד חדש. הקוד הקודם כבר לא תקף.'); $('#vc').value = ''; wait = 30; tick(); }
-    catch (e) { err(e.message); }
+  try { info = await api('GET', `/api/join/${encodeURIComponent(token)}`, undefined, { public: true }); }
+  catch (e) {
+    const kind = e.data?.kind || (e.status === 404 ? 'unknown_link' : '');
+    const title = { used: 'החשבון כבר הופעל', expired: 'תוקף ההזמנה פג', revoked: 'ההזמנה בוטלה', too_many: 'יותר מדי ניסיונות' }[kind] || 'לא הצלחנו לזהות את הקישור';
+    el.innerHTML = h`<h2>${title}</h2><div class="err-box">${e.message}</div><div id="ea"></div>`.s;
+    actionButtons($('#ea', el), kind === 'unknown_link' || !kind ? ['activate', 'home'] : actionsFor(kind), {});
+    return;
+  }
+  activation(el, { mode: 'token', token, info, reload, main });
+}
+
+function actionButtons(box, list, handlers) {
+  box.innerHTML = list.map((k, n) => { const [label, to] = ACT[k]; return to.startsWith('#') ? `<a class="btn ${n ? 'ghost' : ''} block" href="${to}">${label}</a>` : `<button class="btn ${n ? 'ghost' : ''} block" data-act="${k}">${label}</button>`; }).join('');
+  box.querySelectorAll('[data-act]').forEach(b => { b.onclick = () => handlers[b.dataset.act]?.(); });
+}
+
+function activation(el, { mode, token, info = {}, reload, main }) {
+  const T = token ? encodeURIComponent(token) : '';
+  let codeEnd = info.codeActive ? Date.now() + info.codeLeftMs : 0, resendAt = Date.now() + (info.resendIn || 0) * 1000, timer, busy = false;
+  const stepsEl = main.querySelector('.steps');
+  const setStep = (n) => { if (stepsEl) stepsEl.innerHTML = [1, 2].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join(''); };
+  const showErr = (e, handlers) => {
+    const kind = e.data?.kind || '';
+    if (e.data?.codeLeftMs !== undefined) codeEnd = e.data.codeActive ? Date.now() + e.data.codeLeftMs : 0;
+    if (e.data?.resendIn !== undefined) resendAt = Date.now() + e.data.resendIn * 1000;
+    $('#ae', el).innerHTML = h`<div class="err-box" role="alert">${e.message}</div><div id="aea" class="err-actions"></div>`.s;
+    actionButtons($('#aea', el), actionsFor(kind), handlers);
   };
-  $('#go').onclick = async () => {
-    $('#je').innerHTML = '';
-    if ($('#pw').value !== $('#pw2').value) return err('הסיסמאות לא זהות');
-    const b = $('#go'); b.disabled = true;
-    try {
-      await api('POST', `/api/join/${T}/complete`, { code: $('#vc').value, name: $('#nm').value, username: $('#un').value, password: $('#pw').value }, { public: true });
-      clearInterval(timer);
-      history.replaceState(null, '', location.pathname + '#/home'); // הקישור לא נשאר בהיסטוריה
-      toast('החשבון הופעל. בכניסות הבאות: שם משתמש וסיסמה, ואז קוד שיישלח לדוא״ל.');
-      reload();
-    } catch (e) { err(e.message); b.disabled = false; }
-  };
+
+  function stepCode() {
+    setStep(1);
+    el.innerHTML = h`<h2>${mode === 'token' ? 'הפעלת החשבון' : 'קיבלתי הזמנה – הפעלת חשבון'}</h2>
+      ${mode === 'token'
+        ? h`<p class="small">${info.name ? h`שלום ${info.name}. ` : ''}ההזמנה נשלחה לכתובת <span class="num ltr" dir="ltr">${info.emailMasked}</span>. הזן את הקוד בן 6 הספרות מהדוא״ל.</p>`
+        : h`<p class="small">הזן את כתובת הדוא״ל שאליה נשלחה ההזמנה ואת קוד האימות מהדוא״ל. אין לך קוד בתוקף? לחץ ״שלחו לי קוד חדש״.</p>
+          ${field('כתובת הדוא״ל שאליה נשלחה ההזמנה', raw('<input id="em" type="email" class="ltr" dir="ltr" autocomplete="email" autocapitalize="none" spellcheck="false" inputmode="email">'))}`}
+      ${field('קוד האימות מהדוא״ל', raw('<input id="vc" class="otp ltr" dir="ltr" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="••••••" aria-label="קוד בן 6 ספרות" enterkeyhint="done">'), 'אפשר להדביק את הקוד כמו שהוא — רווחים וסימנים מוסרים אוטומטית')}
+      <p class="small" id="cexp" aria-live="polite"></p>
+      <div id="ae" aria-live="assertive"></div>
+      <button class="btn block" id="go">אימות הקוד</button>
+      <div class="row" style="gap:8px;margin-top:8px;align-items:center"><button class="btn ghost sm" id="rc">שלחו לי קוד חדש</button><span class="tiny muted" id="rct"></span></div>
+      <p class="tiny muted">הקוד תקף ${info.codeMinutes || 10} דקות. בשליחת קוד חדש רק הקוד האחרון תקף. לא מוצאים את ההודעה? בדקו בתיקיית הספאם או ״קידומי מכירות״ וסמנו ״לא ספאם״.</p>
+      <a class="btn ghost block" href="#/login">חזרה למסך הכניסה</a>`.s;
+    const vc = $('#vc', el), em = $('#em', el);
+    const tick = () => {
+      if (!el.isConnected || !$('#rc', el)) return clearInterval(timer);
+      const w = resendAt - Date.now();
+      $('#rc', el).disabled = w > 0 || busy;
+      $('#rct', el).textContent = w > 0 ? `אפשר לבקש קוד חדש בעוד ${Math.ceil(w / 1000)} שניות` : '';
+      if (mode === 'token') $('#cexp', el).innerHTML = codeEnd > Date.now() ? h`הקוד תקף עוד <b class="num">${mmss(codeEnd - Date.now())}</b>`.s : h`<span class="muted">אין כרגע קוד בתוקף לזיהוי. אם הקוד מהדוא״ל פג — בקש קוד חדש.</span>`.s;
+    };
+    const fix = bindOtp(vc, () => { if (mode === 'token' || (em && em.value.includes('@'))) verify(); });
+    const resend = async () => {
+      if (busy) return;
+      if (mode === 'email' && !em.value.includes('@')) { showErr({ message: 'הזן קודם את כתובת הדוא״ל שאליה נשלחה ההזמנה.', data: { kind: 'bad_email' } }, {}); em.focus(); return; }
+      busy = true; tick(); $('#ae', el).innerHTML = '';
+      try {
+        const o = mode === 'token' ? await api('POST', `/api/join/${T}/code`, {}, { public: true }) : await api('POST', '/api/activate/code', { email: em.value }, { public: true });
+        resendAt = Date.now() + (o.resendIn || 60) * 1000;
+        if (o.codeLeftMs) codeEnd = Date.now() + o.codeLeftMs;
+        vc.value = '';
+        $('#ae', el).innerHTML = h`<div class="ok-box small">${o.message}</div>`.s;
+        vc.focus();
+      } catch (e) { showErr(e, { retry: resend }); }
+      busy = false; tick();
+    };
+    const verify = async () => {
+      if (busy) return;
+      const code = fix();
+      if (mode === 'email' && !em.value.includes('@')) { showErr({ message: 'הזן את כתובת הדוא״ל שאליה נשלחה ההזמנה.', data: { kind: 'bad_email' } }, {}); em.focus(); return; }
+      if (code.length !== 6) { showErr({ message: 'קוד האימות צריך להכיל 6 ספרות.', data: { kind: 'digits' } }, {}); vc.focus(); return; }
+      busy = true; $('#go', el).disabled = true; $('#go', el).textContent = 'בודק…'; $('#ae', el).innerHTML = '';
+      try {
+        const o = mode === 'token' ? await api('POST', `/api/join/${T}/verify`, { code }, { public: true }) : await api('POST', '/api/activate/verify', { email: em.value, code }, { public: true });
+        clearInterval(timer); busy = false;
+        return stepAccount(o);
+      } catch (e) { showErr(e, { resend, retry: verify }); vc.select?.(); }
+      busy = false; $('#go', el).disabled = false; $('#go', el).textContent = 'אימות הקוד'; tick();
+    };
+    $('#go', el).onclick = verify;
+    $('#rc', el).onclick = resend;
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id !== 'rc') { e.preventDefault(); verify(); } });
+    clearInterval(timer); tick(); timer = setInterval(tick, 1000);
+    setTimeout(() => (em || vc).focus(), 60);
+  }
+
+  function stepAccount(o) {
+    setStep(2);
+    const ticketEnd = Date.now() + (o.ticketMinutes || 30) * 60e3;
+    el.innerHTML = h`<h2>בחירת שם משתמש וסיסמה</h2>
+      <div class="ok-box small">הקוד אומת. הכתובת <span class="num ltr" dir="ltr">${o.emailMasked}</span> אושרה. נשאר לבחור פרטי כניסה קבועים.</div>
+      ${field('השם שלך', raw(`<input id="nm" autocomplete="name" value="${String(o.name || '').replace(/"/g, '&quot;')}">`))}
+      ${field('שם משתמש קבוע לכניסה', raw('<input id="un" class="ltr" dir="ltr" autocapitalize="none" spellcheck="false" autocomplete="username" placeholder="למשל maor.b">'), '3–30 תווים באנגלית, ספרות, נקודה או מקף')}
+      ${field('סיסמה', raw('<input id="pw" type="password" autocomplete="new-password">'), 'לפחות 10 תווים, אותיות ומספרים')}
+      ${field('הסיסמה שוב', raw('<input id="pw2" type="password" autocomplete="new-password">'))}
+      <div id="ae" aria-live="assertive"></div>
+      <button class="btn block good" id="go">הפעלת החשבון</button>`.s;
+    const fail = (m, kind = '') => showErr({ message: m, data: { kind } }, { restart: () => stepCode() });
+    $('#go', el).onclick = async () => {
+      $('#ae', el).innerHTML = '';
+      if ($('#pw', el).value !== $('#pw2', el).value) return fail('הסיסמאות לא זהות');
+      if (Date.now() > ticketEnd) return fail('עבר זמן רב מדי מאז אימות הקוד. אמת שוב את הקוד מהדוא״ל.', 'ticket');
+      const b = $('#go', el); b.disabled = true; b.textContent = 'מפעיל…';
+      try {
+        await api('POST', '/api/activate/complete', { ticket: o.ticket, name: $('#nm', el).value, username: $('#un', el).value, password: $('#pw', el).value }, { public: true });
+        history.replaceState(null, '', '/#/home'); // הקישור לא נשאר בהיסטוריה
+        toast('החשבון הופעל. בכניסות הבאות: שם משתמש וסיסמה, ואז קוד שיישלח לדוא״ל.');
+        reload();
+      } catch (e) {
+        showErr(e, { restart: () => stepCode() });
+        if (/username/.test(e.data?.kind || '')) $('#un', el).focus();
+        b.disabled = false; b.textContent = 'הפעלת החשבון';
+      }
+    };
+    setTimeout(() => $('#un', el).focus(), 60);
+  }
+  stepCode();
 }
 
 // שכחתי סיסמה: שם משתמש/דוא״ל + סיסמה חדשה → קוד לדוא״ל הרשום → הסיסמה מתעדכנת וכל החיבורים מנותקים.
