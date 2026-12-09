@@ -87,7 +87,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     const h = await lastStage(); const m = await p.evaluate(async (id) => { const D = await import('/js/features/work-day-pdf.js'); const a = await (await fetch('/api/accounts/' + id)).json(); return D.dayReportHTML({ kind: 'work', date: a.date, entries: a.entries.filter(e => e && (e.n || e.a)), expenses: (a.expenses || []).filter(x => x && (x.n || x.a)), _stl: a._stl }); }, W); // כולל ״סיכום חשבון״ — כמו בקובץ
     const noTime = (x) => x.replace(/הופק: <span class="num">[^<]*<\/span>/, 'הופק'); // שעת ההפקה שונה בין שתי ההפקות
     assert.strictEqual(noTime(box1.noBox.replace(/^<article[^>]*>|<\/article>$/g, '')), noTime(m), 'בלי התיבה — זהה בדיוק');
-    assert.ok(/סה״כ הוצאות \(6\)/.test(h)); assert.strictEqual((h.match(/מתן הלוואה — ליאור נבא/g) || []).length, 1);
+    assert.ok(/סה״כ הוצאות \(6\)/.test(h)); assert.strictEqual((h.match(/מתן הלוואה — ליאור נבא/g) || []).length, 2, 'פעם בטבלה ופעם ב״פירוט הוצאות״ של תיבת סיכום סוף יום'); assert.strictEqual((h.match(/stl-box/g) || []).length >= 1, true);
   });
   await step('״PDF לוואטסאפ״ מתצוגת החשבון השמור ו״שליחת PDF״ מרשימת החשבונות — אותה תיבה', async () => {
     await p.goto(URL + '/#/report/' + W); await p.waitForSelector('#r-pdf'); await p.click('#r-pdf');
