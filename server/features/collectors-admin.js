@@ -57,6 +57,31 @@ export async function register(ctx) {
     }));
   });
 
+  // ״+ הוספת עובד/גובה חדש״ (מבוחר העובדים): אותה רשימה (settings/coll) — שם, טלפון, ופרטים נוספים ב-info לפי השם המנורמל.
+  // בדיקת כפילות לפי שם ולפי טלפון: שם קיים / טלפון של עובד אחר — לא נוצר עובד נוסף, מחזירים את הקיים (409 עם dup).
+  // לא נוצרת הרשאת כניסה לתוכנה.
+  r.post('/api/collectors/worker', (req, res, { user, body }) => {
+    need(can.finance(user), 'רק בעלים או מנהל יכולים להוסיף עובד/גובה');
+    return tx(() => once(body.opId, user, () => {
+      const c = valid(body.name), s = S(), k = collKey(c), names = allNames(), hit = names.get(k);
+      const raw = String(body.phone || '').trim(), bad = raw ? phoneProblem(raw) : '';
+      if (bad) throw err(400, bad + ' — כתוב מספר נייד, למשל 050-1234567');
+      const ph = raw ? normPhone(raw) : '';
+      if (hit && !body.useExisting) { const e = err(409, 'כבר קיים עובד/גובה בשם ״' + hit + '״. אפשר לבחור אותו מהרשימה.'); e.extra = { dup: { by: 'name', name: hit } }; throw e; }
+      if (ph) { const other = Object.entries(s.phones || {}).find(([kk, v]) => kk !== k && v === ph && names.has(kk)); if (other) { const e = err(409, 'המספר ' + ph + ' כבר שמור אצל ״' + names.get(other[0]) + '״. בדוק שזה לא אותו עובד.'); e.extra = { dup: { by: 'phone', name: names.get(other[0]) } }; throw e; } }
+      const role = ['worker', 'coll', 'both'].includes(body.role) ? body.role : 'coll';
+      const email = String(body.email || '').trim().slice(0, 120); if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw err(400, 'כתובת המייל לא תקינה');
+      const I = { role, nick: String(body.nick || '').trim().slice(0, 40), note: String(body.note || '').trim().slice(0, 300), email, at: now(), by: user.name };
+      const name = hit || c, active = body.active !== false;
+      const coll = (s.coll || []).filter(x => collKey(x) !== k).concat([name]);
+      const off = (s.off || []).filter(x => collKey(x) !== k).concat(active ? [] : [name]);
+      const phones = { ...(s.phones || {}) }; if (ph) phones[k] = ph;
+      putS({ ...s, coll, off, del: (s.del || []).filter(x => collKey(x) !== k), phones, info: { ...(s.info || {}), [k]: { ...((s.info || {})[k] || {}), ...I } } }, user, hit ? 'עדכון פרטי עובד/גובה' : 'הוספת עובד/גובה', name);
+      logAudit({ user, action: hit ? 'עדכון פרטי עובד/גובה' : 'הוספת עובד/גובה', col: 'settings', doc_id: 'coll', item: name, after: { ...I, phone: ph, active } });
+      return { ok: true, name, key: k, phone: ph, active, existed: !!hit, info: I };
+    }));
+  });
+
   // תיקון שם: בכל החשבונות (גביות, שורות פיצול, הוצאות, ״אסף בפועל״, בחירות שמורות), בבקשות הלוואה, במשתמשי הגובים וברשימה
   r.post('/api/collectors/rename', (req, res, { user, body }) => {
     need(can.finance(user), 'רק בעלים או מנהל יכולים לתקן שם גובה');

@@ -72,7 +72,7 @@ export async function register(ctx) {
   r.get('/api/public/coll/:token', (req, res, { params }) => {
     const B0 = byTok(params.token); if (ctx.spSync && B0.W) ctx.spSync(B0.date, null, B0.W); // ״גבייה מיוחדת״ מהפיצול של התאריך (sp-work.js)
     const { L, W, k, date, perm } = byTok(params.token);
-    return { ro: pastRO(perm, date), mev: mevFor(k, date), c: L.data.c, date, perm: !!perm, published: !!W, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(e => collLocked(W.id, e) ? { ...pub(e), chk: 1 } : pub(e)) : [], exp: myExp(date, k) };
+    return { ro: pastRO(perm, date), mev: mevFor(k, date), c: L.data.c, date, perm: !!perm, published: !!W, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(e => collLocked(W.id, e) ? { ...pub(e), chk: 1 } : pub(e)) : [], exp: myExp(date, k), loans: ctx.loansToGive ? ctx.loansToGive(L.data.c, date) : [] };
   });
   // ״ראיתי״ של הגובה על עדכון של המנהל — רק עדכון שלו; המנהל רואה מיד ״הגובה ראה בשעה …״
   r.post('/api/public/coll/:token/mev/:id/seen', (req, res, { params }) => {
@@ -98,7 +98,8 @@ export async function register(ctx) {
     // קישור קבוע: כל שינוי ברשימת האיסוף של היום, ומעבר יום בחצות
     const todays = (id) => { const d = getDoc('accounts', id); return !!(d && d.data && d.data.kind === 'work' && d.data.date === todayIL()); };
     const ck = collKey(L.data.c);
-    const on = (e) => { if (e && e.col === 'mev') { if (e.ck === ck) res.write('data: ' + JSON.stringify({ col: 'mev', id: e.id }) + '\n\n'); return; } if (e && (perm ? (e.col === 'day' || (e.col === 'accounts' && todays(e.id)) || (e.col === 'cev' && e.work && todays(e.work))) : ((e.col === 'accounts' && e.id === work) || (e.col === 'cev' && e.work === work)))) res.write('data: ' + JSON.stringify({ col: e.col, v: e.version || 0 }) + '\n\n'); };
+    const lrMine = (id) => { const d = getDoc('loan_requests', String(id || '')); if (!d) return false; const Q = d.data || {}, h = (Q.lh || [])[(Q.lh || []).length - 1]; return (Q.asg && collKey(Q.asg.c) === ck) || !!(h && ((h.from && collKey(h.from.c || '') === ck) || (h.to && collKey(h.to.c || '') === ck))); };
+    const on = (e) => { if (e && e.col === 'loan_requests') { if (lrMine(e.id)) res.write('data: ' + JSON.stringify({ col: 'loan_requests' }) + '\n\n'); return; } if (e && e.col === 'mev') { if (e.ck === ck) res.write('data: ' + JSON.stringify({ col: 'mev', id: e.id }) + '\n\n'); return; } if (e && (perm ? (e.col === 'day' || (e.col === 'accounts' && todays(e.id)) || (e.col === 'cev' && e.work && todays(e.work))) : ((e.col === 'accounts' && e.id === work) || (e.col === 'cev' && e.work === work)))) res.write('data: ' + JSON.stringify({ col: e.col, v: e.version || 0 }) + '\n\n'); };
     const ping = setInterval(() => res.write(': ping\n\n'), 25000);
     ctx.bus.on('change', on); req.on('close', () => { ctx.bus.off('change', on); clearInterval(ping); });
   });

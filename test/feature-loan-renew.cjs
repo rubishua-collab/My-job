@@ -59,7 +59,7 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
     await p.waitForFunction(() => [...document.querySelectorAll('[data-lrc] option')].length > 1).catch(() => {});
     await it.locator('[data-lrc]').selectOption({ index: 1 }).catch(async () => { await it.locator('[data-lrc]').evaluate(s => { s.insertAdjacentHTML('beforeend', '<option>טל</option>'); s.value = 'טל'; s.dispatchEvent(new Event('change', { bubbles: true })); }); });
     await it.locator('[data-lrok]').dblclick();
-    await p.waitForFunction(() => [...document.querySelectorAll('#lrq-panel .lrq-item')].some(x => x.textContent.includes('דוד כהן') && x.textContent.includes('אושרה ונמסרה')), null, { timeout: 8000 });
+    await p.waitForFunction(() => [...document.querySelectorAll('#lrq-panel .lrq-item')].some(x => x.textContent.includes('דוד כהן') && x.textContent.includes('נמסרה ללקוח')), null, { timeout: 8000 });
     const X = await loanExp(); assert.strictEqual(X.length, 1); assert.strictEqual(X[0].a, 1250, 'הוצאה = הסכום שנמסר');
     const L = await api('GET', '/api/docs/loans'); assert.strictEqual(L.length, 3);
     const nl = L.find(l => l.fromReq === QD.id); assert.strictEqual(nl.amount, 5000); assert.strictEqual(nl.renewOf, 'Lold'); assert.strictEqual(nl.n, 10);

@@ -1,20 +1,21 @@
 // בקשות להלוואה — מי ביקש, כמה ומתי. רישום בלבד: לא נכנס להלוואות, לקרן או לגבייה.
 // מקור: app.html — לשונית 1492-1530, קוד 7088-7232, עיצוב 555-575. האוסף "loan_requests": name, amount, date, phone, note, created, updated.
 import { get, save, uid } from '../api.js';
-import { lreqStatus, chkLine } from './loan-flow.js';
+import { chkLine } from './loan-flow.js';
 import { chkOk } from './loans-box.js';
 import { renewCalc, loanOwe, loanFromTerms, schedSnap } from '../loan-renew.js';
 import { termsFieldsHTML, termsOutHTML, mountTerms, tableHTML } from './loan-terms.js';
 import { lnCss } from './loans.js';
 import { lnBuildPdf, lnFmt, lnD, lnPayOnlyPages, lnPagesPdf } from './loans-pdf.js';
 import { openSheet } from '../ui.js';
+import { asgHTML, openAccPicker, openWorkerPicker, openHist, openFix, actToast, dstOf, DST, lraCss } from './loan-assign-ui.js';
 import { $, $$, esc, fmt, money, dmy, todayISO, toast } from '../ui.js';
 import { App, onLive } from '../app.js';
 import { route, more } from '../registry.js';
 import { r2, sum, num, normName } from '../calc.js';
 
 const isoLabel = dmy;
-const RQ = { list: [], state: 'wait', edit: null, delFor: null, q: '', busy: false, flash: null, flT: null, xFor: null, xDate: '', xKind: '', xAcc: '', xOp: '', xBusy: false, xErr: '', accs: null, targets: null, loans: null };
+const RQ = { list: [], state: 'wait', edit: null, delFor: null, q: '', busy: false, flash: null, flT: null, opBusy: null, targets: null, loans: null };
 const loanBy = (id) => (RQ.loans || []).find(l => l.id === id) || null;
 // שלושת הסכומים לכרטיס: נרשם, קיזוז, למסירה / קיבל בפועל
 const amountsHTML = (r) => { const R = renewCalc(r, loanBy); const p = R.prev || (r.prevLoan ? loanBy(r.prevLoan) : null);
@@ -22,7 +23,7 @@ const amountsHTML = (r) => { const R = renewCalc(r, loanBy); const p = R.prev ||
     (r.given ? '<span class="rq-got">הלקוח קיבל בפועל: <b>' + money(R.hand) + '</b></span>' : '<span class="rq-hand">סכום למסירה ללקוח: <b>' + money(R.hand) + '</b></span>') + (R.err && !r.given ? '<span class="neg small">' + esc(R.err) + '</span>' : '') + '<span class="pill ' + (R.kind === 'renew' ? 'acc' : '') + '">' + (R.kind === 'renew' ? 'חידוש הלוואה' : 'הלוואה חדשה') + '</span></div>'; };
 const lnLabel = (L) => (L.date ? (L.date.split('-').reverse().join('.')) + ' · ' : '') + (+L.amount || 0).toLocaleString('he-IL') + ' ₪' + (L.n ? ' · ' + L.n + ' תשלומים' : '');
 // שם הלשונית כפי שמופיע בתוכנה (נטען מהשרת — /api/loan-req/targets)
-const tabName = (k) => ((RQ.targets || []).find(t => t.kind === k) || {}).name || ({ split: 'פיצול', work: 'איסוף יום', morning: 'חשבון בוקר', collectors: 'חשבון גובים' })[k] || k;
+const tabName = (k) => ((RQ.targets || []).find(t => t.kind === k) || {}).name || ({ split: 'פיצול', work: 'איסוף יום', morning: 'חשבון בוקר', collectors: 'חשבון גובים', pmonth: 'חשבון חודשי עם שותף' })[k] || k;
 const rqCanWrite = () => !!App.can.finance;
 const rqCanDel = () => App.me && App.me.role === 'owner';
 const rqCntTxt = n => n === 1 ? 'בקשה אחת' : fmt(n) + ' בקשות';
@@ -74,45 +75,71 @@ function rqItemHTML(r, can) {
   if (can) {
     act = RQ.delFor === r.id
       ? '<div class="ln-confirm"><span>למחוק את הבקשה של ' + esc(r.name) + ' על ' + money(num(r.amount)) + '?</span><button class="btn danger sm" type="button" data-rq-yes="' + esc(r.id) + '"' + (RQ.busy ? ' disabled' : '') + '>' + (RQ.busy ? 'מוחק…' : 'כן, מחק') + '</button><button class="btn plain sm" type="button" data-rq-no="1"' + (RQ.busy ? ' disabled' : '') + '>ביטול</button></div>'
-      : (RQ.xFor === r.id ? rqXferForm(r) : '<div class="rq-act">' + '<button class="btn sm' + (r.xfer ? ' ghost' : '') + '" type="button" data-rq-xfer="' + esc(r.id) + '">' + (r.xfer ? 'שנה לשונית' : 'העבר ללשונית') + '</button>' + (r.sched ? '<button class="btn sm" type="button" data-rq-pdf="' + esc(r.id) + '">שלח ללקוח PDF</button><button class="btn sm ghost" type="button" data-rq-pay="' + esc(r.id) + '">שליחת לוח תשלומים ללקוח</button>' : '') + '<button class="btn ghost sm" type="button" data-rq-edit="' + esc(r.id) + '">עריכה</button>' + (rqCanDel() ? '<button class="btn danger sm" type="button" data-rq-del="' + esc(r.id) + '">מחיקה</button>' : '') + '</div>');
+      : ('<div class="rq-act">' + '<button class="btn sm' + (r.xfer ? ' ghost' : '') + '" type="button" data-rq-xfer="' + esc(r.id) + '"' + (RQ.opBusy === r.id ? ' disabled' : '') + '>' + (r.xfer ? 'שנה לשונית' : 'העבר ללשונית') + '</button>' + (dstOf(r) !== 'done' ? '<button class="btn sm' + (r.asg ? ' ghost' : '') + '" type="button" data-rq-asg="' + esc(r.id) + '"' + (RQ.opBusy === r.id ? ' disabled' : '') + '>העבר לעובד/גובה</button>' : '') + (r.sched ? '<button class="btn sm" type="button" data-rq-pdf="' + esc(r.id) + '">שלח ללקוח PDF</button><button class="btn sm ghost" type="button" data-rq-pay="' + esc(r.id) + '">שליחת לוח תשלומים ללקוח</button>' : '') + '<button class="btn ghost sm" type="button" data-rq-edit="' + esc(r.id) + '">עריכה</button>' + (rqCanDel() ? '<button class="btn danger sm" type="button" data-rq-del="' + esc(r.id) + '">מחיקה</button>' : '') + '</div>');
   }
-  const flow = r.xfer ? '<div class="rq-flow rq-dest"><span class="pill acc">הועברה ל' + esc(tabName(r.xfer.kind || 'split')) + '</span>' + '<span>תאריך עבודה: <b class="num">' + esc(isoLabel(r.xfer.date)) + '</b></span>' + lreqStatus(r) + '</div>' : '';
+  const flow = asgHTML(r, { tabName, can, mgr: can });
   return '<div class="rq-item' + (RQ.flash === r.id ? ' flash' : '') + (RQ.edit === r.id && !$('#rq-form').hidden ? ' editing' : '') + '" data-rq-id="' + esc(r.id) + '"><span class="rq-nm">' + esc(r.name) + '</span><span class="rq-amt">' + money(num(r.amount)) + '</span>' +
     '<div class="rq-meta">' + meta.join('') + '</div>' + (String(r.note || '').trim() ? '<div class="rq-note">' + esc(r.note) + '</div>' : '') + amountsHTML(r) + schedHTML(r) + (chkLine(r) ? '<div class="rq-flow rq-chk">' + chkLine(r) + '</div>' : '') + flow + act + '</div>';
 }
-// ״העבר ללשונית״ / ״שנה לשונית״: בוחרים לשונית (מהרשימה של התוכנה), תאריך עבודה וחשבון של אותו תאריך, ומאשרים ״העבר ל…״
-function rqXferForm(r) {
-  const dis = RQ.xBusy ? ' disabled' : '', T = RQ.targets || [];
-  const accs = (RQ.accs || []).filter(a => a.kind === RQ.xKind && a.date === RQ.xDate);
-  const cur = r.xfer ? (r.xfer.kind || 'split') : '';
-  return '<div class="rq-xf">' + (r.xfer ? '<div class="small" style="flex-basis:100%">עכשיו ב<b>' + esc(tabName(cur)) + '</b> · ' + esc(isoLabel(r.xfer.date)) + '</div>' : '') +
-    '<label class="rq-fld">לאיזו לשונית?<select class="in" id="rq-xk"' + dis + '><option value="">' + (T.length ? 'בחר לשונית…' : 'טוען…') + '</option>' + T.map(t => '<option value="' + esc(t.kind) + '"' + (RQ.xKind === t.kind ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('') + '</select></label>' +
-    '<label class="rq-fld">תאריך העבודה<input class="in" type="date" id="rq-xd" value="' + esc(RQ.xDate) + '"' + dis + '></label>' +
-    (RQ.xKind ? '<label class="rq-fld">חשבון<select class="in" id="rq-xa"' + dis + '>' + (accs.length ? accs.map(a => '<option value="' + esc(a.id) + '"' + (RQ.xAcc === a.id ? ' selected' : '') + '>' + esc(a.title || tabName(RQ.xKind)) + '</option>').join('') : '<option value="">' + (RQ.xKind === 'morning' ? 'אין חשבון בוקר לתאריך הזה' : esc(tabName(RQ.xKind)) + ' חדש לתאריך הזה') + '</option>') + '</select></label>' : '') +
-    (RQ.xKind ? '<button class="btn" type="button" data-rq-xgo="' + esc(r.id) + '"' + dis + '>' + (RQ.xBusy ? 'מעביר…' : 'העבר ל' + esc(tabName(RQ.xKind))) + '</button>' : '') + '<button class="btn plain" type="button" data-rq-xno="1"' + dis + '>ביטול</button>' +
-    (RQ.xErr ? '<div class="note err" role="alert" style="flex-basis:100%">' + esc(RQ.xErr) + '</div>' : '') + '</div>';
+// ״שנה לשונית״ / ״העבר לעובד/גובה״ — חלונות הבחירה (loan-assign-ui.js). אחרי שמירה במסד: עדכון הכרטיס במקום (בלי קפיצה), הודעה עם ״עבור לחשבון״ ו״בטל״
+function rqDone(id, msg, acts) {
+  RQ.opBusy = null; RQ.flash = id; rqRender();
+  if (acts) actToast(msg, acts); else toast(msg);
+  clearTimeout(RQ.flT); RQ.flT = setTimeout(() => { RQ.flash = null; rqRender(); }, 2600);
 }
-async function rqXferOpen(id) {
-  const r = rqGet(id);
-  RQ.xFor = id; RQ.xDate = (r && r.xfer && r.xfer.date) || RQ.xDate || todayISO(); RQ.xKind = ''; RQ.xAcc = ''; RQ.xErr = ''; RQ.xOp = uid(); rqRender();
-  try { const [t, a] = await Promise.all([get('/api/loan-req/targets'), get('/api/accounts')]); RQ.targets = t; RQ.accs = a; } catch { RQ.targets = RQ.targets || []; RQ.accs = RQ.accs || []; }
-  rqXferPick(); rqRender();
+const rqAccOf = (r) => r && r.xfer ? (r.xfer.accId || r.xfer.splitId) : '';
+function rqPickAcc(id) {
+  const r = rqGet(id); if (!r) return;
+  openAccPicker(r, { tabName, onDone: (out, label) => {
+    r.xfer = out.xfer; if ('asg' in out) r.asg = out.asg; if (out.version) r._version = out.version;
+    const where = tabName(out.xfer.kind) + ' · ' + isoLabel(out.xfer.date);
+    if (out.already) return rqDone(id, 'הבקשה כבר נמצאת ב' + where);
+    rqDone(id, 'הבקשה של ' + r.name + ' הועברה ל' + where + (label && /חדש/.test(label) ? ' (חשבון חדש)' : ''), [{ label: 'עבור לחשבון', href: '#/acc/' + rqAccOf(r) }, { label: 'בטל העברה אחרונה', fn: () => rqUnxfer(id, 'undo', out.xfer.at) }]);
+  } });
 }
-function rqXferPick() { const ss = (RQ.accs || []).filter(a => a.kind === RQ.xKind && a.date === RQ.xDate); if (!ss.some(a => a.id === RQ.xAcc)) RQ.xAcc = ss[0] ? ss[0].id : ''; }
-async function rqXferGo(id) {
-  const r = rqGet(id); if (!r || RQ.xBusy) return;
-  if (!RQ.xKind) { RQ.xErr = 'בחר לשונית.'; return rqRender(); }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(RQ.xDate)) { RQ.xErr = 'בחר תאריך עבודה.'; return rqRender(); }
-  const name = tabName(RQ.xKind), sig = RQ.xKind + '|' + RQ.xDate + '|' + RQ.xAcc;
-  if (RQ.xSig !== sig) { RQ.xSig = sig; RQ.xOp = uid(); } // אותו יעד בניסיון חוזר — אותו מזהה פעולה (לא מועבר פעמיים)
-  RQ.xBusy = true; RQ.xErr = ''; rqRender();
-  try {
-    const out = await save('POST', '/api/loan-req/xfer', { id, kind: RQ.xKind, date: RQ.xDate, accId: RQ.xAcc || undefined, opId: RQ.xOp }, { label: 'העברת בקשה ל' + name, queue: false });
-    r.xfer = out.xfer; if (out.version) r._version = out.version;
-    RQ.xBusy = false; RQ.xFor = null; RQ.accs = null; RQ.flash = id; rqRender();
-    toast(out.already ? 'הבקשה כבר נמצאת ב' + name + ' של ' + isoLabel(out.xfer.date) : 'הבקשה של ' + r.name + (out.moved ? ' עברה ל' : ' הועברה ל') + name + ' של ' + isoLabel(out.xfer.date));
-    clearTimeout(RQ.flT); RQ.flT = setTimeout(() => { RQ.flash = null; rqRender(); }, 2600);
-  } catch (e) { RQ.xBusy = false; RQ.xErr = 'ההעברה לא נשמרה: ' + failMsg(e).replace(/ הפעולה תישלח.*$/, '') + ' לחץ שוב — הבקשה לא תועבר פעמיים.'; rqRender(); }
+function rqPickWorker(id) {
+  const r = rqGet(id); if (!r) return;
+  openWorkerPicker(r, { tabName, onDone: (out, prev) => {
+    r.xfer = out.xfer; r.asg = out.asg; delete r.dst; if (out.version) r._version = out.version;
+    if (out.already) return rqDone(id, 'הבקשה כבר אצל ' + out.asg.c + ' ב-' + isoLabel(out.xfer.date));
+    const moved = !prev.xfer || prev.xfer.at !== out.xfer.at;
+    rqDone(id, 'הבקשה של ' + r.name + ' הועברה ל' + out.asg.c + ' · ' + tabName(out.xfer.kind) + ' ' + isoLabel(out.xfer.date) + (out.warn ? ' — ' + out.warn : ''), [{ label: 'עבור לחשבון', href: '#/acc/' + rqAccOf(r) }, { label: 'בטל', fn: () => rqUndoAssign(id, prev, moved ? out.xfer.at : null) }]);
+  } });
+}
+async function rqOp(id, url, body, label) {
+  if (RQ.opBusy) return null; RQ.opBusy = id; rqRender();
+  try { return await save('POST', url, { id, ...body, opId: uid() }, { label, queue: false }); }
+  catch (e) { RQ.opBusy = null; rqRender(); toast(label + ' לא נשמר: ' + failMsg(e).replace(/ הפעולה תישלח.*$/, '')); return null; }
+}
+async function rqUnxfer(id, mode, at) {
+  const r = rqGet(id); if (!r) return;
+  if (mode === 'cancel' && !confirm('לבטל את ההעברה של ' + r.name + '? הבקשה תחזור להיות ״לא הועברה״ (גם השיוך לעובד יבוטל). שום דבר כספי לא משתנה.')) return;
+  const out = await rqOp(id, '/api/loan-req/unxfer', { mode, at }, mode === 'undo' ? 'ביטול העברה' : 'ביטול העברה');
+  if (!out) return;
+  r.xfer = out.xfer || undefined; r.asg = out.asg || undefined; if (!out.xfer) delete r.xfer; if (!out.asg) delete r.asg;
+  rqDone(id, out.already ? 'אין העברה לבטל' : out.xfer ? 'ההעברה בוטלה — הבקשה חזרה ל' + tabName(out.xfer.kind) + ' ' + isoLabel(out.xfer.date) : 'ההעברה בוטלה — הבקשה לא מועברת');
+}
+async function rqUnassign(id) {
+  const r = rqGet(id); if (!r || !r.asg) return;
+  if (!confirm('לבטל את השיוך של ' + r.name + ' ל' + r.asg.c + '? הבקשה נשארת בחשבון, ״ממתינה למסירה״.')) return;
+  const out = await rqOp(id, '/api/loan-req/unassign', {}, 'ביטול שיוך'); if (!out) return;
+  delete r.asg; rqDone(id, 'השיוך לעובד בוטל');
+}
+async function rqUndoAssign(id, prev, xferAt) {
+  const r = rqGet(id); if (!r) return;
+  if (xferAt) { const o = await rqOp(id, '/api/loan-req/unxfer', { mode: 'undo', at: xferAt }, 'ביטול'); if (!o) return; r.xfer = o.xfer || undefined; if (!o.xfer) delete r.xfer; r.asg = o.asg || undefined; RQ.opBusy = null; }
+  const out = prev.asg ? await rqOp(id, '/api/loan-req/assign', { c: prev.asg.c, date: (r.xfer && r.xfer.date) || prev.asg.date }, 'ביטול') : await rqOp(id, '/api/loan-req/unassign', {}, 'ביטול');
+  if (!out) return;
+  if (prev.asg) { r.asg = out.asg; r.xfer = out.xfer; } else delete r.asg;
+  rqDone(id, 'בוטל — ' + (prev.asg ? 'הבקשה חזרה ל' + prev.asg.c : 'הבקשה לא משויכת לעובד'));
+}
+async function rqStatus(id, st) {
+  const r = rqGet(id); if (!r) return;
+  const note = st === 'wait' ? '' : prompt((st === 'cancel' ? 'סימון ״בוטלה״' : 'סימון ״הוחזרה למנהל״') + ' — הערה (לא חובה):', '');
+  if (note === null) return;
+  const out = await rqOp(id, '/api/loan-req/status', { st, note }, 'שינוי סטטוס'); if (!out) return;
+  if (st === 'wait') delete r.dst; else r.dst = st;
+  rqDone(id, 'הסטטוס עודכן: ' + DST[out.dst]);
 }
 // חידוש: רשימת ההלוואות הפתוחות (קודם של אותו לקוח לפי השם), ושלושת הסכומים בזמן ההקלדה
 async function rqLoadLoans(force) { if (RQ.loans && !force) return RQ.loans; try { RQ.loans = await get('/api/docs/loans'); } catch { RQ.loans = RQ.loans || []; } return RQ.loans; }
@@ -242,7 +269,7 @@ function rqOpenForm(r) {
   setTimeout(() => { const f = $('#rq-form'); if (f) f.scrollIntoView({ behavior: 'smooth', block: 'start' }); const n = $('#rq-f-name'); if (n) { try { n.focus({ preventScroll: true }); } catch (e) { n.focus(); } } }, 60);
 }
 function rqCloseForm() { if (RQ.busy) return; $('#rq-form').hidden = true; RQ.edit = null; rqFormMsg(''); rqRender(); }
-async function rqReload() { try { [RQ.list] = await Promise.all([get('/api/docs/loan_requests'), rqLoadLoans(true)]); RQ.state = 'on'; } catch (e) { RQ.state = 'err'; if (e.status === 401) throw e; } }
+async function rqReload() { if (!RQ.targets) get('/api/loan-req/targets').then(t => { RQ.targets = t; rqRender(); }).catch(() => {}); try { [RQ.list] = await Promise.all([get('/api/docs/loan_requests'), rqLoadLoans(true)]); RQ.state = 'on'; } catch (e) { RQ.state = 'err'; if (e.status === 401) throw e; } }
 async function rqSave() {
   if (RQ.busy) return;
   if (!rqCanWrite()) return rqFormMsg('אין לך הרשאה לשמור בקשות.');
@@ -353,19 +380,18 @@ async function renderRequestsPage(view) {
     const ed = e.target.closest('[data-rq-edit]'); if (ed) { const r = rqGet(ed.getAttribute('data-rq-edit')); if (r) { RQ.delFor = null; rqOpenForm(r); } return; }
     const py = e.target.closest('[data-rq-pay]'); if (py) { rqPayPdf(py.getAttribute('data-rq-pay')); return; }
     const pf = e.target.closest('[data-rq-pdf]'); if (pf) { rqPdf(pf.getAttribute('data-rq-pdf')); return; }
-    const xf = e.target.closest('[data-rq-xfer]'); if (xf) { RQ.delFor = null; rqXferOpen(xf.getAttribute('data-rq-xfer')); return; }
-    const xg = e.target.closest('[data-rq-xgo]'); if (xg) { rqXferGo(xg.getAttribute('data-rq-xgo')); return; }
-    if (e.target.closest('[data-rq-xno]')) { if (!RQ.xBusy) { RQ.xFor = null; RQ.xErr = ''; rqRender(); } return; }
+    const xf = e.target.closest('[data-rq-xfer]'); if (xf) { RQ.delFor = null; rqPickAcc(xf.getAttribute('data-rq-xfer')); return; }
+    const ag = e.target.closest('[data-rq-asg]'); if (ag) { RQ.delFor = null; rqPickWorker(ag.getAttribute('data-rq-asg')); return; }
+    const hi = e.target.closest('[data-rq-hist]'); if (hi) { const r = rqGet(hi.getAttribute('data-rq-hist')); if (r) openHist(r, { tabName }); return; }
+    const fx = e.target.closest('[data-rq-fix]'); if (fx) { const r = rqGet(fx.getAttribute('data-rq-fix')); if (r && r.given) openFix(r, +fx.dataset.i || 0, { onDone: (out) => { r.given = out.given; rqDone(r.id, 'המסירה תוקנה ונשמרה'); } }); return; }
+    const ua = e.target.closest('[data-rq-unasg]'); if (ua) { rqUnassign(ua.getAttribute('data-rq-unasg')); return; }
+    const ux = e.target.closest('[data-rq-unx]'); if (ux) { rqUnxfer(ux.getAttribute('data-rq-unx'), 'cancel'); return; }
+    const sx = e.target.closest('[data-rq-st]'); if (sx) { rqStatus(sx.dataset.id, sx.getAttribute('data-rq-st')); return; }
     const dl = e.target.closest('[data-rq-del]'); if (dl) { RQ.delFor = dl.getAttribute('data-rq-del'); rqRender(); return; }
     if (e.target.closest('[data-rq-no]')) { if (!RQ.busy) { RQ.delFor = null; rqRender(); } return; }
     const y = e.target.closest('[data-rq-yes]'); if (y) { rqDelete(y.getAttribute('data-rq-yes')); return; }
   });
-  $('#rq-list').addEventListener('change', e => {
-    if (e.target.id === 'rq-xd') { RQ.xDate = e.target.value; rqXferPick(); rqRender(); }
-    else if (e.target.id === 'rq-xk') { RQ.xKind = e.target.value; RQ.xErr = ''; rqXferPick(); rqRender(); }
-    else if (e.target.id === 'rq-xa') RQ.xAcc = e.target.value;
-  });
-  RQ.xFor = null; RQ.xBusy = false; RQ.xErr = '';
+  RQ.opBusy = null; lraCss();
   rqRender();
   await rqReload();
   if (RQ.delFor && !rqGet(RQ.delFor)) RQ.delFor = null;
@@ -373,7 +399,7 @@ async function renderRequestsPage(view) {
   let tm = null;
   return onLive((ev) => {
     if (ev.col !== 'loan_requests') return;
-    clearTimeout(tm); tm = setTimeout(async () => { if (RQ.busy || RQ.xBusy || !$('#rq-list')) return; await rqReload().catch(() => {}); if (RQ.delFor && !rqGet(RQ.delFor)) RQ.delFor = null; rqRender(); }, 250);
+    clearTimeout(tm); tm = setTimeout(async () => { if (RQ.busy || RQ.opBusy || !$('#rq-list')) return; await rqReload().catch(() => {}); if (RQ.delFor && !rqGet(RQ.delFor)) RQ.delFor = null; rqRender(); }, 250);
   });
 }
 route('requests-manage', renderRequestsPage);

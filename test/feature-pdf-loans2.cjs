@@ -64,7 +64,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
   await step('אחרי הזנת 10 ואישור מסירה: נסגרה, נרשמה הוצאה אחת, ומופיע ״מספר שיקים: 10״', async () => {
     const it = p.locator('#lrq-panel .lrq-item', { hasText: 'משה לוי' });
     await it.locator('[data-lrk]').fill('10'); await it.locator('[data-lrok]').click();
-    await p.waitForFunction(() => [...document.querySelectorAll('#lrq-panel .lrq-item')].some(x => x.textContent.includes('משה לוי') && x.textContent.includes('אושרה ונמסרה')), null, { timeout: 8000 });
+    await p.waitForFunction(() => [...document.querySelectorAll('#lrq-panel .lrq-item')].some(x => x.textContent.includes('משה לוי') && x.textContent.includes('נמסרה ללקוח')), null, { timeout: 8000 });
     assert.match(await p.locator('#lrq-panel .lrq-item', { hasText: 'משה לוי' }).innerText(), /מספר שיקים: 10/);
     const q = await api('GET', '/api/docs/loan_requests/Qnew'); assert.strictEqual(q.chk, 10); assert.ok(q.given);
     assert.deepStrictEqual(await loanExp(), ['Qd1', 'Qd2', 'Qliot', 'Qnew', 'Qold', 'Qron']);

@@ -99,6 +99,13 @@ function spCustHTML(g) {
   return `<div class="cp-spc" data-spg="${esc(g.id)}"><div class="cp-sph"><b>${esc(g.n)}</b>${g.spd.length > 1 ? ` <span class="pill acc">${g.spd.length} חובות</span>` : ''}<span class="cp-spa">לגבייה <b class="num" data-sp-due>${fmt(g.due)} ₪</b> · נאסף <b class="num" data-sp-got>${fmt(g.got)} ₪</b> · יתרה <b class="num" data-sp-left>${fmt(g.left)} ₪</b></span></div>${det}
     ${pays.map(o => `<div class="small">שולם ${fmt(gotOf(o))} ₪</div>`).join('')}<div class="cp-list">${g.all.filter(o => !o.pay).map(rowHTML).join('')}</div></div>`;
 }
+// ״הלוואות למסירה״ — בקשות הלוואה שהמנהל שייך לגובה הזה ועוד לא נמסרו במלואן (לקריאה בלבד; את המסירה מאשר המשרד)
+function lnSecHTML(L) {
+  if (!L || !L.length) return '';
+  return `<section class="cp-ln" id="cp-ln"><div class="cp-lnbh"><h2>הלוואות למסירה</h2><span>${L.length === 1 ? 'בקשה אחת' : L.length + ' בקשות'}</span></div>${L.map(q => `<div class="cp-lni" data-lnid="${esc(q.id)}"><b>${esc(q.name)}</b><span class="a">${fmt(q.left != null ? q.left : q.amount)} ₪</span>
+    <div class="small">${esc(q.stName)}${q.left != null ? ` · נמסר ${fmt(q.given)} ₪, נשאר למסור ${fmt(q.left)} ₪` : ''} · תאריך עבודה ${esc(dmy(q.date))}${q.phone ? ` · <a href="tel:${esc(String(q.phone).replace(/[^\d+]/g, ''))}">${esc(q.phone)}</a>` : ''}</div>${q.note ? `<div class="small muted">${esc(q.note)}</div>` : ''}</div>`).join('')}
+    <div class="small muted" style="margin-top:6px">אחרי שמסרת את הכסף — המשרד מאשר את המסירה, והיא נרשמת אצלך כהוצאה ״מתן הלוואה״.</div></section>`;
+}
 function spSecHTML(list, byColl) {
   const G = spGroups(list), T = { due: r2(G.reduce((t, g) => t + g.due, 0)), got: r2(G.reduce((t, g) => t + g.got, 0)), left: r2(G.reduce((t, g) => t + g.left, 0)) };
   let body;
@@ -162,6 +169,7 @@ function render() {
     ${xpHTML(T)}
     ${S.stale ? `<div class="note err cp-stale" role="alert">אין חיבור לעדכון דף הגבייה. הדף המוצג הוא של ${esc(dmy(S.date))} — אי אפשר לרשום עליו גבייה. נסה שוב כשיש קליטה.</div>` : ''}
     <div class="cp-list">${list.map(rowHTML).join('') || (S.perm && !S.published ? `<div class="empty cp-empty cp-unpub">טרם פורסם דף גבייה להיום<br><span class="small">${esc(wday(S.date))} ${esc(dmy(S.date))}</span></div>` : '<div class="empty cp-empty">עדיין לא שובצו לך גביות להיום</div>')}</div>
+    ${lnSecHTML(S.loans)}
     ${spSecHTML(S.es, false)}
     <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ במלואו (לחיצה נוספת מבטלת). ״נגבה חלקית״ — כשהתקבל פחות מהמתוכנן. לחיצה על השעה — תיקון השעה. לחיצה על הסכום — בקשה לשינוי הסכום (המשרד מאשר).</p>`;
   if (!anchorSet(ank)) window.scrollTo(0, y);
@@ -581,7 +589,7 @@ async function load(silent) {
   if (!r.ok) { S.state = 'err'; S.err = (j && j.error) || 'הקישור לא תקף'; return render(); }
   const dayChanged = S.date && S.date !== j.date; if (dayChanged) { S.edit = null; S.hist = null; S.xf = false; }
   S.mev = j.mev || [];
-  S.ro = !!j.ro; S.state = 'on'; S.perm = !!j.perm; S.published = j.published !== false; S.offline = S.stale = false; S.c = j.c; S.date = j.date; permHead(); S.es = j.entries; S.x = j.exp || []; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
+  S.ro = !!j.ro; S.state = 'on'; S.perm = !!j.perm; S.published = j.published !== false; S.offline = S.stale = false; S.c = j.c; S.date = j.date; permHead(); S.es = j.entries; S.x = j.exp || []; S.loans = j.loans || []; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
   document.title = (S.perm ? 'הגבייה שלי · ' : 'דף הגבייה · ') + j.c;
   S.q = loadQ(); S.q.forEach(applyLocal); // פעולות שעוד לא נשמרו — מוצגות מיד
   render(); if (S.q.length) flush(); else if (!silent) status('', '');

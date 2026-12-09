@@ -38,14 +38,12 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     splitBefore = JSON.stringify((await api('GET', '/api/accounts/' + S)).records);
     await p.goto(URL + '/#/requests-manage'); await card('איציק לחמני').waitFor();
     const acts = await card('איציק לחמני').locator('.rq-act button').allInnerTexts();
-    assert.deepStrictEqual(acts.map(s => s.trim()), ['העבר ללשונית', 'עריכה', 'מחיקה']);
+    assert.deepStrictEqual(acts.map(s => s.trim()), ['העבר ללשונית', 'העבר לעובד/גובה', 'עריכה', 'מחיקה']);
     await card('איציק לחמני').locator('[data-rq-xfer]').click();
-    await p.waitForSelector('#rq-xd'); assert.strictEqual(await p.inputValue('#rq-xd'), DATE);
-    await p.waitForFunction(() => document.querySelectorAll('#rq-xk option').length > 1); await p.selectOption('#rq-xk', 'split');
-    await p.waitForFunction((S) => [...document.querySelectorAll('#rq-xa option')].some(o => o.value === S), S);
-    await card('איציק לחמני').locator('[data-rq-xgo]').dblclick();
-    await card('איציק לחמני').locator('.rq-flow:not(.rq-chk)').waitFor();
-    const t = await card('איציק לחמני').locator('.rq-flow:not(.rq-chk)').innerText();
+    await p.waitForSelector('.sheet .lra-it'); await p.click('.sheet #lra-k button:has-text("פיצול")');
+    await p.locator(`.sheet [data-acc="${S}"]`).dblclick();
+    await card('איציק לחמני').locator('.rq-dest').waitFor();
+    const t = await card('איציק לחמני').locator('.rq-dest').innerText();
     assert.ok(t.includes('הועברה לפיצול') && t.includes(DATE.split('-').reverse().join('.')) && t.includes('ממתינה למסירה'), t);
     assert.strictEqual((await card('איציק לחמני').locator('[data-rq-xfer]').innerText()).trim(), 'שנה לשונית', 'אחרי ההעברה — ״שנה לשונית״');
     const q = await api('GET', '/api/docs/loan_requests/Qitzik'); assert.strictEqual(q.xfer.splitId, S); assert.strictEqual(q.xfer.kind, 'split');
@@ -79,7 +77,7 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     await it.locator('[data-lrc]').selectOption('אושר');
     assert.ok(await it.locator('[data-lrok]').isEnabled());
     await it.locator('[data-lrk]').fill('3'); await it.locator('[data-lrok]').dblclick();
-    await p.waitForFunction(() => document.querySelector('#lrq-panel .lrq-item')?.textContent.includes('אושרה ונמסרה ללקוח'), null, { timeout: 8000 });
+    await p.waitForFunction(() => document.querySelector('#lrq-panel .lrq-item')?.textContent.includes('נמסרה ללקוח'), null, { timeout: 8000 });
     await p.waitForFunction(() => /6,000/.test(document.querySelector('.wgcard[data-wg="אושר"] .wg-exp')?.textContent || ''), null, { timeout: 8000 });
     assert.strictEqual(await wg('אושר', '.wg-exp'), 6000); assert.strictEqual(await wg('אושר', '.wg-net'), netBefore - 6000);
     assert.strictEqual(await wg('אושר', '.wg-got'), gotBefore, 'הגבייה לא השתנתה');
@@ -100,8 +98,8 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     assert.strictEqual(await p.locator('#lrq-panel .lrq-item').count(), 1); assert.strictEqual(await p.locator('[data-lrok]').count(), 0);
     await p.goto(URL + '/#/acc/' + S); await p.waitForSelector('.band'); await p.waitForTimeout(300);
     assert.strictEqual(await p.locator('#lrq-panel .lrq-item', { hasText: 'איציק לחמני' }).count(), 0, 'הועברה לאיסוף יום — לא מוצגת יותר בפיצול');
-    await p.goto(URL + '/#/requests-manage'); await card('איציק לחמני').locator('.rq-flow:not(.rq-chk)').waitFor();
-    assert.match(await card('איציק לחמני').locator('.rq-flow:not(.rq-chk)').innerText(), /אושרה ונמסרה ללקוח[\s\S]*אושר/);
+    await p.goto(URL + '/#/requests-manage'); await card('איציק לחמני').locator('.rq-dest').waitFor();
+    assert.match(await card('איציק לחמני').locator('.rq-dest').innerText(), /נמסרה ללקוח[\s\S]*אושר/);
   });
   await step('חשבון גובים: ״מתן הלוואה — איציק לחמני״ 6,000 ₪ על שם אושר, פעם אחת', async () => {
     await p.goto(URL + '/#/acc/' + C); await p.waitForSelector('.band');
@@ -137,7 +135,7 @@ const numOf = (t) => +String(t).replace(/[^\d.-]/g, '');
     await p.route('**/api/loan-req/give', async (route) => { if (lost) { lost = false; await route.fetch(); return route.abort('connectionreset'); } return route.continue(); }); // נשמר בשרת, התשובה אבדה
     await it.locator('[data-lrk]').fill('10'); await it.locator('[data-lrok]').click();
     // התשובה אבדה: או שמוצגת הודעה ו״נסה שוב״, או שהמסך כבר התעדכן מהשרת שהמסירה נשמרה
-    await p.waitForFunction(() => { const el = [...document.querySelectorAll('#lrq-panel .lrq-item')].find(x => x.textContent.includes('ליאור נבא')); return el && (el.querySelector('.note.err') || el.textContent.includes('אושרה ונמסרה')); });
+    await p.waitForFunction(() => { const el = [...document.querySelectorAll('#lrq-panel .lrq-item')].find(x => x.textContent.includes('ליאור נבא')); return el && (el.querySelector('.note.err') || el.textContent.includes('נמסרה ללקוח')); });
     if (await it.locator('.note.err').count()) { assert.match(await it.locator('.note.err').innerText(), /לא נשמר/); await it.locator('[data-lrok]').click(); }
     await p.waitForFunction(() => /13,200/.test(document.querySelector('.wgcard[data-wg="טל"] .wg-exp')?.textContent || ''), null, { timeout: 8000 });
     const a = await api('GET', '/api/accounts/' + W); assert.strictEqual(a.expenses.filter(x => x.lr === 'Qliot').length, 1);

@@ -82,7 +82,7 @@ export async function register(ctx) {
       const d = x.date || ''; if (!d || d < start) continue;
       const k = expKeyOf(x, byId);
       const pending = !!k.key && pend.has(k.key);
-      out.push({ kind: x.nf ? 'xmgr' : pending ? 'xpend' : 'exp', date: d, n: x.n, a: x.a, eff: x.nf || pending ? 0 : -x.a, key: k.key, work: k.work,
+      out.push({ kind: x.nf ? 'xmgr' : pending ? 'xpend' : 'exp', date: d, n: x.n, a: x.a, ...(x.lk ? { lk: x.lk } : {}), eff: x.nf || pending ? 0 : -x.a, key: k.key, work: k.work,
         note: x.nf ? 'שולם על ידי המנהל — לא מנוכה' : pending ? 'ממתינה לאישור — עוד לא נוכתה' : '' });
     }
     for (const h of db.prepare('SELECT * FROM handovers WHERE ck=? AND date>=? ORDER BY at').all(ck, start)) {
@@ -99,6 +99,12 @@ export async function register(ctx) {
     const rs = S.L.recs.filter(rc => rc.rck === ck && (rc.dates || [rc.date]).some(d => d >= from && d <= to));
     return { due: r2(sum(rs.map(x => x.due))), left: r2(sum(rs.map(x => Math.max(0, r2(x.due - x.got))))), n: rs.length };
   }
+  // הלוואות שהמנהל מסר ישירות ללקוח (מסירה ״מכספי המנהל״) ע״י העובד — לתצוגה בלבד, לא מנוכות מהעובד (אין הוצאה)
+  function loanMgrOf(ck, from, to) {
+    let t = 0;
+    for (const x of listDocs('loan_requests')) { const G = x.data.given, X = x.data.xfer; if (!G || !X || X.date < from || X.date > to) continue; for (const p of G.parts || []) if (p.src === 'mgr' && collKey(cleanColl(p.c)) === ck) t += num(p.a); }
+    return r2(t);
+  }
   function account(cName, from, to, S = source()) {
     const C = cfg(), ck = collKey(cleanColl(cName)), today = todayIL();
     if (!ck) throw err(400, 'חסר שם גובה');
@@ -113,7 +119,7 @@ export async function register(ctx) {
     return {
       c: cleanColl(cName), ck, start: C.start, open, openSet: !!o, from, to, today,
       now: { toHand: nowBal, pendingHand: pendHand, afterPending: r2(nowBal - pendHand), pendingExp: pendExp, left: leftOf(ck, S, today, today).left },
-      period: { before, after, got: T(['got']), trin: T(['trin']), trout: T(['trout']), exp: T(['exp']), xpend: T(['xpend']), xmgr: T(['xmgr']), hand: T(['hand']), hpend: T(['hpend']), ...leftOf(ck, S, from, to) },
+      period: { before, after, loan: r2(sum(inR.filter(m => m.kind === 'exp' && m.lk === 'מתן הלוואה').map(m => m.a))), loanMgr: loanMgrOf(ck, from, to), got: T(['got']), trin: T(['trin']), trout: T(['trout']), exp: T(['exp']), xpend: T(['xpend']), xmgr: T(['xmgr']), hand: T(['hand']), hpend: T(['hpend']), ...leftOf(ck, S, from, to) },
       moves: inR,
       closes: db.prepare('SELECT * FROM dayclose WHERE ck=? AND date>=? AND date<=? ORDER BY date').all(ck, from, to).map(x => closeInfo(x, all, open)),
       corrections: db.prepare("SELECT * FROM corrections WHERE ck=? AND (status='pending' OR (date>=? AND date<=?)) ORDER BY at").all(ck, from, to).map(pubCorr),

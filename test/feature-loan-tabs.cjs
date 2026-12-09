@@ -32,16 +32,14 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
     wBefore = await api('GET', '/api/accounts/' + W);
     await p.goto(URL + '/#/requests-manage'); await card('אושרי פרץ').waitFor();
     assert.match(await card('אושרי פרץ').locator('.rq-dest').innerText(), /הועברה לפיצול/);
-    const acts = (await card('אושרי פרץ').locator('.rq-act button').allInnerTexts()).map(s => s.trim()); assert.deepStrictEqual(acts.slice(0, 2), ['שנה לשונית', 'עריכה']);
-    await card('אושרי פרץ').locator('[data-rq-xfer]').click(); await p.waitForFunction(() => document.querySelectorAll('#rq-xk option').length > 1);
-    const opts = await p.locator('#rq-xk option').allInnerTexts(); const tg = (await api('GET', '/api/loan-req/targets')).map(t => t.name);
+    const acts = (await card('אושרי פרץ').locator('.rq-act button').allInnerTexts()).map(s => s.trim()); assert.deepStrictEqual(acts.slice(0, 3), ['שנה לשונית', 'העבר לעובד/גובה', 'עריכה']);
+    await card('אושרי פרץ').locator('[data-rq-xfer]').click(); await p.waitForSelector('.sheet .lra-it');
+    const opts = await p.locator('#lra-k button').allInnerTexts(); const tg = (await api('GET', '/api/loan-req/targets')).map(t => t.name);
     assert.deepStrictEqual(opts.slice(1), tg); assert.ok(tg.includes('איסוף יום') && tg.includes('פיצול'));
-    assert.strictEqual(await p.locator('[data-rq-xgo]').count(), 0, 'כפתור אישור רק אחרי בחירה');
   });
   await step('בחירת ״איסוף יום״ → ״העבר לאיסוף יום״ (לחיצה כפולה): בכרטיס ״הועברה לאיסוף יום״; הסטטוס ״ממתינה למסירה״; בלי רישום כספי', async () => {
-    await p.selectOption('#rq-xk', 'work'); await p.waitForSelector('[data-rq-xgo]');
-    assert.strictEqual((await p.locator('[data-rq-xgo]').innerText()).trim(), 'העבר לאיסוף יום');
-    await p.locator('[data-rq-xgo]').dblclick(); await card('אושרי פרץ').locator('.rq-dest').waitFor();
+    await p.click('.sheet #lra-k button:has-text("איסוף יום")'); assert.ok((await p.locator('.sheet .lra-it').allInnerTexts()).every(t => t.includes('איסוף יום')));
+    await p.locator(`.sheet [data-acc="${W}"]`).dblclick(); await card('אושרי פרץ').locator('.rq-dest').waitFor();
     await p.waitForFunction(() => /הועברה לאיסוף יום/.test([...document.querySelectorAll('.rq-item')].find(x => x.textContent.includes('אושרי פרץ'))?.textContent || ''));
     assert.match(await card('אושרי פרץ').locator('.rq-dest').innerText(), /הועברה לאיסוף יום[\s\S]*ממתינה למסירה/);
     assert.match(await card('אלירן יעקב').locator('.rq-dest').innerText(), /הועברה לפיצול/);
@@ -61,14 +59,14 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
     assert.match(await card('אושרי פרץ').locator('.rq-dest').innerText(), /הועברה לאיסוף יום/); assert.match(await card('אלירן יעקב').locator('.rq-dest').innerText(), /הועברה לפיצול/);
   });
   await step('שינוי יעד חוזר (אושרי → חשבון גובים → איסוף יום) — תמיד ביעד אחד; אותו יעד שוב — ״כבר נמצאת״', async () => {
-    await card('אושרי פרץ').locator('[data-rq-xfer]').click(); await p.waitForFunction(() => document.querySelectorAll('#rq-xk option').length > 1);
-    await p.selectOption('#rq-xk', 'collectors'); await p.click('[data-rq-xgo]');
+    await card('אושרי פרץ').locator('[data-rq-xfer]').click(); await p.waitForSelector('.sheet .lra-it');
+    await p.click('#lra-newb'); await p.selectOption('#lra-nk', 'collectors'); await p.fill('#lra-nd', DATE); await p.click('#lra-ngo');
     await p.waitForFunction(() => /הועברה לחשבון גובים/.test([...document.querySelectorAll('.rq-item')].find(x => x.textContent.includes('אושרי פרץ'))?.textContent || ''));
     const C = (await api('GET', '/api/loan-req/targets')) && (await api('GET', '/api/accounts?kind=collectors')).find(a => a.date === DATE); assert.ok(C, 'חשבון גובים לתאריך');
     assert.deepStrictEqual(await panelNames(C.id), ['אושרי פרץ']); assert.deepStrictEqual(await panelNames(W), []);
     await p.goto(URL + '/#/requests-manage'); await card('אושרי פרץ').waitFor();
-    await card('אושרי פרץ').locator('[data-rq-xfer]').click(); await p.waitForFunction(() => document.querySelectorAll('#rq-xk option').length > 1);
-    await p.selectOption('#rq-xk', 'work'); await p.click('[data-rq-xgo]');
+    await card('אושרי פרץ').locator('[data-rq-xfer]').click(); await p.waitForSelector('.sheet .lra-it');
+    await p.locator(`.sheet [data-acc="${W}"]`).click();
     await p.waitForFunction(() => /הועברה לאיסוף יום/.test([...document.querySelectorAll('.rq-item')].find(x => x.textContent.includes('אושרי פרץ'))?.textContent || ''));
     const r = await api('POST', '/api/loan-req/xfer', { id: 'Qosh', kind: 'work', date: DATE, accId: W, opId: 'again' }); assert.ok(r.already);
     assert.deepStrictEqual(await panelNames(W), ['אושרי פרץ']); assert.deepStrictEqual(await panelNames(C.id), []); assert.deepStrictEqual(await panelNames(S), ['אלירן יעקב']);

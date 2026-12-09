@@ -37,6 +37,7 @@ export function bwStyle() {
   document.head.appendChild(s);
 }
 
+const r2b = (v) => Math.round((+v || 0) * 100) / 100;
 const KIND = { got: ['נגבה', '+'], trin: ['העברה משליח', '+'], exp: ['הוצאה', '−'], xpend: ['הוצאה', '·'], xmgr: ['הוצאה', '·'], trout: ['העברה', '−'], hand: ['מסירה', '−'], hpend: ['מסירה', '·'], hrej: ['מסירה', '·'] };
 
 // A = תשובת /between/account. opt: { manager, who } — manager מוסיף כפתורי אישור; הפעולות מחוברות ע״י bindBetween
@@ -89,13 +90,14 @@ export function betweenHTML(A, opt = {}) {
         ${row(A.from <= A.start ? `יתרת פתיחה${A.openSet ? '' : ' (לא הוגדרה — 0)'}` : 'יתרה מהימים הקודמים', bwMoney(A.from <= A.start ? A.open : P.before))}
         ${row('+ נגבה מלקוחות', bwMoney(P.got))}
         ${P.trin ? row('+ העברות משליחים', bwMoney(P.trin)) : ''}
-        ${row('− הוצאות שאושרו', bwMoney(P.exp))}
+        ${P.loan ? row('− הלוואות שנמסרו ללקוחות', bwMoney(P.loan)) + row('− הוצאות אחרות שאושרו', bwMoney(r2b(P.exp - P.loan))) : row('− הוצאות שאושרו', bwMoney(P.exp))}
         ${P.trout ? row('− העברות לאחרים', bwMoney(P.trout)) : ''}
         ${row('− מסירות שהמנהל קיבל', bwMoney(P.hand))}
         ${row(single && A.to === A.today ? '= נותר למסור' : '= יתרה בסוף התקופה', bwMoney(P.after), 't')}
         ${P.hpend ? row('מסירות שממתינות לאישור (לא נוכו)', bwMoney(P.hpend), 'p') : ''}
         ${P.xpend ? row('הוצאות שממתינות לאישור (לא נוכו)', bwMoney(P.xpend), 'p') : ''}
         ${P.xmgr ? row('הוצאות ששילם המנהל (לא מנוכות מהגובה)', bwMoney(P.xmgr), 'p') : ''}
+        ${P.loanMgr ? row('הלוואות שנמסרו מכספי המנהל (לא מנוכות)', bwMoney(P.loanMgr), 'p') : ''}
         ${row(`נותר לאסוף מלקוחות בתקופה (${P.n} שורות)`, bwMoney(P.left), 'p')}
       </tbody></table>
       <div class="small muted" style="margin-top:6px">החשבון מתחיל ב-${dmy(A.start)}. כל גבייה, הוצאה ומסירה נספרת פעם אחת. יתרה שלא נמסרה עוברת ליום הבא.</div></div>
