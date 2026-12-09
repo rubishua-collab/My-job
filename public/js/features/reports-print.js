@@ -1,5 +1,6 @@
 // חשבון מודפס (דוח), טקסט לשיתוף, השוואה לחשבון הקודם, PDF ושיתוף — הועתק מהתוכנה המקורית (app.html).
 // הפונקציות שמייצרות את הדוח הועתקו כמו שהן; כל הסכומים מגיעים מפונקציות החישוב המקוריות ב-calc.js.
+import { custN, groupSettle, allSettle, SETTLE_CSS } from '../settle.js';
 import { calcMorning, calcCollectors, calcSplit, calcWork, workGroups, wExpList, num, r2, sum, normName, cleanPh, ST_GOT, ST_NOT, ST_NA, ST_PASS, CHANGE, NOC_SP , calcPLine} from '../calc.js';
 import { loadVendor } from '../registry.js';
 import { loansBoxHTML, givenOf, lgvStyle } from './loans-box.js';
@@ -196,7 +197,7 @@ export function workText(acc){
         workLines(g.calc,lines);
         lines.push('סה״כ '+g.name+': '+fmt(g.calc.total)+' ₪');
         if(g.calc.notGot.length) lines.push('לא נאסף: '+fmt(g.calc.notTotal)+' ₪ ('+g.calc.notGot.length+')');
-        if(g.calc.got.length){ lines.push('נאסף: '+fmt(g.calc.gotTotal)+' ₪ ('+g.calc.got.length+')'); lines.push('נותר לאסוף: '+fmt(g.calc.left)+' ₪ ('+(g.calc.count-g.calc.got.length)+')'); }
+        if(g.calc.got.length){ lines.push('נאסף: '+fmt(g.calc.gotTotal)+' ₪ ('+custN(g.calc).paid+')'); lines.push('נותר לאסוף: '+fmt(g.calc.left)+' ₪ ('+custN(g.calc).open+')'); }
       }
       if(g.exp.length){
         lines.push('הוצאות '+g.name+':'); expLines(g.exp,lines,false);
@@ -206,7 +207,7 @@ export function workText(acc){
     });
     lines.push('', 'סה״כ כללי: '+fmt(c.total)+' ₪');
     if(c.notGot.length) lines.push('לא נאסף: '+fmt(c.notTotal)+' ₪ ('+c.notGot.length+')');
-    if(c.got.length){ lines.push('נאסף: '+fmt(c.gotTotal)+' ₪ ('+c.got.length+')'); lines.push('נותר לאסוף: '+fmt(c.left)+' ₪ ('+(c.count-c.got.length)+')'); }
+    if(c.got.length){ lines.push('נאסף: '+fmt(c.gotTotal)+' ₪ ('+custN(c).paid+')'); lines.push('נותר לאסוף: '+fmt(c.left)+' ₪ ('+custN(c).open+')'); }
     if(xs.length){ lines.push('סה״כ הוצאות: '+fmt(xt)+' ₪'); lines.push('נטו כללי: '+fmt(r2(c.total-xt))+' ₪'); }
     return lines.join('\n');
   }
@@ -214,7 +215,7 @@ export function workText(acc){
     workLines(c,lines);
     lines.push('סה״כ: '+fmt(c.total)+' ₪');
     if(c.notGot.length) lines.push('לא נאסף: '+fmt(c.notTotal)+' ₪ ('+c.notGot.length+')');
-    if(c.got.length){ lines.push('נאסף: '+fmt(c.gotTotal)+' ₪ ('+c.got.length+')'); lines.push('נותר לאסוף: '+fmt(c.left)+' ₪ ('+(c.count-c.got.length)+')'); }
+    if(c.got.length){ lines.push('נאסף: '+fmt(c.gotTotal)+' ₪ ('+custN(c).paid+')'); lines.push('נותר לאסוף: '+fmt(c.left)+' ₪ ('+custN(c).open+')'); }
   }
   if(xs.length){
     lines.push('', 'הוצאות:'); expLines(xs,lines,true);
@@ -240,21 +241,22 @@ function workTableHTML(c,opts){
   if(c.noAns.length&&c.timed.length) body+='<tr class="hl"><td colspan="4">לפי שעה</td></tr>';
   body+=c.timed.map(row).join('');
   [[c.pass,ST_PASS],[c.noTime,'ללא שעה'],[c.notGot,ST_NOT],[c.got,ST_GOT]].forEach(g=>{ if(g[0].length) body+=sep(g[1])+g[0].map(row).join(''); });
-  let foot='<tr class="tot"><td></td><td>סה״כ ('+c.count+' חייבים)</td><td class="a">'+money(c.total)+'</td><td></td></tr>';
+  let foot='<tr class="tot"><td></td><td>סה״כ ('+custN(c).n+' חייבים)</td><td class="a">'+money(c.total)+'</td><td></td></tr>';
   if(c.notGot.length) foot+='<tr class="tot2"><td></td><td>לא נאסף ('+c.notGot.length+')</td><td class="a">'+money(c.notTotal)+'</td><td></td></tr>';
-  if(c.got.length) foot+='<tr class="tot2"><td></td><td>נאסף ('+c.got.length+')</td><td class="a">'+money(c.gotTotal)+'</td><td></td></tr>'+
-    '<tr class="tot2"><td></td><td>נותר לאסוף ('+(c.count-c.got.length)+')</td><td class="a">'+money(c.left)+'</td><td></td></tr>';
+  if(c.got.length) foot+='<tr class="tot2"><td></td><td>נאסף ('+custN(c).paid+')</td><td class="a">'+money(c.gotTotal)+'</td><td></td></tr>'+
+    '<tr class="tot2"><td></td><td>נותר לאסוף ('+custN(c).open+')</td><td class="a">'+money(c.left)+'</td><td></td></tr>';
   return '<table class="rt"><thead><tr><th class="ix">#</th><th>שם</th><th class="a">סכום</th><th class="a">שעה</th></tr></thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table>';
 }
 export function workHTML(acc,opts){
   const es=acc.entries||[], xs=wExpList(acc), xt=sum(xs.map(x=>x.a)), c=calcWork(es), gs=workGroups(es,xs);
   let h='<header class="rhead">'+RSEAL+'<div class="rht"><span class="rbrand">יומן חשבון בוקר</span><h2 class="rtitle">רשימת חייבים · איסוף יומי</h2><div class="rsub">'+esc(weekday(acc.date))+' · '+esc(isoLabel(acc.date))+'</div></div></header>';
   if(!gs) return h+(c.count?'<section class="rs">'+workTableHTML(c,opts)+'</section>':'')+(xs.length?'<section class="rs">'+expTableHTML(xs,xt,c.count?r2(c.total-xt):null,true)+'</section>':'')+loansBoxHTML(givenOf(acc));
-  h+=gs.map(g=>'<section class="cblock"><div class="cband"><span>'+esc(g.name)+'</span>'+(g.calc.count?'<span class="cbs">'+g.calc.count+' חייבים · '+money(g.calc.total)+'</span>':'')+'</div>'+(g.calc.count?workTableHTML(g.calc,opts):'')+(g.exp.length?expTableHTML(g.exp,g.expTotal,g.calc.count?g.net:null,false):'')+'</section>').join('');
-  h+='<section class="rs"><table class="rt"><tbody><tr class="tot"><td>סה״כ כללי ('+c.count+' חייבים)</td><td class="a">'+money(c.total)+'</td></tr>'+
+  h+=gs.map(g=>'<section class="cblock"><div class="cband"><span>'+esc(g.name)+'</span>'+(g.calc.count?'<span class="cbs">'+g.calc.count+' חייבים · '+money(g.calc.total)+'</span>':'')+'</div>'+(g.calc.count?workTableHTML(g.calc,opts):'')+(g.exp.length?expTableHTML(g.exp,g.expTotal,g.calc.count?g.net:null,false):'')+groupSettle(acc,g)+'</section>').join('');
+  h+='<section class="rs"><table class="rt"><tbody><tr class="tot"><td>סה״כ כללי ('+custN(c).n+' חייבים)</td><td class="a">'+money(c.total)+'</td></tr>'+
     (c.notGot.length?'<tr class="tot2"><td>לא נאסף ('+c.notGot.length+')</td><td class="a">'+money(c.notTotal)+'</td></tr>':'')+
-    (c.got.length?'<tr class="tot2"><td>נאסף ('+c.got.length+')</td><td class="a">'+money(c.gotTotal)+'</td></tr><tr class="tot2"><td>נותר לאסוף ('+(c.count-c.got.length)+')</td><td class="a">'+money(c.left)+'</td></tr>':'')+
+    (c.got.length?'<tr class="tot2"><td>נאסף ('+custN(c).paid+')</td><td class="a">'+money(c.gotTotal)+'</td></tr><tr class="tot2"><td>נותר לאסוף ('+custN(c).open+')</td><td class="a">'+money(c.left)+'</td></tr>':'')+
     (xs.length?'<tr class="tot2"><td>סה״כ הוצאות ('+xs.length+')</td><td class="a">'+money(xt)+'</td></tr><tr class="tot2"><td>נטו כללי (סה״כ חובות פחות הוצאות)</td><td class="a">'+money(r2(c.total-xt))+'</td></tr>':'')+'</tbody></table></section>';
+  h+=allSettle(acc,gs); // טבלה מרכזת לכל הגובים — בסוף הדוח
   return h+loansBoxHTML(givenOf(acc)); // ״פירוט הלוואות שנמסרו״ — תצוגה בלבד
 }
 
@@ -300,8 +302,8 @@ export async function buildPdf(html,acc,popts){
     const W=794;
     /* נקודות החיתוך נמדדות בעותק שמצויר בפועל (onclone): באייפון הוא נפרס ברוחב אחר והשורות גבוהות יותר — אחרת סוף העמוד האחרון נחתך */
     const measure=st=>{ const r=st.getBoundingClientRect(), c=[];
-      st.querySelectorAll('tbody tr, tfoot tr, .rl').forEach(tr=>c.push(tr.getBoundingClientRect().bottom-r.top));
-      st.querySelectorAll('.rs, .cblock').forEach(s=>c.push(s.getBoundingClientRect().top-r.top));
+      st.querySelectorAll('tbody tr, tfoot tr, .rl').forEach(tr=>!tr.closest('.stl-box,.stl-sum')&&c.push(tr.getBoundingClientRect().bottom-r.top));
+      st.querySelectorAll('.rs, .cblock, .stl-box, .stl-sum').forEach(s=>c.push(s.getBoundingClientRect().top-r.top));
       const T=[]; st.querySelectorAll('table').forEach(t=>{ const th=t.tHead; if(!th) return; const a=th.getBoundingClientRect(), b=t.getBoundingClientRect(); T.push({h0:a.top-r.top,h1:a.bottom-r.top,end:b.bottom-r.top}); });
       return {cand:c.sort((a,b)=>a-b),h:Math.ceil(st.scrollHeight),T}; };
     let M=measure(stage);
@@ -359,7 +361,7 @@ export async function sharePdf(html,acc,text,box,btn){
 }
 
 /* ---- עיצוב החשבון המודפס — app.html 241-291, 365, 377-383, 405-407, 418, 891-897. נשאר בהיר בשני מצבי התצוגה, זה מסמך ---- */
-export const REPORT_CSS=`
+export const REPORT_CSS=SETTLE_CSS+`
 .report .pl-pays{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 4px}.report .pl-pays>div{border:2px solid var(--r-gold);border-radius:10px;padding:10px 12px;background:var(--r-hl);display:flex;flex-direction:column;gap:4px}
 .report .pl-pays span{font-size:14px;font-weight:700}.report .pl-pays b{font-size:24px}.report .pl-paynote{font-size:12.5px;margin:2px 0 8px;color:var(--ink-muted)}
 .report .pm-hl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 4px}

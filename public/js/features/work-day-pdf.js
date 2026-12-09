@@ -4,6 +4,7 @@
 import { num, r2, cleanColl, collKey, normStatus, normTime, timeMin, wExpList, ST_GOT, ST_NOT, ST_PASS, ST_NA } from '../calc.js';
 import { esc } from '../ui.js';
 import { loansGivenHTML, RSEAL, fmt } from './work-tools-lib.js';
+import { custStats, groupSettle, allSettle } from '../settle.js';
 
 const NOC = 'ללא גובה';
 const money = (n) => '<span class="num' + (n < 0 ? ' neg' : '') + '">' + fmt(n) + ' ₪</span>';
@@ -50,7 +51,7 @@ export function dayReportHTML(acc, { at = Date.now(), stale = '' } = {}) {
       '<tr class="tot2"><td></td><td colspan="4">נטו למסירה (נגבה בפועל פחות הוצאות)</td><td class="a">' + money(g.net) + '</td></tr>';
     return '<table class="rt dr"><thead><tr><th class="ix">#</th><th>שעה</th><th>לקוח</th><th>מצב</th><th class="a">צפוי</th><th class="a">נגבה בפועל</th></tr></thead><tbody>' + rows + '</tbody><tfoot>' + foot + '</tfoot></table>';
   };
-  h += gs.map(g => '<section class="cblock"><div class="cband"><span>' + esc(g.name) + '</span><span class="cbs">נגבה ' + money(g.got) + ' מתוך ' + money(g.exp) + '</span></div>' + tbl(g) + '</section>').join('');
+  h += gs.map(g => '<section class="cblock"><div class="cband"><span>' + esc(g.name) + '</span><span class="cbs">נגבה ' + money(g.got) + ' מתוך ' + money(g.exp) + '</span></div>' + tbl(g) + groupSettle(acc, g, custStats(g.rows.map(r => r.e))) + '</section>').join('');
   h += '<section class="rs"><h3 class="rh">סיכום היום — כל הגובים</h3><table class="rt"><tbody>' +
     '<tr class="tot"><td>צפוי (' + T.n + ' לקוחות)</td><td class="a">' + money(T.exp) + '</td></tr>' +
     '<tr class="tot2"><td>נגבה בפועל (' + T.nGot + ' לקוחות, כולל גבייה חלקית)</td><td class="a">' + money(T.got) + '</td></tr>' +
@@ -58,6 +59,7 @@ export function dayReportHTML(acc, { at = Date.now(), stale = '' } = {}) {
     (T.over ? '<tr class="tot2"><td>מתוכם שולם מעבר למתוכנן</td><td class="a">' + money(T.over) + '</td></tr>' : '') +
     (T.xp ? '<tr class="tot2"><td>סה״כ הוצאות (' + gs.reduce((n, g) => n + g.x.length, 0) + ')</td><td class="a">' + money(T.xp) + '</td></tr><tr class="tot2"><td>נטו למסירה</td><td class="a">' + money(T.net) + '</td></tr>' : '') +
     '</tbody></table></section>';
+  h += allSettle(acc, gs, g => custStats(g.rows.map(r => r.e))); // טבלה מרכזת לכל הגובים
   h += loansGivenHTML(acc.loans);
   return h;
 }

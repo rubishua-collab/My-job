@@ -121,7 +121,7 @@ export const cleanColl=v=>{const t=stripInv(v); return collKey(t)==='טאייה'
 // מקור: שורה 2643
 export function calcWork(entries){
   /* ״גבייה מיוחדת״ (e.sp — חובות מרשימת הגביות המיוחדות של הפיצול): לא נכנסת לצפוי / נשאר / מספר הלקוחות ולא לרשימות הרגילות; רק מה שנגבה בפועל נוסף ל״נגבה״ (spGot) */
-  const allR=entries.map((e,i)=>{const s=normStatus(e.s);return {sp:e.sp?1:0,n:e.n||'(ללא שם)',a:num(e.a),t:s?'':normTime(e.t),s,p:cleanPh(e.p),c:cleanColl(e.c),h:normHard(e.h),pp:e.pp||'',ga:(s===ST_GOT&&e.ga!==undefined&&e.ga!==null&&e.ga!=='')?num(e.ga):null,i,notes:(Array.isArray(e._notes)?e._notes:[]).concat(e.cn?['הערה לגובה: '+e.cn]:[])};});
+  const allR=entries.map((e,i)=>{const s=normStatus(e.s);return {sp:e.sp?1:0,n:e.n||'(ללא שם)',a:num(e.a),t:s?'':normTime(e.t),s,p:cleanPh(e.p),c:cleanColl(e.c),h:normHard(e.h),pp:e.pp||'',ga:(s===ST_GOT&&e.ga!==undefined&&e.ga!==null&&e.ga!=='')?num(e.ga):null,i,notes:(Array.isArray(e._notes)?e._notes:[]).concat(e.cn?['הערה לגובה: '+e.cn]:[]),dg:e.dg||'',k:e._k||''};});
   const rows=allR.filter(r=>!r.sp), spRows=allR.filter(r=>r.sp);
   const rank=r=>r.s===ST_NA?-1:(r.s===ST_GOT?4:(r.s===ST_NOT?3:(r.s===ST_PASS?1:(r.t?0:2))));
   rows.sort((x,y)=>(rank(x)-rank(y))||(rank(x)===0?timeMin(x.t)-timeMin(y.t):0)||(x.i-y.i));

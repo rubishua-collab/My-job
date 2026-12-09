@@ -2,6 +2,7 @@
 // סימון ״נאסף״ / ביטול, תיקון סכום ושעה — כל פעולה נשמרת מיד לפי המזהה של הלקוח (לא לפי המקום ברשימה).
 // בלי חיבור: הפעולה נשמרת בטלפון (״ממתינה לסנכרון״) ונשלחת שוב כשהחיבור חוזר, עם אותו מזהה פעולה — לא נרשמת פעמיים.
 import { normTime, timeMin, r2, num, normStatus, cleanColl, collKey } from './calc.js';
+import { custStats, settleHTML, settleSumHTML, stlOf, settleCss } from './settle.js';
 
 // קישור ליום מסוים (#token — מה-PDF / הוואטסאפ) או קישור קבוע ״הגבייה שלי״ (?k=token — הסמל במסך הבית, נפתח תמיד להיום)
 const QS = new URLSearchParams(location.search);
@@ -171,6 +172,7 @@ function render() {
     <div class="cp-list">${list.map(rowHTML).join('') || (S.perm && !S.published ? `<div class="empty cp-empty cp-unpub">טרם פורסם דף גבייה להיום<br><span class="small">${esc(wday(S.date))} ${esc(dmy(S.date))}</span></div>` : '<div class="empty cp-empty">עדיין לא שובצו לך גביות להיום</div>')}</div>
     ${lnSecHTML(S.loans)}
     ${spSecHTML(S.es, false)}
+    ${stlBox(S.c, S.es)}
     <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ במלואו (לחיצה נוספת מבטלת). ״נגבה חלקית״ — כשהתקבל פחות מהמתוכנן. לחיצה על השעה — תיקון השעה. לחיצה על הסכום — בקשה לשינוי הסכום (המשרד מאשר).</p>`;
   if (!anchorSet(ank)) window.scrollTo(0, y);
   if (fid) { const i = document.getElementById(fid); if (i) { i.focus(); try { i.setSelectionRange(sel[0], sel[1]); } catch { /* */ } } }
@@ -325,6 +327,9 @@ document.addEventListener('click', (ev) => {
   if (ev.target.closest('[data-mvno]') || (ev.target.id === 'cp-mv' && !S.mv.busy)) { S.mv = null; render(); }
 });
 
+// ״סיכום חשבון״ של גובה (אותו מודול של הדוחות וה-PDF — settle.js); S.stl מגיע מהשרת ומתעדכן בכל טעינה
+function stlBox(name, es) { if (!name || name === NOC || name === 'לשנות' || !S.date) return ''; settleCss(); return settleHTML({ name, date: S.date, C: custStats(es), S: stlOf(S.stl, name), mgr: (S.stl && S.stl.mgr) || 'המנהל' }); }
+function stlSum() { if (!S.stl) return ''; settleCss(); return settleSumHTML(groups().filter(B => B.c !== NOC && B.c !== 'לשנות').map(B => ({ name: B.c, C: custStats(B.es.concat(S.es.filter(e => e.sp && collKey(cleanColl(e.c)) === collKey(B.c)))), S: stlOf(S.stl, B.c) })), S.stl.mgr || 'המנהל'); }
 function renderAll() {
   const root = $('#cp'), T = totals(), y = window.scrollY;
   if (S.unpub) { root.innerHTML = `${backHTML()}<div class="cp-hd"><div class="cp-my">כל הגובים</div><h1>איסוף כללי</h1><div class="d">${esc(wday(S.date))} ${esc(dmy(S.date))}</div></div>${homeHTML()}<div class="empty cp-empty cp-unpub">טרם פורסם דף גבייה להיום<br><span class="small">${esc(wday(S.date))} ${esc(dmy(S.date))}</span></div>`; return; }
@@ -340,7 +345,7 @@ function renderAll() {
     <div class="cp-sum"><div><span>סה״כ לגבייה</span><b id="cp-s-exp">${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b id="cp-s-got">${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b id="cp-s-left">${fmt(T.left)} ₪</b></div></div>
     <div class="cp-sum cp-sum2"><div><span>סה״כ הוצאות</span><b id="cp-s-xp">${fmt(T.xp)} ₪</b></div><div class="g"><span>נטו למסירה</span><b id="cp-s-net">${fmt(T.net)} ₪</b></div></div>
     <div id="cp-groups" ${srch ? 'hidden' : ''}>${groups().map(B => `<section class="cp-blk" data-c="${esc(B.c)}"><div class="cp-bh"><h2>${esc(B.c)}</h2><span>${B.es.length} לקוחות · נאסף ${fmt(B.got)} ₪ מתוך ${fmt(B.exp)} ₪ · נשאר ${fmt(B.left)} ₪</span></div>
-      <div class="cp-list">${B.es.map(rowHTML).join('') || '<div class="small muted">אין גביות</div>'}</div>${xpHTML(null, B)}</section>`).join('') || '<div class="empty cp-empty">אין עדיין גביות ברשימה של היום</div>'}${spSecHTML(S.es, true)}</div>
+      <div class="cp-list">${B.es.map(rowHTML).join('') || '<div class="small muted">אין גביות</div>'}</div>${xpHTML(null, B)}${stlBox(B.c, B.es.concat(S.es.filter(e => e.sp && collKey(cleanColl(e.c)) === collKey(B.c))))}</section>`).join('') || '<div class="empty cp-empty">אין עדיין גביות ברשימה של היום</div>'}${spSecHTML(S.es, true)}${stlSum()}</div>
     <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ (לחיצה נוספת מבטלת). לחיצה על השעה — תיקון השעה. לחיצה על הסכום — תיקון הסכום הצפוי או הסכום שנגבה בפועל. כל עריכה נשמרת מיד ומופיעה אצל הגובה.</p>${mvHTML()}`;
   window.scrollTo(0, y);
   if (fid) { const i = document.getElementById(fid); if (i) { i.focus(); try { i.setSelectionRange(sel[0], sel[1]); } catch { /* */ } } }
@@ -431,7 +436,7 @@ async function allPdf(btn) {
     const [D, P, LB] = await Promise.all([import('/js/features/work-day-pdf.js'), import('/js/features/work-tools-pdf.js'), import('/js/features/loans-box.js')]);
     const r = await fetch('/api/accounts/' + encodeURIComponent(WID), { cache: 'no-store' }); const src = await r.json(); if (!r.ok) throw new Error(src.error || 'שגיאה');
     if (!document.getElementById('dr-css')) { const st = document.createElement('style'); st.id = 'dr-css'; st.textContent = D.DR_CSS; document.head.appendChild(st); }
-    const a = { kind: 'work', date: src.date, entries: (src.entries || []).filter(e => e && (e.n || e.a)), expenses: (src.expenses || []).filter(x => x && (x.n || x.a)), loans: LB.givenOf ? LB.givenOf(src) : [] }, at = Date.now();
+    const a = { kind: 'work', date: src.date, entries: (src.entries || []).filter(e => e && (e.n || e.a)), expenses: (src.expenses || []).filter(x => x && (x.n || x.a)), loans: LB.givenOf ? LB.givenOf(src) : [], _stl: src._stl || null }, at = Date.now();
     await P.sharePdf(D.dayReportHTML(a, { at }), a, D.dayReportText(a, at), $('#cp-pdfbox'), btn);
     status('ok', 'ה-PDF מוכן ✓');
   } catch (e) { status('err', 'לא הצלחנו להכין PDF: ' + (e.message || e)); } finally { btn.disabled = false; }
@@ -563,7 +568,7 @@ async function loadAll(silent) {
   S.offline = S.stale = false;
   if (r.status === 401 || r.status === 403) { S.state = 'err'; S.err = 'login'; return render(); }
   if (!r.ok || !a || a.kind !== 'work') { S.state = 'err'; S.err = (a && a.error) || 'רשימת האיסוף לא נמצאה'; return render(); }
-  S.state = 'on'; S.c = 'איסוף כללי'; S.date = a.date;
+  S.state = 'on'; S.c = 'איסוף כללי'; S.date = a.date; S.stl = a._stl || null;
   // כפתורי מנהל (״העבר לגובה אחר״) — רק למנהל מחובר; השרת בודק שוב בכל פעולה
   if (S.mgr === undefined) { S.mgr = false; fetch('/api/me', { cache: 'no-store', credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(j => { S.mgr = !!(j && j.can && j.can.finance); if (S.mgr) render(); }).catch(() => { S.mgr = undefined; }); }
   if (!S.colls.length) fetch('/api/collectors', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : []).then(L => { if (Array.isArray(L) && L.length) { S.colls = L.map(cleanColl).filter(Boolean); if (S.add || S.edit) render(); } }).catch(() => {});
@@ -589,7 +594,7 @@ async function load(silent) {
   if (!r.ok) { S.state = 'err'; S.err = (j && j.error) || 'הקישור לא תקף'; return render(); }
   const dayChanged = S.date && S.date !== j.date; if (dayChanged) { S.edit = null; S.hist = null; S.xf = false; }
   S.mev = j.mev || [];
-  S.ro = !!j.ro; S.state = 'on'; S.perm = !!j.perm; S.published = j.published !== false; S.offline = S.stale = false; S.c = j.c; S.date = j.date; permHead(); S.es = j.entries; S.x = j.exp || []; S.loans = j.loans || []; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
+  S.ro = !!j.ro; S.state = 'on'; S.perm = !!j.perm; S.published = j.published !== false; S.offline = S.stale = false; S.c = j.c; S.date = j.date; permHead(); S.es = j.entries; S.x = j.exp || []; S.loans = j.loans || []; S.stl = j.stl || null; S.order = new Map(j.entries.map((e, i) => [e._k, i]));
   document.title = (S.perm ? 'הגבייה שלי · ' : 'דף הגבייה · ') + j.c;
   S.q = loadQ(); S.q.forEach(applyLocal); // פעולות שעוד לא נשמרו — מוצגות מיד
   render(); if (S.q.length) flush(); else if (!silent) status('', '');

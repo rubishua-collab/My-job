@@ -53,7 +53,7 @@ export async function register(ctx) {
     return { L, W, k: collKey(L.data.c), date: W.data.date };
   };
   ctx.collByTok = byTok; // אותה בדיקת קישור גם ל״החשבון בינינו״ (between.js)
-  const pub = (e) => ({ _k: e._k, ...(e.sp ? { sp: 1, spd: e.spd || [], ...(e.spk ? { spk: e.spk } : {}), ...(e.pay ? { pay: 1 } : {}) } : {}), n: e.n || '', a: r2(num(e.a)), t: normTime(e.t) || '', s: normStatus(e.s) || '', ...(e.ga != null && e.ga !== '' ? { ga: num(e.ga) } : {}), ...(e.p ? { p: e.p } : {}), ...(e.pp ? { pp: e.pp } : {}), ...(e.areq ? { areq: { a: e.areq.a, reason: e.areq.reason } } : {}), ...(e.cn ? { cn: e.cn } : {}), ...(e.dreq ? { dreq: 1 } : {}), ...(e.drej ? { drej: e.drej } : {}) });
+  const pub = (e) => ({ _k: e._k, ...(e.dg ? { dg: e.dg } : {}), ...(e.sp ? { sp: 1, spd: e.spd || [], ...(e.spk ? { spk: e.spk } : {}), ...(e.pay ? { pay: 1 } : {}) } : {}), n: e.n || '', a: r2(num(e.a)), t: normTime(e.t) || '', s: normStatus(e.s) || '', ...(e.ga != null && e.ga !== '' ? { ga: num(e.ga) } : {}), ...(e.p ? { p: e.p } : {}), ...(e.pp ? { pp: e.pp } : {}), ...(e.areq ? { areq: { a: e.areq.a, reason: e.areq.reason } } : {}), ...(e.cn ? { cn: e.cn } : {}), ...(e.dreq ? { dreq: 1 } : {}), ...(e.drej ? { drej: e.drej } : {}) });
   const mine = (W, k) => (W.data.entries || []).filter(e => e && (e.n || e.a) && collKey(cleanColl(e.c)) === k);
 
   // ההוצאות של הגובה באותו יום (רק שלו): מכל רשימות האיסוף של התאריך — שם נשמרת כל הוצאה פעם אחת
@@ -72,8 +72,10 @@ export async function register(ctx) {
   r.get('/api/public/coll/:token', (req, res, { params }) => {
     const B0 = byTok(params.token); if (ctx.spSync && B0.W) ctx.spSync(B0.date, null, B0.W); // ״גבייה מיוחדת״ מהפיצול של התאריך (sp-work.js)
     const { L, W, k, date, perm } = byTok(params.token);
-    return { ro: pastRO(perm, date), mev: mevFor(k, date), c: L.data.c, date, perm: !!perm, published: !!W, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(e => collLocked(W.id, e) ? { ...pub(e), chk: 1 } : pub(e)) : [], exp: myExp(date, k), loans: ctx.loansToGive ? ctx.loansToGive(L.data.c, date) : [] };
+    return { ro: pastRO(perm, date), mev: mevFor(k, date), c: L.data.c, date, perm: !!perm, published: !!W, title: W ? W.data.title || '' : '', version: W ? W.version : 0, entries: W ? mine(W, k).map(e => collLocked(W.id, e) ? { ...pub(e), chk: 1 } : pub(e)) : [], exp: myExp(date, k), loans: ctx.loansToGive ? ctx.loansToGive(L.data.c, date) : [], stl: stlFor(L.data.c, date) };
   });
+  // ״סיכום חשבון״ של הגובה ליום — אותו חישוב של ״החשבון בינינו״ (between.js), רק שלו
+  function stlFor(c, date) { try { return ctx.daySettle ? { date, mgr: ctx.mgrName ? ctx.mgrName() : 'המנהל', list: [ctx.daySettle(c, date)] } : null; } catch (e) { console.error('stl', e); return null; } }
   // ״ראיתי״ של הגובה על עדכון של המנהל — רק עדכון שלו; המנהל רואה מיד ״הגובה ראה בשעה …״
   r.post('/api/public/coll/:token/mev/:id/seen', (req, res, { params }) => {
     const { k } = byTok(params.token); const x = db.prepare('SELECT * FROM mev WHERE id=?').get(+params.id);

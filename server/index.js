@@ -60,6 +60,7 @@ r.get('/api/accounts/:id', (req, res, { user, params }) => {
     const ln = featureCtx.pmLine ? featureCtx.pmLine(a.id, d.data) : null; if (ln) extra._line = ln; // ״קרן הקו״ לפי השקעה מקורית (הקו עם צחי)
   }
   if (a.kind === 'work') attachNotes(listDocs, a); // הערות מהפיצול מתחת לשם הלקוח (תמיד מהנוסח העדכני)
+  if (a.kind === 'work' && featureCtx.settleAll && (can.finance(user) || user.collector_name)) { try { extra._stl = featureCtx.settleAll(a.date, user); } catch (e) { console.error('settle', e); } } // ״סיכום חשבון״ לכל גובה — אותו חישוב של ״החשבון בינינו״
   if (can.finance(user)) attachLoanReqs(listDocs, getDoc, a); // בקשות הלוואה שהועברו לתאריך הזה (לתצוגה בלבד)
   if (a.kind === 'split' && can.finance(user)) extra._day = dayInfo(listDocs, a.date); // הוצאות הגובים ו״נגבה בפועל״ מאיסוף היום של אותו תאריך
   if (a.kind === 'split' && can.finance(user)) {
@@ -105,7 +106,7 @@ r.put('/api/accounts/:id', (req, res, { user, params, body }) => {
   need(can.finance(user));
   return once(body.opId, user, () => {
     const d = body.data; if (!d || !KIND_NAMES[d.kind]) throw err(400, 'נתונים חסרים');
-    const keyed = ensureKeys(d); delete keyed._line; // ״קרן הקו״ מחושבת — לא נשמרת בחשבון
+    const keyed = ensureKeys(d); delete keyed._line; delete keyed._stl; // ״קרן הקו״ מחושבת — לא נשמרת בחשבון
     // שיוך לקו נקבע ביצירה ולא משתנה: חשבון של הקו המשותף נשאר שלו (שותף + חודש), וחשבון פרטי לא יכול להפוך לחשבון שותף
     const cur0 = getDoc('accounts', params.id);
     if (cur0 && !cur0.deleted && ((cur0.data.kind === 'pmonth') !== (keyed.kind === 'pmonth'))) throw err(400, 'אי אפשר להעביר חשבון בין הקו הפרטי לקו המשותף');

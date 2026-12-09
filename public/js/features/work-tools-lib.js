@@ -1,6 +1,7 @@
 // איסוף יום — פונקציות שהועתקו כמו שהן מהתוכנה המקורית (app.html), עם מספרי השורות.
 // שינויים מינימליים בלבד במקור הנתונים: במקום S.s.list/CLT.list (נתוני הדפדפן במקור) — BOOK שנטען מהשרת.
 // אין כאן שום שינוי בנוסחה כספית: הסיכומים מגיעים מ-calcWork/workGroups שב-calc.js.
+import { custN, groupSettle, allSettle, SETTLE_CSS } from '../settle.js';
 import { r2, sum, num, normName, normTime, normStatus, phShow, cleanPh, normHard, cleanColl, collKey, calcWork, wExpList, workGroups, CHANGE, NOC_SP, ST_GOT, ST_NOT, ST_NA, ST_PASS, timeMin } from '../calc.js';
 import { esc, weekday, dmy as isoLabel } from '../ui.js';
 import { loansBoxHTML as loansGivenHTML } from './loans-box.js';
@@ -117,7 +118,7 @@ function workText(acc){
         workLines(g.calc,lines);
         lines.push('סה״כ '+g.name+': '+fmt(g.calc.total)+' ₪');
         if(g.calc.notGot.length) lines.push('לא נאסף: '+fmt(g.calc.notTotal)+' ₪ ('+g.calc.notGot.length+')');
-        if(g.calc.got.length){ lines.push('נאסף: '+fmt(g.calc.gotTotal)+' ₪ ('+g.calc.got.length+')'); lines.push('נותר לאסוף: '+fmt(g.calc.left)+' ₪ ('+(g.calc.count-g.calc.got.length)+')'); }
+        if(g.calc.got.length){ lines.push('נאסף: '+fmt(g.calc.gotTotal)+' ₪ ('+custN(g.calc).paid+')'); lines.push('נותר לאסוף: '+fmt(g.calc.left)+' ₪ ('+custN(g.calc).open+')'); }
       }
       if(g.exp.length){
         lines.push('הוצאות '+g.name+':'); expLines(g.exp,lines,false);
@@ -127,7 +128,7 @@ function workText(acc){
     });
     lines.push('', 'סה״כ כללי: '+fmt(c.total)+' ₪');
     if(c.notGot.length) lines.push('לא נאסף: '+fmt(c.notTotal)+' ₪ ('+c.notGot.length+')');
-    if(c.got.length){ lines.push('נאסף: '+fmt(c.gotTotal)+' ₪ ('+c.got.length+')'); lines.push('נותר לאסוף: '+fmt(c.left)+' ₪ ('+(c.count-c.got.length)+')'); }
+    if(c.got.length){ lines.push('נאסף: '+fmt(c.gotTotal)+' ₪ ('+custN(c).paid+')'); lines.push('נותר לאסוף: '+fmt(c.left)+' ₪ ('+custN(c).open+')'); }
     if(xs.length){ lines.push('סה״כ הוצאות: '+fmt(xt)+' ₪'); lines.push('נטו למסירה כללי: '+fmt(r2(c.gotTotal-xt))+' ₪'); }
     return lines.join('\n');
   }
@@ -135,7 +136,7 @@ function workText(acc){
     workLines(c,lines);
     lines.push('סה״כ: '+fmt(c.total)+' ₪');
     if(c.notGot.length) lines.push('לא נאסף: '+fmt(c.notTotal)+' ₪ ('+c.notGot.length+')');
-    if(c.got.length){ lines.push('נאסף: '+fmt(c.gotTotal)+' ₪ ('+c.got.length+')'); lines.push('נותר לאסוף: '+fmt(c.left)+' ₪ ('+(c.count-c.got.length)+')'); }
+    if(c.got.length){ lines.push('נאסף: '+fmt(c.gotTotal)+' ₪ ('+custN(c).paid+')'); lines.push('נותר לאסוף: '+fmt(c.left)+' ₪ ('+custN(c).open+')'); }
   }
   if(xs.length){
     lines.push('', 'הוצאות:'); expLines(xs,lines,true);
@@ -161,10 +162,10 @@ function workTableHTML(c,opts){
   if(c.noAns.length&&c.timed.length) body+='<tr class="hl"><td colspan="4">לפי שעה</td></tr>';
   body+=c.timed.map(row).join('');
   [[c.pass,ST_PASS],[c.noTime,'ללא שעה'],[c.notGot,ST_NOT],[c.got,ST_GOT]].forEach(g=>{ if(g[0].length) body+=sep(g[1])+g[0].map(row).join(''); });
-  let foot='<tr class="tot"><td></td><td>סה״כ ('+c.count+' חייבים)</td><td class="a">'+money(c.total)+'</td><td></td></tr>';
+  let foot='<tr class="tot"><td></td><td>סה״כ ('+custN(c).n+' חייבים)</td><td class="a">'+money(c.total)+'</td><td></td></tr>';
   if(c.notGot.length) foot+='<tr class="tot2"><td></td><td>לא נאסף ('+c.notGot.length+')</td><td class="a">'+money(c.notTotal)+'</td><td></td></tr>';
-  if(c.got.length) foot+='<tr class="tot2"><td></td><td>נאסף ('+c.got.length+')</td><td class="a">'+money(c.gotTotal)+'</td><td></td></tr>'+
-    '<tr class="tot2"><td></td><td>נותר לאסוף ('+(c.count-c.got.length)+')</td><td class="a">'+money(c.left)+'</td><td></td></tr>';
+  if(c.got.length) foot+='<tr class="tot2"><td></td><td>נאסף ('+custN(c).paid+')</td><td class="a">'+money(c.gotTotal)+'</td><td></td></tr>'+
+    '<tr class="tot2"><td></td><td>נותר לאסוף ('+custN(c).open+')</td><td class="a">'+money(c.left)+'</td><td></td></tr>';
   return '<table class="rt"><thead><tr><th class="ix">#</th><th>שם</th><th class="a">סכום</th><th class="a">שעה</th></tr></thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table>';
 }
 function workHTML(acc,opts){
@@ -172,11 +173,12 @@ function workHTML(acc,opts){
   let h='<header class="rhead">'+RSEAL+'<div class="rht"><span class="rbrand">יומן חשבון בוקר</span><h2 class="rtitle">רשימת חייבים · איסוף יומי</h2><div class="rsub">'+esc(weekday(acc.date))+' · '+esc(isoLabel(acc.date))+'</div></div></header>';
   if(opts&&opts.link) h+='<div class="cl-bar"><a class="cl-open" href="'+esc(opts.link)+'">פתח ועדכן את דף הגבייה</a><span class="cl-hint">לחיצה פותחת את הרשימה שלך בטלפון: סימון ״נאסף״, תיקון סכום ושעה</span></div>';
   if(!gs) return h+(c.count?'<section class="rs">'+workTableHTML(c,opts)+'</section>':'')+(xs.length?'<section class="rs">'+expTableHTML(xs,xt,c.count?r2(c.gotTotal-xt):null,true)+'</section>':'')+loansGivenHTML(acc.loans);
-  h+=gs.map(g=>'<section class="cblock"><div class="cband"><span>'+esc(g.name)+'</span>'+(g.calc.count?'<span class="cbs">'+g.calc.count+' חייבים · '+money(g.calc.total)+'</span>':'')+'</div>'+(g.calc.count?workTableHTML(g.calc,opts):'')+(g.exp.length?expTableHTML(g.exp,g.expTotal,g.calc.count?r2(g.calc.gotTotal-g.expTotal):null,false):'')+'</section>').join('');
-  h+='<section class="rs"><table class="rt"><tbody><tr class="tot"><td>סה״כ כללי ('+c.count+' חייבים)</td><td class="a">'+money(c.total)+'</td></tr>'+
+  h+=gs.map(g=>'<section class="cblock"><div class="cband"><span>'+esc(g.name)+'</span>'+(g.calc.count?'<span class="cbs">'+g.calc.count+' חייבים · '+money(g.calc.total)+'</span>':'')+'</div>'+(g.calc.count?workTableHTML(g.calc,opts):'')+(g.exp.length?expTableHTML(g.exp,g.expTotal,g.calc.count?r2(g.calc.gotTotal-g.expTotal):null,false):'')+groupSettle(acc,g)+'</section>').join('');
+  h+='<section class="rs"><table class="rt"><tbody><tr class="tot"><td>סה״כ כללי ('+custN(c).n+' חייבים)</td><td class="a">'+money(c.total)+'</td></tr>'+
     (c.notGot.length?'<tr class="tot2"><td>לא נאסף ('+c.notGot.length+')</td><td class="a">'+money(c.notTotal)+'</td></tr>':'')+
-    (c.got.length?'<tr class="tot2"><td>נאסף ('+c.got.length+')</td><td class="a">'+money(c.gotTotal)+'</td></tr><tr class="tot2"><td>נותר לאסוף ('+(c.count-c.got.length)+')</td><td class="a">'+money(c.left)+'</td></tr>':'')+
+    (c.got.length?'<tr class="tot2"><td>נאסף ('+custN(c).paid+')</td><td class="a">'+money(c.gotTotal)+'</td></tr><tr class="tot2"><td>נותר לאסוף ('+custN(c).open+')</td><td class="a">'+money(c.left)+'</td></tr>':'')+
     (xs.length?'<tr class="tot2"><td>סה״כ הוצאות ('+xs.length+')</td><td class="a">'+money(xt)+'</td></tr><tr class="tot2"><td>נטו למסירה כללי (נאסף בפועל פחות הוצאות)</td><td class="a">'+money(r2(c.gotTotal-xt))+'</td></tr>':'')+'</tbody></table></section>';
+  h+=allSettle(acc,gs); // טבלה מרכזת לכל הגובים — בסוף הדוח
   h+=loansGivenHTML(acc.loans);
   return h;
 }
@@ -243,7 +245,7 @@ function wDupInfo(entries){
 // מקור: שורות 2931-2951
 function wCollAcc(acc,name){
   const cn=v=>collKey(cleanColl(v.c)), pick=v=>name===NOC_SP?!cn(v):cn(v)===collKey(name);
-  return {kind:'work',date:acc.date,coll:name,entries:(acc.entries||[]).filter(pick),expenses:(acc.expenses||[]).filter(pick)};
+  return {kind:'work',date:acc.date,coll:name,entries:(acc.entries||[]).filter(pick),expenses:(acc.expenses||[]).filter(pick),_stl:acc._stl?{...acc._stl,list:(acc._stl.list||[]).filter(x=>collKey(cleanColl(x.c))===collKey(name))}:null}; // ״סיכום חשבון״ — רק שלו
 }
 /* העתקה נפרדת לכל גובה: הבלוק של גובה אחד בלבד, כטקסט */
 function wCollText(acc,name){
@@ -253,7 +255,7 @@ function wCollText(acc,name){
     workLines(c,lines);
     lines.push('סה״כ '+name+': '+fmt(c.total)+' ₪');
     if(c.notGot.length) lines.push('לא נאסף: '+fmt(c.notTotal)+' ₪ ('+c.notGot.length+')');
-    if(c.got.length){ lines.push('נאסף: '+fmt(c.gotTotal)+' ₪ ('+c.got.length+')'); lines.push('נותר לאסוף: '+fmt(c.left)+' ₪ ('+(c.count-c.got.length)+')'); }
+    if(c.got.length){ lines.push('נאסף: '+fmt(c.gotTotal)+' ₪ ('+custN(c).paid+')'); lines.push('נותר לאסוף: '+fmt(c.left)+' ₪ ('+custN(c).open+')'); }
   }
   if(xs.length){
     lines.push('', 'הוצאות '+name+':'); expLines(xs,lines,false);

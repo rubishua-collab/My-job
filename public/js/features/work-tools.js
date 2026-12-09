@@ -22,7 +22,7 @@ async function copyText(t) {
   try { const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return !!ok; } catch (e) { return false; }
 }
 // החשבון בצורה שהמקור שמר (wAcc, שורה 2638): רק שורות עם שם או סכום
-const accOf = (a) => ({ kind: 'work', date: a.date, entries: (a.entries || []).filter(e => e && (e.n || e.a)), expenses: (a.expenses || []).filter(x => x && (x.n || x.a)) });
+const accOf = (a) => ({ kind: 'work', date: a.date, entries: (a.entries || []).filter(e => e && (e.n || e.a)), expenses: (a.expenses || []).filter(x => x && (x.n || x.a)), _stl: a._stl || null });
 const hasContent = (a) => a.entries.length > 0 || !!(a.expenses && a.expenses.length);
 
 // שמירת שינוי בחשבון שמור: קוראים את הגרסה העדכנית, משנים, שומרים. התנגשות (409) — ניסיון אחד נוסף על הגרסה החדשה

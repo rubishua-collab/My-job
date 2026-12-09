@@ -1,10 +1,11 @@
 // PDF של רשימת איסוף (כל הרשימה או גובה אחד) — buildPdf ו-sharePdf מהתוכנה המקורית (app.html 5180-5228),
 // עם html2canvas + jsPDF שנשמרו מקומית. העיצוב (app.html 241-293, 365, 413-418) מוגבל ל-.wt-rep כדי לא להתנגש בשאר המסכים.
+import { SETTLE_CSS } from '../settle.js';
 import { lgvStyle } from './loans-box.js';
 import { loadVendor } from '../registry.js';
 import { esc, dmy as isoLabel } from '../ui.js';
 
-const CSS = `
+const CSS = SETTLE_CSS + `
 .wt-rep{--paper:#fff;--ink:#16223a;--ink-muted:#5a6678;--rline:#cfd6df;--zebra:#f4f6fa;--r-blue:#1d3f6e;--r-brown:#7a4a1c;--r-hl:#fbf1d6;--r-neg:#b3261e;--r-hit:#ffd978;--r-band:#0f2444;--r-band2:#183560;--r-band-fg:#fff;--r-band-muted:#c3cfe2;--r-gold:#b8913f;--r-tint:#e9eff7;--r-tint-brown:#f5ece2;
  background:var(--paper);color:var(--ink);border:1px solid var(--rline);border-radius:10px;padding:20px 20px 16px;font-size:14px;line-height:1.45;direction:rtl;min-width:0;display:flow-root}
 .wt-rep *{box-sizing:border-box}
@@ -85,8 +86,8 @@ export async function buildPdf(html, acc) {
     // נקודות החיתוך בין עמודים נמדדות בעותק שמצויר בפועל (onclone) — שם הגובה יכול להיות שונה מהמסך,
     // וכך שום שורה או פירוט לא נחתכים ושום חלק בסוף העמוד האחרון לא הולך לאיבוד
     const measure = (st) => { const r = st.getBoundingClientRect(), c = [];
-      st.querySelectorAll('tbody tr, tfoot tr, .rl').forEach(tr => c.push(tr.getBoundingClientRect().bottom - r.top));
-      st.querySelectorAll('.rs, .cblock').forEach(s => c.push(s.getBoundingClientRect().top - r.top));
+      st.querySelectorAll('tbody tr, tfoot tr, .rl').forEach(tr => !tr.closest('.stl-box,.stl-sum') && c.push(tr.getBoundingClientRect().bottom - r.top));
+      st.querySelectorAll('.rs, .cblock, .stl-box, .stl-sum').forEach(s => c.push(s.getBoundingClientRect().top - r.top));
       const ln = st.querySelector('.cl-open'), lr = ln && ln.getBoundingClientRect();
       return { cand: c.sort((a, b) => a - b), h: Math.ceil(st.scrollHeight), link: ln ? { url: ln.getAttribute('href'), x: lr.left - r.left, y: lr.top - r.top, w: lr.width, h: lr.height } : null }; };
     let M = measure(stage);

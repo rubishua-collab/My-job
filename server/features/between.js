@@ -37,7 +37,10 @@ export async function register(ctx) {
   };
 
   // ---- מקור הנתונים: אותו חישוב של ״יומן גובים ושליחים״ ----
-  const source = () => {
+  // הספר נבנה מחדש רק כשמשהו במאגר השתנה (אותה תוצאה — פחות עבודה בכל פתיחה של איסוף יום)
+  let SRC = null, SRCv = '';
+  const source = () => { const v = db.prepare('SELECT COALESCE(MAX(updated_at),0) m, COUNT(*) n, COALESCE(SUM(version),0) s FROM docs').get(); const k = v.m + ':' + v.n + ':' + v.s; if (SRC && SRCv === k) return SRC; SRC = source0(); SRCv = k; return SRC; };
+  const source0 = () => {
     const accounts = listDocs('accounts').filter(x => !x.deleted && (x.data.kind === 'work' || x.data.kind === 'collectors')).map(x => ({ id: x.id, ...x.data }));
     const t = getDoc('settings', 'transfers');
     const transfers = t && !t.deleted && Array.isArray(t.data.list) ? t.data.list : [];
@@ -105,8 +108,8 @@ export async function register(ctx) {
     for (const x of listDocs('loan_requests')) { const G = x.data.given, X = x.data.xfer; if (!G || !X || X.date < from || X.date > to) continue; for (const p of G.parts || []) if (p.src === 'mgr' && collKey(cleanColl(p.c)) === ck) t += num(p.a); }
     return r2(t);
   }
-  function account(cName, from, to, S = source()) {
-    const C = cfg(), ck = collKey(cleanColl(cName)), today = todayIL();
+  function account(cName, from, to, S = source(), Cx = null) {
+    const C = Cx || cfg(), ck = collKey(cleanColl(cName)), today = todayIL();
     if (!ck) throw err(400, 'חסר שם גובה');
     to = ISO.test(to || '') ? to : today; from = ISO.test(from || '') ? from : to; if (from > to) [from, to] = [to, from];
     const o = C.open[ck] || null, open = r2(num(o && o.a));
@@ -126,6 +129,33 @@ export async function register(ctx) {
     };
   }
   ctx.betweenAccount = account;
+
+  // ---- ״סיכום חשבון״ של גובה ליום אחד (דף האיסוף, דף הגובה, PDF): אותו חישוב בדיוק של ״החשבון בינינו״ (account) — מנגנון אחד.
+  // יתרה סופית = יתרה קודמת + נאסף בפועל אצל הגובה + העברות משליחים − הוצאות שאושרו (כולל הלוואות מכספי הגבייה) − העברות לאחרים − מסירות למנהל.
+  // יום שלפני תחילת ״החשבון בינינו״ (דוח היסטורי): אותן תנועות של אותו יום בלבד, בלי יתרה קודמת (pre) — לא משנים נתונים שמורים.
+  function daySettle(cName, date, S = source()) {
+    const C = cfg(), pre = date < C.start;
+    const A = account(cName, date, date, S, pre ? { ...C, start: date, open: {} } : null), P = A.period;
+    const xs = A.moves.filter(m => m.kind === 'exp' || m.kind === 'xmgr' || m.kind === 'xpend').map(m => ({ n: m.n, a: m.a, kind: m.kind, loan: m.lk === 'מתן הלוואה' }));
+    const cl = (A.closes || []).find(x => x.date === date);
+    return { c: A.c, ck: A.ck, date, pre, start: C.start, openSet: A.openSet, before: P.before, got: P.got, trin: P.trin, trout: P.trout, exp: r2(P.exp - P.loan), loan: P.loan, loanMgr: P.loanMgr, xmgr: P.xmgr, xpend: P.xpend, hand: P.hand, hpend: P.hpend, after: P.after, xs, closed: !!(cl && cl.status === 'closed') };
+  }
+  ctx.daySettle = (c, date) => daySettle(c, date);
+  const mgrName = () => { try { const u = db.prepare("SELECT name FROM users WHERE role='owner' ORDER BY id LIMIT 1").get(); return (u && u.name) || 'המנהל'; } catch { return 'המנהל'; } };
+  ctx.mgrName = mgrName;
+  // כל הגובים של התאריך: מי שיש לו שורות או הוצאות באיסוף היום, ומי שאסף בפועל (״אסף בפועל״) באותו יום
+  r.get('/api/settle/day', (req, res, { user, q }) => settleAll(ISO.test(q.get('date') || '') ? q.get('date') : todayIL(), user));
+  ctx.settleAll = (date, user) => settleAll(date, user);
+  function settleAll(date, user) {
+    const S = source(), names = new Map();
+    const addN = (v) => { const c = cleanColl(stripInv(v || '')); const k = collKey(c); if (k && c !== 'לשנות' && c !== 'ללא גובה' && !names.has(k)) names.set(k, c); };
+    for (const x of listDocs('accounts')) { if (x.deleted || x.data.kind !== 'work' || x.data.date !== date) continue; for (const e of x.data.entries || []) { if (!e) continue; addN(e.c); if (e.by && e.by !== '@') addN(e.by); } for (const e of x.data.expenses || []) if (e) addN(e.c); }
+    if (!can.finance(user)) {
+      need(user.role === 'collector' && user.collector_name, 'אין הרשאה');
+      return { date, mgr: mgrName(), list: [daySettle(user.collector_name, date, S)] };
+    }
+    return { date, mgr: mgrName(), list: [...names.values()].sort((a, b) => a.localeCompare(b, 'he')).map(c => daySettle(c, date, S)) };
+  }
 
   // ---- סגירת יום: צילום של מספרי היום לגובה. אחרי הסגירה — אין דיווחי מסירה ליום הזה; שינוי בנתונים מוצג כ״שונה אחרי הסגירה״ ----
   const dayFig = (all, open, d) => {
