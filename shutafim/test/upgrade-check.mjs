@@ -10,6 +10,7 @@ import { fakeMailbox, client, codeLogin } from './helpers.js';
 import { todayIL } from '../server/util.js';
 
 const oldDir = process.argv[2];
+const SNAP = process.argv[3] || 'pre-data-management-'; // שם הגיבוי שהשדרוג אמור ליצור
 const mail = await fakeMailbox();
 Object.assign(process.env, { RESEND_API_URL: mail.url, RESEND_API_KEY: 're_test_dummy', MAIL_FROM: 'חשבון שותפים <t@test.local>', SETUP_CODE: 'up-code', PUSH_ALLOW_ANY: '1' });
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shutafim-up-'));
@@ -29,12 +30,14 @@ await o.ok('POST', '/api/purchases', { newSupplier: { name: 'ספק' }, productI
 const sale = await o.ok('POST', '/api/sales', { newCustomer: { name: 'לקוח ותיק', phone: '050-1112233' }, productId: prod.id, date: today, qty: 10, unitPrice: 100, sellerId: P['רובי'], payMode: 'credit', creditDays: 30 });
 await o.ok('POST', '/api/receipts', { customerId: sale.customerId, date: today, amount: 300, method: 'מזומן', receivedBy: P['רובי'], dest: 'cash' });
 await o.ok('POST', '/api/expenses', { date: today, amount: 50, category: 'שילוח', source: 'cash' });
+// הוצאה שחויבה ללקוח בגרסה הקודמת (סימון כן/לא) — אחרי השדרוג החלק של הלקוח = כל הסכום
+await o.ok('POST', '/api/expenses', { date: today, amount: 80, category: 'הובלה', source: 'cash', saleId: sale.id, chargeCustomer: true });
 const before = { dash: await o.ok('GET', '/api/dashboard'), cust: await o.ok('GET', `/api/customers/${sale.customerId}`), parts: await o.ok('GET', '/api/partners/full'), events: (await o.ok('GET', '/api/events')).items.length, audit: (await o.ok('GET', '/api/audit')).length };
 A.srv.close();
 
 // 2) הגרסה החדשה על אותם נתונים
 const B = await start(path.resolve('server/index.js'));
-const snap = fs.readdirSync(path.join(dataDir, 'rollback')).filter(f => f.startsWith('pre-data-management-'));
+const snap = fs.readdirSync(path.join(dataDir, 'rollback')).filter(f => f.startsWith(SNAP));
 assert.equal(snap.length, 1, 'נוצר גיבוי מלא לפני השדרוג');
 const n = client(B.base);
 await codeLogin(S, n, 'owner@example.com', 'StrongPass123');
@@ -42,6 +45,9 @@ const after = { dash: await n.ok('GET', '/api/dashboard'), cust: await n.ok('GET
 for (const k of ['sales', 'cogs', 'expenses', 'profit', 'collected', 'ar']) assert.equal(after.dash[k], before.dash[k], 'לוח: ' + k);
 assert.deepEqual(after.dash.closing, before.dash.closing, 'יתרות קופה ומלאי');
 for (const k of ['open', 'paid', 'value', 'units']) assert.equal(after.cust[k], before.cust[k], 'לקוח: ' + k);
+assert.equal(after.cust.sales[0].netProfit, before.cust.sales[0].netProfit, 'רווח העסקה אחרי הוצאה שחויבה ללקוח');
+assert.equal(after.cust.sales[0].charges, before.cust.sales[0].charges);
+assert.equal(after.cust.sales[0].directExpenses[0].charge_amount, 8000, 'החלק של הלקוח הועבר');
 assert.deepEqual(after.parts.partners.map(p => [p.capital, p.due, p.profitPct]), before.parts.partners.map(p => [p.capital, p.due, p.profitPct]), 'חשבונות השותפים');
 const ev = await n.ok('GET', '/api/events');
 assert.ok(ev.items.length >= before.events, 'ההתראות הקיימות נשמרו');
@@ -61,7 +67,7 @@ assert.equal(c2.paid, before.cust.paid - 10000); // אגורות
 B.srv.close();
 // 3) הפעלה נוספת לא יוצרת גיבוי שני
 const C = await start(path.resolve('server/index.js'));
-assert.equal(fs.readdirSync(path.join(dataDir, 'rollback')).filter(f => f.startsWith('pre-data-management-')).length, 1);
+assert.equal(fs.readdirSync(path.join(dataDir, 'rollback')).filter(f => f.startsWith(SNAP)).length, 1);
 C.srv.close(); mail.close();
 console.log('✓ שדרוג על נתונים קיימים: היתרות זהות, גיבוי לפני השדרוג נוצר פעם אחת, היכולות החדשות עובדות');
 process.exit(0);

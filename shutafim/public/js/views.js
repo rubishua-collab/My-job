@@ -4,6 +4,7 @@ import { saleForm, receiptForm, investmentForm, expenseForm, purchaseForm, trans
   purchaseDetailsForm, stockTransferForm, lossForm, countForm, supplierReturnForm, supplierPaymentForm, supplierForm, expLine } from './forms.js';
 import { homeCards } from './requests.js';
 import { customerForm, customerMenu, receiptMenu, voidRecord, archive, remove, histItem, payoutCorrectForm, transferCorrectForm } from './records.js';
+import { expenseRow, bindExpenseRows, profitBlock, expensesCenter } from './expenses.js';
 
 const W = () => S.me?.canWrite;
 const wbtn = (html) => (W() ? html : '');
@@ -172,6 +173,17 @@ export async function customerView(main, id) {
       ${pend.collect ? h`<div class="tile warn"><span class="k">גבייה ממתינה לאישור</span><span class="v">${ils(pend.collect)}</span><span class="s">לא נכלל בחוב עד האישור</span></div>` : ''}
       <div class="tile ${c.profitAfter < 0 ? 'bad' : 'good'}"><span class="k">סה״כ רווח מהלקוח לאחר הוצאות</span><span class="v">${ils(c.profitAfter)}</span><span class="s">פנימי · לא מוצג ללקוח</span></div>
     </div>
+    ${c.fin ? h`<details class="card" id="cfin"><summary><b>רווחיות הלקוח</b> <span class="tiny muted">(פנימי)</span> · <b class="${c.fin.profitAfter < 0 ? 'bad' : 'good'}">${ils(c.fin.profitAfter)} · ${c.fin.pct.toLocaleString('he-IL')}%</b></summary>
+      <div class="calc">
+        <div class="line"><span>סך המכירות</span>${ils(c.fin.sales)}</div>
+        ${c.fin.charges ? h`<div class="line small"><span>חיובים נוספים ללקוח (הוצאות על חשבונו)</span>${ils(c.fin.charges)}</div>` : ''}
+        <div class="line"><span>עלות הסחורה</span>${ils(-c.fin.cogs)}</div>
+        <div class="line tot"><span>רווח גולמי</span>${ils(c.fin.gross)}</div>
+        <div class="line"><span>סך ההוצאות המצטברות (${c.expenseHistory.length})</span>${ils(-c.fin.expenses)}</div>
+        <div class="line tot big profit-final ${c.fin.profitAfter < 0 ? 'loss' : 'gain'}"><span>רווח לאחר הוצאות</span><b>${ils(c.fin.profitAfter)}</b></div>
+        <div class="line small ${c.fin.profitAfter < 0 ? 'bad' : 'good'}"><span>אחוז רווח</span><b>${c.fin.pct.toLocaleString('he-IL')}%</b></div>
+        <div class="line small muted"><span>תשלומים שהתקבלו ${ilsT(c.fin.paid)} · יתרת חוב ${ilsT(c.fin.open)}</span><span></span></div>
+      </div></details>` : ''}
     ${pend.items.length ? h`<div class="card"><h3>ממתין לאישור</h3><ul class="list">${pend.items.map(p => h`<li class="click" data-go="#/requests/${p.requestId}"><div class="main"><b>${p.kind}${p.amount ? ' · ' + ilsT(p.amount) : ''}</b><span class="tiny muted">${p.user} · ${p.statusLabel}</span><span class="small">${p.summary}</span></div><span class="muted">‹</span></li>`)}</ul></div>` : ''}
     ${wbtn(h`<div class="row" style="margin-bottom:12px"><button class="btn grow" id="ns">＋ מכירה ללקוח</button><button class="btn sec grow" id="nr" ${c.open ? '' : raw('disabled')}>קבלת תשלום</button></div>`)}
     ${c.sales.slice().reverse().map(sl => h`<div class="card">
@@ -186,33 +198,31 @@ export async function customerView(main, id) {
         <div class="line small muted"><span>מוכר: ${sl.seller}${sl.fromName ? ` · נמסר מ${sl.fromName}` : ''} · ${sl.payMode === 'full' ? 'תשלום מלא' : sl.payMode === 'credit' ? `קרדיט ${sl.creditDays} ימים · לפירעון ${dmy(sl.dueDate)}` : 'קרדיט בתשלומים'}</span></div>
       </div>
       <div class="sec-title">הרווח שלנו <span class="tiny muted">(פנימי)</span></div>
-      <div class="calc">
-        <div class="line"><span>מכירה אחרי הנחות וזיכויים</span>${ils(sl.value)}</div>
-        <div class="line"><span>עלות הסחורה (${sl.units} × ${ilsT(Math.round(sl.unitCost))})</span>${ils(-sl.cost)}</div>
-        <div class="line tot"><span>רווח גולמי</span>${ils(sl.grossProfit)}</div>
-        ${sl.directExpenses.map(e => h`<div class="line small"><span>${expLine(e)}${W() ? h` <a href="javascript:void 0" data-ee="${e.id}" class="tiny">עריכה</a>` : ''}</span>${ils(-e.amount)}</div>`)}
-        ${sl.charges ? h`<div class="line small"><span>חיוב הלקוח בהוצאות</span>${ils(sl.charges)}</div>` : ''}
-        <div class="line tot big"><span>רווח לאחר הוצאות ישירות</span><b>${ils(sl.netProfit)}</b></div>
-      </div>
+      <div class="calc">${profitBlock({ price: sl.value, cost: sl.cost, list: sl.directExpenses, label: 'מכירה אחרי הנחות וזיכויים' })}
+        <div class="line small muted"><span>עלות: ${sl.units} × ${ilsT(Math.round(sl.unitCost))}</span><span></span></div></div>
+      ${sl.directExpenses.length ? h`<ul class="list exp-list">${sl.directExpenses.map(e => expenseRow(e, { canWrite: W(), onDone: reload }))}</ul>` : ''}
       ${sl.sources.length ? h`<div class="src-list"><span class="tiny muted">מקור הסחורה:</span> ${sl.sources.map(x => x.purchaseId ? h`<a class="chip src" href="#/purchase/${x.purchaseId}">רכישה ${x.purchaseId} · ${x.supplier} · ${x.qty} יח׳${x.returned ? ` (הוחזרו ${x.returned})` : ''}</a>` : h`<span class="chip">${x.qty} יח׳ ללא רכישת מקור</span>`)}</div>` : ''}
       <details><summary class="small">לוח תשלומים (${sl.installments.length})</summary><table class="t"><thead><tr><th>מועד</th><th>סכום</th><th>שולם</th><th>מצב</th></tr></thead><tbody>
         ${sl.installments.map(i => h`<tr><td>${dmy(i.due_date)}${i.is_down ? h`<div class="tiny muted">${sl.payMode === 'full' ? 'תשלום מלא' : 'מקדמה'}</div>` : ''}</td><td>${ils(i.amount)}</td><td>${ils(i.paid)}</td><td><span class="chip ${i.status}">${STATUS[i.status]}</span></td></tr>`)}
       </tbody></table></details>
       ${sl.returns.length ? h`<p class="small warn">${sl.returns.map(r => `החזרה ${dmy(r.date)}: ${r.qty} יח׳, זיכוי ${ilsT(r.credit)}${r.refund ? `, הוחזר ללקוח ${ilsT(r.refund)}` : ''} (${r.reason})`).join(' · ')}</p>` : ''}
-      ${wbtn(h`<div class="row" style="margin-top:8px;align-items:center"><button class="btn sm" data-xe="${sl.id}">＋ הוצאה לעסקה</button>${sl.units ? h`<button class="btn sm sec" data-ed="${sl.id}">✏️ תיקון</button><button class="btn sm sec" data-sc="${sl.id}">לוח תשלומים</button><button class="btn sm sec" data-rt="${sl.id}">החזרה / ביטול</button>` : h`<span class="chip void">העסקה בוטלה במלואה</span>`}<span class="grow"></span>${kebab([
+      ${wbtn(h`<div class="row" style="margin-top:8px;align-items:center"><button class="btn sm" data-xe="${sl.id}">➕ הוספת הוצאה</button>${sl.units ? h`<button class="btn sm sec" data-ed="${sl.id}">✏️ תיקון</button><button class="btn sm sec" data-sc="${sl.id}">לוח תשלומים</button><button class="btn sm sec" data-rt="${sl.id}">החזרה / ביטול</button>` : h`<span class="chip void">העסקה בוטלה במלואה</span>`}<span class="grow"></span>${kebab([
         { icon: '📋', label: 'שכפול (מכירה חדשה באותם פרטים)', fn: () => saleForm({ customerId: c.id, preset: { productId: sl.productId, qty: sl.qty, unitPrice: sl.unitPrice / 100 }, onDone: refresh }) },
         { icon: '📜', label: 'היסטוריית שינויים', hide: !S.me?.isOwner, fn: () => historySheet('sale', sl.id, 'היסטוריית העסקה') },
         { icon: '↩️', label: 'ביטול העסקה (החזרת כל היחידות)', hide: !sl.units, danger: true, fn: () => returnForm(sale(sl.id), reload) },
       ], { label: 'פעולות על העסקה' })}</div>`)}
     </div>`)}
-    ${c.customerExpenses?.length ? h`<div class="card"><h3>הוצאות ללקוח (בלי עסקה מסוימת)</h3>${c.customerExpenses.map(e => h`<div class="line small row"><span class="grow">${dmy(e.date)} · ${expLine(e)}</span>${W() ? h`<a href="javascript:void 0" data-ce="${e.id}" class="tiny">עריכה</a>` : ''}</div>`)}<p class="tiny muted">נכללות ב״סה״כ רווח מהלקוח לאחר הוצאות״.</p></div>` : ''}
+    <div class="card" id="cexp"><h3><span class="grow">הוצאות הלקוח</span>${c.expenseHistory?.length ? h`<span class="tiny muted">${c.expenseHistory.length} · ${ils(c.fin.expenses)}</span>` : ''}</h3>
+      ${wbtn(h`<button class="btn sm" id="ncx" style="margin-bottom:8px">➕ הוספת הוצאה ללקוח</button>`)}
+      ${c.expenseHistory?.length ? h`<ul class="list exp-list">${c.expenseHistory.map(e => expenseRow(e, { canWrite: W(), onDone: reload, showLink: false }))}</ul>
+        <p class="tiny muted">היסטוריית ההוצאות לפי תאריך. ${c.expenseHistory.some(e => !e.sale_id) ? 'הוצאות ללקוח בלי עסקה מסוימת נכללות ברווח הכולל מהלקוח.' : ''} <a href="#/expenses?customer=${c.id}">פתיחה במרכז ההוצאות</a></p>` : h`<p class="muted small">אין הוצאות ללקוח.</p>`}</div>
     <div class="card"><h3>תשלומים וקבלות</h3>${c.receipts.length ? h`<ul class="list">${c.receipts.map(r => h`<li><div class="main"><b class="${r.voided_at ? 'diff-from' : ''}">${dmy(r.date)} · ${ils(r.amount)} · ${r.method}</b>
       <span class="tiny muted">${r.replaces ? 'מתקן תשלום קודם · ' : ''}${r.docNo ? `קבלה ${r.docNo}${r.docStatus === 'voided' ? ' · בוטלה' : ''} · ` : ''}קיבל: ${r.receivedByName} · ${r.dest === 'held' ? 'הכסף אצל השותף' : 'בקופה'}${r.voided_at ? ` · בוטל: ${r.void_reason}` : ''}${r.allocations.length ? ' · כיסה: ' + r.allocations.map(a => `${dmy(a.due_date)} ${ilsT(a.amount)}`).join(', ') : ''}</span>
       ${r.attachment ? h`<a class="tiny" href="/api/files/${r.attachment}" target="_blank">אסמכתה</a>` : ''}</div>
       ${r.docNo ? h`<a class="btn sec sm" href="#/receipt/${r.id}">הצג קבלה</a>` : ''}
       ${receiptMenu(r, c, { onVoid: () => voidRecord({ table: 'receipts', id: r.id, what: 'תשלום מלקוח', name: `${dmy(r.date)} · ${r.method}${r.docNo ? ` · קבלה ${r.docNo}` : ''}`, amount: r.amount, effects: ['החוב של הלקוח יגדל בסכום הזה', 'הקבלה תסומן כמבוטלת'] }) })}</li>`)}</ul>` : h`<p class="muted small">אין תשלומים.</p>`}</div>`;
   const sale = (sid) => c.sales.find(x => x.id === Number(sid));
-  const allExp = [...c.sales.flatMap(x => x.directExpenses), ...(c.customerExpenses || [])];
+  const allExp = [...c.sales.flatMap(x => x.directExpenses), ...(c.customerExpenses || [])]; // תאימות לגרסה קודמת של השרת
   $$('[data-go]', main).forEach(li => li.onclick = () => { location.hash = li.dataset.go; });
   if (W()) {
     $('#ec', main).onclick = () => customerForm(c, () => refresh());
@@ -222,8 +232,10 @@ export async function customerView(main, id) {
     $$('[data-sc]', main).forEach(b => b.onclick = () => scheduleForm(sale(b.dataset.sc), reload));
     $$('[data-rt]', main).forEach(b => b.onclick = () => returnForm(sale(b.dataset.rt), reload));
     $$('[data-xe]', main).forEach(b => b.onclick = () => { const x = sale(b.dataset.xe); expenseForm({ sale: { id: x.id, customerId: c.id, label: `${c.name} (${dmy(x.date)})` }, onDone: reload }); });
-    $$('[data-ee],[data-ce]', main).forEach(a => a.onclick = () => { const e = allExp.find(x => x.id === Number(a.dataset.ee || a.dataset.ce)); expenseForm({ edit: { ...e, customerName: c.name }, onDone: reload }); });
+    $('#ncx', main).onclick = () => expenseForm({ customer: { id: c.id, name: c.name }, onDone: reload });
   }
+  // שורות ההוצאות (עסקאות + לקוח): עריכה, מחיקה באישור, אסמכתה
+  bindExpenseRows(main, c.expenseHistory || allExp, { onDone: reload, customerName: c.name });
 }
 
 // ---------- מלאי ורכישות ----------
@@ -485,26 +497,7 @@ export async function partnersView(main) {
 
 // ---------- הוצאות ----------
 export async function expensesView(main, q) {
-  const p = currentPeriod();
-  main.innerHTML = h`<div class="row" style="margin-bottom:10px"><h1 class="grow">הוצאות</h1>${wbtn(h`<button class="btn sm" id="ne">＋ הוצאה</button>`)}</div><div id="pb"></div><div class="card" id="el"><p class="muted">טוען…</p></div>`;
-  const reload = () => expensesView(main, q);
-  periodBar($('#pb', main), reload);
-  const rows = await get(`/api/expenses?${qs(p)}`);
-  const focus = Number(q.get('id'));
-  const tot = rows.filter(r => !r.voided_at).reduce((a, r) => a + r.amount, 0);
-  $('#el', main).innerHTML = h`<div class="calc"><div class="line tot"><span>סה״כ הוצאות בתקופה</span>${ils(tot)}</div></div>
-    ${rows.length ? h`<ul class="list">${rows.map(e => h`<li style="${e.id === focus ? 'background:#fff8e6' : ''}"><div class="main"><b class="${e.voided_at ? 'diff-from' : ''}">${dmy(e.date)} · ${e.category} · ${ils(e.amount)}</b>
-      <span class="tiny muted">${e.description || ''} · ${e.sourceName}${e.version > 1 ? ` · נערך (${e.version - 1})` : ''}${e.voided_at ? ' · בוטל: ' + e.void_reason : ''}</span>
-      ${e.attachment ? h`<a class="tiny" href="/api/files/${e.attachment}" target="_blank">אסמכתה</a>` : ''}</div>
-      ${!e.voided_at && W() ? h`<button class="btn ghost sm" data-ee="${e.id}">✏️ עריכה</button>` : ''}${kebab([
-        { icon: '📋', label: 'שכפול (הוצאה חדשה באותם פרטים)', hide: !W(), fn: () => expenseForm({ copy: e, onDone: refresh }) },
-        { icon: '📜', label: 'היסטוריית שינויים', hide: !S.me?.isOwner, fn: () => historySheet('expense', e.id, 'היסטוריית ההוצאה') },
-        { icon: '⛔', label: 'ביטול ההוצאה', hide: !W() || !!e.voided_at, danger: true, fn: () => voidRecord({ table: 'expenses', id: e.id, what: 'הוצאה', name: `${e.category}${e.description ? ' · ' + e.description : ''} · ${dmy(e.date)}`, amount: e.amount, effects: ['הרווח בתקופה יגדל בסכום הזה וחלוקת הרווח תתעדכן', e.source === 'pocket' ? `ההחזר המגיע ל${e.paidByName} יקטן` : 'הכסף חוזר למקור שממנו שולם', ...(e.charge ? ['החיוב של הלקוח בהוצאה יבוטל'] : [])] }) },
-      ], { label: 'פעולות על ההוצאה' })}</li>`)}</ul>` : h`<p class="muted small">אין הוצאות בתקופה.</p>`}`;
-  if (W()) {
-    $('#ne', main).onclick = () => expenseForm({ onDone: reload });
-    $$('[data-ee]', main).forEach(b => b.onclick = () => expenseForm({ edit: rows.find(r => r.id === Number(b.dataset.ee)), onDone: reload }));
-  }
+  return expensesCenter(main, q, { periodBar, currentPeriod, W });
 }
 
 export { DAYS, dt, pname };

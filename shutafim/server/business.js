@@ -1,6 +1,6 @@
 // פעולות עסקיות: מוצרים ומלאי, רכישות, השקעות, לקוחות, מכירות ולוחות תשלומים, תקבולים, העברות, הוצאות והחזרים לשותפים.
 // כל פעולה: טרנזקציה אחת, תנועה מאוזנת ביומן, רישום ביומן הביקורת ואירוע אחד להתראה (אם השותף ביצע).
-import { err, toAg, ils, todayIL, needDate, addDays, addMonths, daysBetween, clean, intPos, dmy, ilTime, hhmm } from './util.js';
+import { err, toAg, ils, todayIL, needDate, addDays, addMonths, daysBetween, clean, intPos, dmy, ilTime, hhmm, periodOf } from './util.js';
 
 const METHODS = ['מזומן', 'העברה בנקאית', 'ביט / פייבוקס', 'צ׳ק', 'כרטיס אשראי', 'אחר'];
 
@@ -117,6 +117,10 @@ export function registerBusiness(app) {
     db.prepare(`UPDATE ${c.params.table} SET voided_at=?, void_reason=? WHERE id=?`).run(Date.now(), why, x.id);
     // הקבלה המקורית נשמרת; מסומנת כמבוטלת עם הסיבה, והחוב חוזר לגדול
     if (c.params.table === 'receipts') db.prepare("UPDATE receipt_docs SET status='voided', voided_at=?, void_reason=? WHERE receipt_id=?").run(Date.now(), why, x.id);
+    // הוצאה שנמחקה נכנסת לסל המחזור וניתנת לשחזור
+    if (c.params.table === 'expenses' && app.binPut) app.binPut(c, { entity: 'expense', id: x.id, label: `${x.category} · ${ils(x.amount)} · ${dmy(x.date)}`, reason: why,
+      data: { 'תאריך': `${dmy(x.date)}${x.time ? ' ' + x.time : ''}`, 'סוג': x.category, 'סכום': ils(x.amount), 'מי שילם': expView(x).sourceName, 'למי שולם': x.payee, 'אמצעי תשלום': x.method, 'הערות': x.description,
+        'לקוח': expView(x).customerName, 'עסקה': saleLabel(x.sale_id), 'החלק של הלקוח': x.charge_amount ? ils(x.charge_amount) : null } });
     c.audit({ action: `ביטול ${V.label}`, entity: c.params.table, id: x.id, before: x, after: { voided: true, reason: why } });
     c.event({ short: `${who(c)} ${V.ev}`, detail: `בוטל/ה ${V.label}: ${V.desc(x)}. סיבה: ${why}`, link: V.link ? V.link(x) : c.params.table === 'receipts' ? `#/customer/${x.customer_id}` : c.params.table === 'expenses' && x.customer_id ? `#/customer/${x.customer_id}` : '#/home' });
     return { ok: true };
@@ -151,7 +155,7 @@ export function registerBusiness(app) {
         supplier: pu?.supplier_id ? db.prepare('SELECT name FROM suppliers WHERE id=?').get(pu.supplier_id)?.name : (x.purchaseId ? 'ספק טרם שויך' : 'ללא רכישת מקור') };
     });
     const exps = db.prepare('SELECT * FROM expenses WHERE sale_id=? AND voided_at IS NULL ORDER BY date, id').all(s.id).map(expView);
-    const direct = exps.reduce((a, e) => a + e.amount, 0), charges = exps.filter(e => e.charge).reduce((a, e) => a + e.amount, 0);
+    const direct = exps.reduce((a, e) => a + e.amount, 0), charges = exps.reduce((a, e) => a + (e.charge_amount || 0), 0);
     return { fromLoc: s.from_loc, fromName: app.stock.locName(s.from_loc), sources, directExpenses: exps, direct, charges, grossProfit: gross, netProfit: gross - direct + charges };
   }
   app.saleView = saleView;
@@ -179,6 +183,13 @@ export function registerBusiness(app) {
     // רווחיות פנימית: כל העסקאות פחות הוצאות שקושרו ללקוח בלבד (בלי עסקה)
     s.customerExpenses = db.prepare('SELECT * FROM expenses WHERE customer_id=? AND sale_id IS NULL AND voided_at IS NULL ORDER BY date, id').all(cu.id).map(expView);
     s.profitAfter = s.sales.reduce((a, x) => a + x.netProfit, 0) - s.customerExpenses.reduce((a, e) => a + e.amount, 0);
+    // סיכום פנימי של הלקוח: מכירות, עלות, תשלומים, חוב, הוצאות, רווח גולמי ורווח לאחר הוצאות
+    const allExp = db.prepare('SELECT * FROM expenses WHERE customer_id=? AND voided_at IS NULL ORDER BY date DESC, COALESCE(time,\'\') DESC, id DESC').all(cu.id).map(expView);
+    const sumS = (k) => s.sales.reduce((a, x) => a + x[k], 0);
+    const salesV = sumS('value'), charges = sumS('charges'), cogs = sumS('cost'), expTotal = allExp.reduce((a, e) => a + e.amount, 0);
+    s.fin = { sales: salesV, charges, cogs, paid: s.paid, open: s.open, gross: salesV - cogs, expenses: expTotal, chargedToCustomer: allExp.reduce((a, e) => a + e.chargeAmount, 0),
+      profitAfter: s.profitAfter, pct: salesV + charges ? Math.round(s.profitAfter / (salesV + charges) * 1000) / 10 : 0 };
+    s.expenseHistory = allExp;
     s.pending = app.pendingForCustomer ? app.pendingForCustomer(cu.id, c.user) : { items: [], collect: 0 };
     app.auditView?.(c, 'צפייה בכרטיס לקוח', { entity: 'customer', id: cu.id, customerId: cu.id, link: `#/customer/${cu.id}` });
     return s;
@@ -251,7 +262,8 @@ export function registerBusiness(app) {
     for (const a of alloc) { const sid = db.prepare('SELECT sale_id FROM installments WHERE id=?').get(a.id).sale_id; bySale[sid] = (bySale[sid] || 0) + a.amount; }
     const lines = Object.entries(bySale).map(([sid, paid]) => {
       const sl = db.prepare('SELECT s.*, p.name product FROM sales s LEFT JOIN products p ON p.id=s.product_id WHERE s.id=?').get(Number(sid));
-      return { saleId: sl.id, saleDate: sl.date, product: sl.product, qty: sl.qty - sl.returned_qty, total: sl.net, before: before[sid] || 0, paid, after: after[sid] || 0, fullyPaid: (after[sid] || 0) <= 0 };
+      const extras = db.prepare('SELECT category, charge_amount FROM expenses WHERE sale_id=? AND voided_at IS NULL AND charge_amount>0 ORDER BY id').all(sl.id).map(x => ({ label: x.category, amount: x.charge_amount }));
+      return { saleId: sl.id, saleDate: sl.date, product: sl.product, qty: sl.qty - sl.returned_qty, total: sl.net, extras, before: before[sid] || 0, paid, after: after[sid] || 0, fullyPaid: (after[sid] || 0) <= 0 };
     });
     const sum = (o) => Object.values(o).reduce((a, x) => a + x, 0);
     const st = app.kvGet('settings') || {};
@@ -364,18 +376,24 @@ export function registerBusiness(app) {
     db.prepare('UPDATE sales SET txn_id=? WHERE id=?').run(txn, id);
     app.stock.record({ kind: 'sale', productId: p.id, date, qty, from: fromLoc, picks, saleId: id, refType: 'sale', refId: id, txnId: txn, by: by(c) });
     const instIds = sched.rows.map((x, k) => ({ ...x, id: Number(db.prepare('INSERT INTO installments(sale_id,seq,due_date,amount,is_down) VALUES(?,?,?,?,?)').run(id, k, x.due, x.amount, x.down ? 1 : 0).lastInsertRowid) }));
-    // תשלום מלא עכשיו / מקדמה — נרשם תקבול בפועל
+    // הוצאות שנרשמו בתוך המכירה (לא חובה): כל אחת משויכת לעסקה וללקוח, באותה טרנזקציה
+    const exps = (Array.isArray(b.expenses) ? b.expenses : []).slice(0, 50).map(x => { const y = { ...x, saleId: id }; delete y.customerId; return createExpense(c, y, { quiet: true }); });
+    const chargeRows = exps.filter(x => x.inst);
+    // תשלום מלא עכשיו / מקדמה — נרשם תקבול בפועל. בתשלום מלא — כולל החיובים שהלקוח נושא בהם
     const downRow = instIds.find(x => x.down);
     let rec = null;
     if (downRow) {
       const pay = b.payMode === 'full' ? (b.payment || {}) : (b.down || {});
-      rec = recordReceipt(c, { customerId: cu.id, date, time: pay.time || null, amount: downRow.amount, method: pay.method, receivedBy: pay.receivedBy ?? seller.id, dest: pay.dest, note: b.payMode === 'full' ? 'תשלום מלא בעת המכירה' : 'מקדמה', allocations: [{ installmentId: downRow.id, amount: downRow.amount / 100 }] });
+      const withCharges = b.payMode === 'full' && pay.includeCharges !== false ? chargeRows : [];
+      const amount = downRow.amount + withCharges.reduce((a, x) => a + x.e.charge_amount, 0);
+      rec = recordReceipt(c, { customerId: cu.id, date, time: pay.time || null, amount, method: pay.method, receivedBy: pay.receivedBy ?? seller.id, dest: pay.dest, note: b.payMode === 'full' ? 'תשלום מלא בעת המכירה' : 'מקדמה',
+        allocations: [{ installmentId: downRow.id, amount: downRow.amount / 100 }, ...withCharges.map(x => ({ installmentId: x.inst, amount: x.e.charge_amount / 100 }))] });
     }
     const s = saleView(db.prepare('SELECT * FROM sales WHERE id=?').get(id));
     c.audit({ action: 'מכירה חדשה', entity: 'sale', id, after: { customer: cu.name, product: p.name, date, qty, unitPrice, discount, net, cost, seller: seller.name, from: app.stock.locName(fromLoc), lots: picks, payMode: b.payMode, schedule: sched.rows } });
     const modeTxt = b.payMode === 'full' ? 'שולם במלואו' : b.payMode === 'credit' ? `קרדיט ${sched.creditDays} ימים, לפירעון ב־${dmy(sched.rows[0].due)}` : `${rec ? `מקדמה ${ils(rec.alloc[0].amount)} + ` : ''}${sched.rows.filter(x => !x.down).length} תשלומים`;
-    c.event({ short: `${who(c)} רשם מכירה חדשה`, detail: `מכירה ל${cu.name}: ${qty} יחידות × ${ils(unitPrice)}${discount ? ` פחות הנחה ${ils(discount)}` : ''} = ${ils(net)}. ${modeTxt}. נמסר מ${app.stock.locName(fromLoc)} (${picks.map(x => x.purchaseId ? `רכישה ${x.purchaseId}: ${x.qty}` : `${x.qty} ללא מקור`).join(', ')}).`, link: `#/customer/${cu.id}` });
-    return { id, customerId: cu.id, sale: s };
+    c.event({ short: `${who(c)} רשם מכירה חדשה`, detail: `מכירה ל${cu.name}: ${qty} יחידות × ${ils(unitPrice)}${discount ? ` פחות הנחה ${ils(discount)}` : ''} = ${ils(net)}. ${modeTxt}. נמסר מ${app.stock.locName(fromLoc)} (${picks.map(x => x.purchaseId ? `רכישה ${x.purchaseId}: ${x.qty}` : `${x.qty} ללא מקור`).join(', ')}).${exps.length ? `\nהוצאות לעסקה: ${exps.map(x => `${x.e.category} ${ils(x.e.amount)} (${x.v.sourceName}${x.e.charge_amount ? `, הלקוח חויב ב־${ils(x.e.charge_amount)}` : ''})`).join(', ')}. רווח לאחר הוצאות: ${ils(s.netProfit)}` : ''}`, link: `#/customer/${cu.id}` });
+    return { id, customerId: cu.id, sale: s, expenses: exps.map(x => x.id) };
   }));
 
   r.get('/api/sales', () => db.prepare('SELECT s.id, s.date, s.qty, s.net, s.customer_id customerId, c.name customer FROM sales s JOIN customers c ON c.id=s.customer_id ORDER BY s.date DESC, s.id DESC LIMIT 100').all());
@@ -576,13 +594,73 @@ export function registerBusiness(app) {
   r.get('/api/transfers', () => db.prepare('SELECT * FROM transfers ORDER BY date DESC, id DESC').all().map(t => ({ ...t, partnerName: pname(t.partner_id) })));
 
   // ---------- הוצאות ----------
-  const expView = (e) => ({ ...e, paidByName: pname(e.paid_by), customerName: e.customer_id ? db.prepare('SELECT name FROM customers WHERE id=?').get(e.customer_id)?.name : '', sourceName: e.source === 'cash' ? 'קופת העסק' : e.source === 'pocket' ? `מכיסו של ${pname(e.paid_by)}` : `מכספי העסק אצל ${pname(e.paid_by)}` });
-  r.get('/api/expenses', (c) => {
-    const from = c.q.get('from'), to = c.q.get('to');
-    return db.prepare(`SELECT * FROM expenses ${from && to ? 'WHERE date BETWEEN ? AND ?' : ''} ORDER BY date DESC, id DESC`).all(...(from && to ? [from, to] : [])).map(expView);
-  });
+  // מי נושא בעלות: העסק (ברירת מחדל) / הלקוח / חלוקה. החלק של הלקוח נרשם כחיוב בעסקה (חוב הלקוח גדל) — פעם אחת, בתנועה נפרדת.
+  const BEARER = { business: 'על חשבון העסק', customer: 'על חשבון הלקוח', split: 'חלוקה בין העסק ללקוח' };
+  const bearerOf = (e) => !e.charge_amount ? 'business' : e.charge_amount >= e.amount ? 'customer' : 'split';
+  const saleLabel = (sid) => { if (!sid) return ''; const s = db.prepare('SELECT s.date, s.qty, p.name FROM sales s LEFT JOIN products p ON p.id=s.product_id WHERE s.id=?').get(sid); return s ? `${dmy(s.date)} · ${s.name || ''} · ${s.qty} יח׳` : ''; };
+  const expView = (e) => ({ ...e, chargeAmount: e.charge_amount || 0, businessAmount: e.amount - (e.charge_amount || 0), bearer: bearerOf(e), bearerLabel: BEARER[bearerOf(e)],
+    paidByName: pname(e.paid_by), customerName: e.customer_id ? db.prepare('SELECT name FROM customers WHERE id=?').get(e.customer_id)?.name : '', saleLabel: saleLabel(e.sale_id),
+    sourceName: e.source === 'cash' ? 'קופת העסק' : e.source === 'pocket' ? `מכיסו של ${pname(e.paid_by)}` : `מכספי העסק אצל ${pname(e.paid_by)}` });
+  app.expView = expView;
+  // סטטוס החזר להוצאות ששותף שילם מכיסו: ההחזרים שבוצעו לשותף מכסים את ההתחייבויות לפי הסדר (הוותיקה קודם)
+  function reimbMap() {
+    const m = new Map();
+    for (const p of db.prepare('SELECT id FROM partners').all()) {
+      const rows = db.prepare(`SELECT t.id, t.date, t.ref_type, t.ref_id, e.amount FROM entries e JOIN txns t ON t.id=e.txn_id
+        WHERE e.account=? AND t.reverses IS NULL AND NOT EXISTS (SELECT 1 FROM txns x WHERE x.reverses=t.id) ORDER BY t.date, t.id`).all(`pay:${p.id}`);
+      let pool = rows.filter(x => x.amount > 0).reduce((a, x) => a + x.amount, 0);
+      for (const x of rows.filter(z => z.amount < 0)) {
+        const owe = -x.amount, got = Math.min(owe, Math.max(pool, 0)); pool -= got;
+        if (x.ref_type === 'expense') m.set(x.ref_id, { reimbursed: got, left: owe - got });
+      }
+    }
+    return m;
+  }
+  // סינון: תאריכים, לקוח, עסקה, שותף ששילם, סוג, סכום, אמצעי תשלום, מצב החזר, חיפוש חופשי
+  function listExpenses(q) {
+    const g = (k) => String(q.get(k) || '').trim();
+    const cond = [], args = [];
+    if (g('from')) { cond.push('date>=?'); args.push(g('from')); }
+    if (g('to')) { cond.push('date<=?'); args.push(g('to')); }
+    if (g('customer')) { cond.push('customer_id=?'); args.push(Number(g('customer'))); }
+    if (g('sale')) { cond.push('sale_id=?'); args.push(Number(g('sale'))); }
+    if (g('partner')) { cond.push("paid_by=? AND source<>'cash'"); args.push(Number(g('partner'))); }
+    if (g('source')) { cond.push('source=?'); args.push(g('source')); }
+    if (g('category')) { cond.push('category=?'); args.push(g('category')); }
+    if (g('method')) { cond.push('method=?'); args.push(g('method')); }
+    if (g('min')) { cond.push('amount>=?'); args.push(toAg(g('min'))); }
+    if (g('max')) { cond.push('amount<=?'); args.push(toAg(g('max'))); }
+    if (g('link') === 'general') cond.push('customer_id IS NULL');
+    if (g('link') === 'customer') cond.push('customer_id IS NOT NULL');
+    if (g('voided') !== '1' && g('voided') !== 'all') cond.push('voided_at IS NULL');
+    if (g('voided') === '1') cond.push('voided_at IS NOT NULL');
+    const RM = reimbMap();
+    let rows = db.prepare(`SELECT * FROM expenses ${cond.length ? 'WHERE ' + cond.join(' AND ') : ''} ORDER BY date DESC, COALESCE(time,'') DESC, id DESC`).all(...args).map(e => {
+      const v = expView(e);
+      if (e.source === 'pocket' && !e.voided_at) { const s = RM.get(e.id) || { reimbursed: 0, left: e.amount }; v.reimbursed = s.reimbursed; v.reimbLeft = s.left; v.reimbStatus = s.left <= 0 ? 'done' : s.reimbursed > 0 ? 'partial' : 'open'; }
+      return v;
+    });
+    const rs = g('reimb');
+    if (rs === 'open') rows = rows.filter(e => e.reimbStatus === 'open' || e.reimbStatus === 'partial');
+    if (rs === 'done') rows = rows.filter(e => e.reimbStatus === 'done');
+    const t = g('q');
+    if (t) rows = rows.filter(e => [e.category, e.description, e.payee, e.customerName, e.paidByName, e.method].some(x => String(x || '').includes(t)));
+    return rows;
+  }
+  app.listExpenses = listExpenses;
+  r.get('/api/expenses', (c) => listExpenses(c.q));
+
+  // סוגי הוצאה: רשימה מוכנה + קטגוריות שנשמרו + סוגים שכבר נרשמו
+  const EXP_TYPES = ['משלוח / שליח', 'הובלה', 'דלק', 'נסיעות', 'אריזה', 'עמלת מכירה', 'עמלת סליקה', 'אחסנה', 'תיקונים', 'הוצאה אחרת'];
+  const savedCats = () => (app.kvGet('settings') || {}).categories || [];
+  function rememberCategory(cat) {
+    if (!cat || EXP_TYPES.includes(cat)) return;
+    const st = app.kvGet('settings') || {}; const list = st.categories || [];
+    if (list.includes(cat)) return;
+    app.kvSet('settings', { ...st, categories: [...list, cat].slice(-100) });
+  }
   function expLines(e) {
-    const cat = clean(e.category, 40) || 'אחר';
+    const cat = clean(e.category, 40) || 'הוצאה אחרת';
     const src = e.source === 'pocket' ? `pay:${e.paid_by}` : e.source === 'held' ? `held:${e.paid_by}` : 'cash';
     return { cat, src, lines: [[`exp:${cat}`, e.amount], [src, -e.amount]] };
   }
@@ -597,62 +675,162 @@ export function registerBusiness(app) {
     } else if (customerId && !db.prepare('SELECT 1 FROM customers WHERE id=?').get(customerId)) throw err(400, 'הלקוח לא נמצא');
     return { sale_id: saleId, customer_id: customerId };
   }
+  const nowTime = () => hhmm(Date.now());
   function expInput(b, old = {}) {
+    const date = dateOr(b.date ?? old.date);
+    let time = b.time !== undefined ? String(b.time || '').trim() : (old.time ?? (date === today() ? nowTime() : null));
+    if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw err(400, 'שעה לא תקינה');
     const e = {
-      date: dateOr(b.date ?? old.date), amount: b.amount !== undefined ? amountPos(b.amount) : old.amount, category: clean(b.category ?? old.category, 40) || 'אחר',
-      description: clean(b.description ?? old.description), source: ['cash', 'pocket', 'held'].includes(b.source ?? old.source) ? (b.source ?? old.source) : 'cash',
+      date, time: time || null, amount: b.amount !== undefined ? amountPos(b.amount, 'סכום ההוצאה') : old.amount, category: clean(b.category ?? old.category, 40),
+      description: clean(b.description ?? b.note ?? old.description), source: ['cash', 'pocket', 'held'].includes(b.source ?? old.source) ? (b.source ?? old.source) : 'cash',
       paid_by: Number(b.paidBy ?? old.paid_by) || null, attachment: b.attachment !== undefined ? attachment(b.attachment) : (old.attachment ?? null),
-      sale_id: b.saleId !== undefined ? (Number(b.saleId) || null) : (old.sale_id ?? null),
+      payee: clean(b.payee ?? old.payee, 80) || null, method: clean(b.method ?? old.method, 30) || null,
     };
+    if (!e.category) throw err(400, 'יש לבחור או להקליד סוג הוצאה');
     Object.assign(e, linkOf(b, old));
     if (e.source !== 'cash' && !e.paid_by) throw err(400, 'יש לבחור איזה שותף שילם');
     if (e.paid_by) partner(e.paid_by);
+    if (e.source === 'cash') e.paid_by = e.paid_by || null;
+    // מי נושא בעלות (ברירת מחדל: העסק). תאימות לאחור: chargeCustomer=true = כל הסכום על הלקוח
+    const bearer = b.bearer ?? (b.chargeCustomer !== undefined ? (b.chargeCustomer ? 'customer' : 'business') : old.id ? bearerOf(old) : 'business');
+    if (!BEARER[bearer]) throw err(400, 'בחירה לא תקינה: מי נושא בעלות ההוצאה');
+    e.charge_amount = bearer === 'customer' ? e.amount : bearer === 'split' ? toAg(b.chargeAmount ?? (old.charge_amount / 100)) : 0;
+    if (bearer === 'split' && (e.charge_amount <= 0 || e.charge_amount >= e.amount)) throw err(400, 'בחלוקה: החלק של הלקוח צריך להיות גדול מאפס וקטן מסכום ההוצאה');
+    if (e.charge_amount && !e.sale_id) throw err(400, 'חיוב הלקוח אפשרי רק בהוצאה שמשויכת לעסקה מסוימת');
     return e;
   }
-  r.post('/api/expenses', act({}, (c) => {
-    const e = expInput(c.body);
-    const { src, lines } = expLines(e);
+  // חיוב הלקוח: תשלום נוסף בלוח של העסקה + תנועה (חוב לקוח מול הכנסה). ההוצאה עצמה נשארת הוצאה מלאה — כך אין ספירה כפולה.
+  function postCharge(c, e, id, cat) {
+    const seq = db.prepare('SELECT COALESCE(MAX(seq),0)+1 n FROM installments WHERE sale_id=?').get(e.sale_id).n;
+    const inst = Number(db.prepare('INSERT INTO installments(sale_id,seq,due_date,amount,is_down) VALUES(?,?,?,?,0)').run(e.sale_id, seq, e.date, e.charge_amount).lastInsertRowid);
+    const ct = ledger.post({ kind: 'charge', date: e.date, memo: `חיוב הלקוח: ${cat}`, refType: 'expense', refId: id, lines: [['ar', e.charge_amount], ['rev', -e.charge_amount]], by: by(c) });
+    return { inst, ct };
+  }
+  function postExpense(c, e, id, memoTail = '') {
+    const { cat, src, lines } = expLines(e);
     if (src !== `pay:${e.paid_by}`) assertFunds(src, e.amount);
-    const charge = !!c.body.chargeCustomer && !!e.sale_id;
-    const id = Number(db.prepare('INSERT INTO expenses(date,amount,category,description,paid_by,source,attachment,created_by,created_at,sale_id,customer_id,charge) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(e.date, e.amount, e.category, e.description, e.paid_by, e.source, e.attachment, by(c), Date.now(), e.sale_id, e.customer_id, charge ? 1 : 0).lastInsertRowid);
-    const txn = ledger.post({ kind: 'expense', date: e.date, memo: `${e.category}: ${e.description}`, refType: 'expense', refId: id, lines, by: by(c) });
-    db.prepare('UPDATE expenses SET txn_id=? WHERE id=?').run(txn, id);
-    // חיוב הלקוח בסכום ההוצאה — רק כשהמשתמש בחר בכך במפורש: מתווסף לחוב הלקוח בעסקה
-    if (charge) {
-      const seq = db.prepare('SELECT COALESCE(MAX(seq),0)+1 n FROM installments WHERE sale_id=?').get(e.sale_id).n;
-      const inst = Number(db.prepare('INSERT INTO installments(sale_id,seq,due_date,amount,is_down) VALUES(?,?,?,?,0)').run(e.sale_id, seq, e.date, e.amount).lastInsertRowid);
-      const ct = ledger.post({ kind: 'charge', date: e.date, memo: `חיוב הלקוח: ${e.category}`, refType: 'expense', refId: id, lines: [['ar', e.amount], ['rev', -e.amount]], by: by(c) });
-      db.prepare('UPDATE expenses SET charge_txn_id=?, charge_inst_id=? WHERE id=?').run(ct, inst, id);
-    }
-    c.audit({ action: 'הוספת הוצאה', entity: 'expense', id, after: { ...e, chargeCustomer: charge } });
+    const txn = ledger.post({ kind: 'expense', date: e.date, memo: `${cat}${e.description ? ': ' + e.description : ''}${memoTail}`, refType: 'expense', refId: id, lines, by: by(c) });
+    let ch = { inst: null, ct: null };
+    if (e.charge_amount) ch = postCharge(c, e, id, cat);
+    db.prepare('UPDATE expenses SET txn_id=?, charge=?, charge_amount=?, charge_txn_id=?, charge_inst_id=? WHERE id=?').run(txn, e.charge_amount ? 1 : 0, e.charge_amount, ch.ct, ch.inst, id);
+    return ch;
+  }
+  const expDesc = (e, v) => `${e.category}${e.description ? ' — ' + e.description : ''}, ${ils(e.amount)}, ${dmy(e.date)}${e.time ? ' ' + e.time : ''}, ${v.sourceName}${e.payee ? `, שולם ל${e.payee}` : ''}`;
+  // יצירת הוצאה (משמש גם הוספה מתוך מכירה חדשה). quiet = בלי התראה נפרדת (נכללת בהתראת המכירה)
+  function createExpense(c, b, { quiet = false } = {}) {
+    const e = expInput(b);
+    const id = Number(db.prepare('INSERT INTO expenses(date,time,amount,category,description,paid_by,source,attachment,payee,method,created_by,created_at,sale_id,customer_id,charge,charge_amount) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(e.date, e.time, e.amount, e.category, e.description, e.paid_by, e.source, e.attachment, e.payee, e.method, by(c), Date.now(), e.sale_id, e.customer_id, e.charge_amount ? 1 : 0, e.charge_amount).lastInsertRowid);
+    const ch = postExpense(c, e, id);
+    if (b.saveCategory !== false) rememberCategory(e.category);
+    c.audit({ action: 'הוספת הוצאה', entity: 'expense', id, customerId: e.customer_id, after: { ...e, bearer: BEARER[bearerOf(e)] } });
     const v = expView({ ...e, id });
-    c.event({ short: `${who(c)} הוסיף הוצאה`, detail: `הוצאה חדשה: ${e.category}${e.description ? ' — ' + e.description : ''}, ${ils(e.amount)}, ${dmy(e.date)}, ${v.sourceName}${e.sale_id ? `. קושרה לעסקה של ${v.customerName}${charge ? ' והלקוח חויב בסכום' : ''}` : ''}`, link: e.customer_id ? `#/customer/${e.customer_id}` : `#/expenses?id=${id}` });
-    return { id };
-  }));
+    if (!quiet) c.event({ short: `${who(c)} הוסיף הוצאה`, detail: `הוצאה חדשה: ${expDesc(e, v)}${e.sale_id ? `. קושרה לעסקה של ${v.customerName}` : e.customer_id ? `. קושרה ללקוח ${v.customerName}` : ''}${e.charge_amount ? `. הלקוח חויב ב־${ils(e.charge_amount)}` : ''}`, link: e.customer_id ? `#/customer/${e.customer_id}` : `#/expenses?id=${id}` });
+    return { id, e, v, inst: ch.inst };
+  }
+  app.createExpense = createExpense;
+  r.post('/api/expenses', act({}, (c) => ({ id: createExpense(c, c.body).id })));
   r.post('/api/expenses/:id/edit', act({}, (c) => {
     const old = db.prepare('SELECT * FROM expenses WHERE id=?').get(Number(c.params.id)); if (!old || old.voided_at) throw err(404, 'ההוצאה לא נמצאה');
     if (c.body.version && Number(c.body.version) !== old.version) throw err(409, 'ההוצאה עודכנה בינתיים על ידי משתמש אחר. רענן ונסה שוב.');
-    const why = reason(c.body);
+    const why = clean(c.body.reason, 300) || 'עדכון פרטי ההוצאה';
     const e = expInput(c.body, old);
-    if (old.charge && (e.amount !== old.amount || e.sale_id !== old.sale_id)) throw err(409, 'הלקוח חויב בהוצאה הזו. לשינוי הסכום או העסקה יש לבטל את ההוצאה ולרשום אותה מחדש.');
+    // חיוב הלקוח: אם השתנה — בודקים שלא נגבה יותר מהחיוב החדש, מבטלים את החיוב הקודם ורושמים מחדש (פעם אחת)
+    const chargeChanged = (old.charge_amount || 0) !== e.charge_amount || (old.charge_amount && (e.sale_id !== old.sale_id || e.date !== old.date || e.category !== old.category));
+    let inst = old.charge_inst_id ? instRows(old.sale_id).find(z => z.id === old.charge_inst_id) : null;
+    if (chargeChanged && inst && inst.paid > 0) {
+      if (e.sale_id !== old.sale_id) throw err(409, 'הלקוח כבר שילם על החיוב בהוצאה הזו — אי אפשר להעביר אותה לעסקה אחרת. בטל קודם את התקבול.');
+      if (e.charge_amount < inst.paid) throw err(409, `הלקוח כבר שילם ${ils(inst.paid)} על החיוב בהוצאה הזו — החיוב החדש לא יכול להיות קטן מזה`);
+    }
     ledger.reverse(old.txn_id, { by: by(c), reason: why });
-    const { src, lines } = expLines(e);
+    const { src, lines, cat } = expLines(e);
     if (src !== `pay:${e.paid_by}`) assertFunds(src, e.amount);
-    const txn = ledger.post({ kind: 'expense', date: e.date, memo: `${e.category}: ${e.description} (מתוקן)`, refType: 'expense', refId: old.id, lines, by: by(c), reason: why });
-    db.prepare('UPDATE expenses SET date=?, amount=?, category=?, description=?, paid_by=?, source=?, attachment=?, txn_id=?, sale_id=?, customer_id=?, version=version+1 WHERE id=?')
-      .run(e.date, e.amount, e.category, e.description, e.paid_by, e.source, e.attachment, txn, e.sale_id, e.customer_id, old.id);
+    const txn = ledger.post({ kind: 'expense', date: e.date, memo: `${cat}${e.description ? ': ' + e.description : ''} (מתוקן)`, refType: 'expense', refId: old.id, lines, by: by(c), reason: why });
+    let chargeTxn = old.charge_txn_id, instId = old.charge_inst_id;
+    if (chargeChanged) {
+      if (old.charge_txn_id) ledger.reverse(old.charge_txn_id, { by: by(c), reason: why });
+      chargeTxn = null;
+      if (e.charge_amount && inst && e.sale_id === old.sale_id) {
+        db.prepare('UPDATE installments SET amount=?, due_date=? WHERE id=?').run(e.charge_amount, inst.paid > 0 ? inst.due_date : e.date, inst.id);
+        chargeTxn = ledger.post({ kind: 'charge', date: e.date, memo: `חיוב הלקוח: ${cat} (מתוקן)`, refType: 'expense', refId: old.id, lines: [['ar', e.charge_amount], ['rev', -e.charge_amount]], by: by(c), reason: why });
+      } else {
+        if (inst) db.prepare('DELETE FROM installments WHERE id=?').run(inst.id);
+        instId = null;
+        if (e.charge_amount) { const ch = postCharge(c, e, old.id, cat); chargeTxn = ch.ct; instId = ch.inst; }
+      }
+    }
+    db.prepare('UPDATE expenses SET date=?, time=?, amount=?, category=?, description=?, paid_by=?, source=?, attachment=?, payee=?, method=?, txn_id=?, sale_id=?, customer_id=?, charge=?, charge_amount=?, charge_txn_id=?, charge_inst_id=?, version=version+1 WHERE id=?')
+      .run(e.date, e.time, e.amount, e.category, e.description, e.paid_by, e.source, e.attachment, e.payee, e.method, txn, e.sale_id, e.customer_id, e.charge_amount ? 1 : 0, e.charge_amount, chargeTxn, instId, old.id);
+    if (c.body.saveCategory !== false) rememberCategory(e.category);
     const ov = expView(old), nv = expView({ ...old, ...e });
     const changes = [];
     if (e.amount !== old.amount) changes.push({ label: 'סכום הוצאה', from: ils(old.amount), to: ils(e.amount) });
-    if (e.date !== old.date) changes.push({ label: 'תאריך הוצאה', from: dmy(old.date), to: dmy(e.date) });
-    if (e.category !== old.category) changes.push({ label: 'קטגוריה', from: old.category, to: e.category });
-    if (e.description !== old.description) changes.push({ label: 'תיאור', from: old.description || '—', to: e.description || '—' });
-    if (ov.sourceName !== nv.sourceName) changes.push({ label: 'מקור התשלום', from: ov.sourceName, to: nv.sourceName });
-    c.audit({ action: 'עריכת הוצאה', entity: 'expense', id: old.id, before: old, after: { ...e, reason: why } });
-    c.event({ short: `${who(c)} עדכן הוצאה`, detail: changes.map(z => `${z.label} עודכן מ־${z.from} ל־${z.to}`).join('\n') + `\nסיבה: ${why}`, changes, link: `#/expenses?id=${old.id}` });
+    if (e.date !== old.date || (e.time || '') !== (old.time || '')) changes.push({ label: 'מועד ההוצאה', from: `${dmy(old.date)} ${old.time || ''}`.trim(), to: `${dmy(e.date)} ${e.time || ''}`.trim() });
+    if (e.category !== old.category) changes.push({ label: 'סוג הוצאה', from: old.category, to: e.category });
+    if (e.description !== old.description) changes.push({ label: 'הערות', from: old.description || '—', to: e.description || '—' });
+    if (ov.sourceName !== nv.sourceName) changes.push({ label: 'מי שילם', from: ov.sourceName, to: nv.sourceName });
+    if ((e.payee || '') !== (old.payee || '')) changes.push({ label: 'למי שולם', from: old.payee || '—', to: e.payee || '—' });
+    if ((e.method || '') !== (old.method || '')) changes.push({ label: 'אמצעי תשלום', from: old.method || '—', to: e.method || '—' });
+    if (e.charge_amount !== (old.charge_amount || 0)) changes.push({ label: 'החלק של הלקוח', from: ils(old.charge_amount || 0), to: ils(e.charge_amount) });
+    if (e.sale_id !== old.sale_id || e.customer_id !== old.customer_id) changes.push({ label: 'שיוך', from: ov.saleLabel || ov.customerName || 'כללית', to: nv.saleLabel || nv.customerName || 'כללית' });
+    if ((e.attachment || null) !== (old.attachment || null)) changes.push({ label: 'אסמכתה', from: old.attachment ? 'קיימת' : '—', to: e.attachment ? 'עודכנה' : 'הוסרה' });
+    c.audit({ action: 'עריכת הוצאה', entity: 'expense', id: old.id, customerId: e.customer_id || old.customer_id, before: old, after: { ...e, reason: why } });
+    c.event({ short: `${who(c)} עדכן הוצאה`, detail: (changes.map(z => `${z.label} עודכן מ־${z.from} ל־${z.to}`).join('\n') || 'פרטי ההוצאה עודכנו') + `\nסיבה: ${why}`, changes, link: e.customer_id ? `#/customer/${e.customer_id}` : `#/expenses?id=${old.id}` });
     return { ok: true };
   }));
+  // שחזור הוצאה שבוטלה: נרשמת מחדש באותם פרטים (כולל חיוב הלקוח). שמור למנהל הראשי.
+  function restoreExpense(c, id) {
+    const x = db.prepare('SELECT * FROM expenses WHERE id=?').get(Number(id)); if (!x) throw err(404, 'ההוצאה לא נמצאה');
+    if (!x.voided_at) throw err(409, 'ההוצאה כבר פעילה');
+    if (x.sale_id && !db.prepare('SELECT 1 FROM sales WHERE id=?').get(x.sale_id)) throw err(409, 'העסקה של ההוצאה כבר לא קיימת');
+    postExpense(c, x, x.id, ' (שוחזר)');
+    db.prepare('UPDATE expenses SET voided_at=NULL, void_reason=NULL, version=version+1 WHERE id=?').run(x.id);
+    c.audit({ action: 'שחזור הוצאה', entity: 'expense', id: x.id, customerId: x.customer_id, before: { voided: true, reason: x.void_reason }, after: { restored: true } });
+    return `${x.category} ${ils(x.amount)} (${dmy(x.date)})`;
+  }
+  app.restoreExpense = restoreExpense;
+  r.post('/api/expenses/:id/restore', act({ owner: true }, (c) => {
+    const label = restoreExpense(c, c.params.id);
+    db.prepare("UPDATE recycle_bin SET restored_at=?, restored_by=?, restored_name=? WHERE entity='expense' AND entity_id=? AND restored_at IS NULL AND purged_at IS NULL").run(Date.now(), c.user.id, c.user.name, Number(c.params.id));
+    const x = db.prepare('SELECT customer_id FROM expenses WHERE id=?').get(Number(c.params.id));
+    c.event({ short: `${who(c)} שחזר הוצאה`, detail: `שוחזרה הוצאה שבוטלה: ${label}`, link: x.customer_id ? `#/customer/${x.customer_id}` : `#/expenses?id=${c.params.id}` });
+    return { ok: true };
+  }));
+
+  // התחשבנות הוצאות לתקופה: מי שילם מכיסו, כמה הוחזר, יתרה, סך ההוצאות, הרווח לחלוקה וחלקו של כל שותף
+  r.get('/api/expenses/settlement', (c) => {
+    const st = app.kvGet('settings') || {};
+    let from = c.q.get('from'), to = c.q.get('to');
+    if (!from || !to) { const p = periodOf(today(), st.periodType || 'week', st.weekStart || 0); from = p.start; to = p.end; }
+    needDate(from); needDate(to); if (from > to) throw err(400, 'טווח תאריכים לא תקין');
+    const rep = app.periodReport(from, to);
+    const Bp = ledger.balances({ from, to });
+    const pcts = app.pctsAt(from);
+    const exRows = db.prepare('SELECT * FROM expenses WHERE voided_at IS NULL AND date BETWEEN ? AND ?').all(from, to);
+    const charged = exRows.reduce((a, e) => a + (e.charge_amount || 0), 0);
+    const byCat = {}; for (const e of exRows) byCat[e.category] = (byCat[e.category] || 0) + e.amount;
+    const partnersRows = rep.partners.map(p => ({ id: p.id, name: p.name, pct: Number(pcts[p.id] ?? p.profitPct),
+      pocketPeriod: -Bp.k(`pay:${p.id}`, 'expense'), reimbursedPeriod: Bp.k(`pay:${p.id}`, 'reimburse'), due: p.expenseDue,
+      share: Math.round(rep.profit * Number(pcts[p.id] ?? p.profitPct) / 100) }));
+    return { from, to, sales: rep.sales, cogs: rep.cogs, gross: rep.sales - rep.cogs, expenses: rep.expenses, charged, businessBorne: rep.expenses - charged,
+      fromCash: exRows.filter(e => e.source !== 'pocket').reduce((a, e) => a + e.amount, 0), fromPocket: exRows.filter(e => e.source === 'pocket').reduce((a, e) => a + e.amount, 0),
+      profit: rep.profit, byCategory: Object.entries(byCat).map(([k, v]) => ({ category: k, amount: v })).sort((a, b) => b.amount - a.amount), partners: partnersRows };
+  });
+  // ייצוא לאקסל (CSV) לפי אותו סינון
+  r.get('/api/expenses.csv', (c) => {
+    if (!app.hasAccess(c.user, 'export', { from: c.q.get('from') || '0000-00-00', to: c.q.get('to') || '9999-12-31' })) throw err(403, 'ייצוא נתונים מרוכז דורש אישור של המנהל הראשי.', { needAccess: true, resource: 'export' });
+    app.auditPlain(c, 'ייצוא הוצאות לאקסל', { entity: 'export', after: Object.fromEntries(c.q) });
+    const rows = listExpenses(c.q);
+    const cell = (v) => { const t = String(v ?? ''); return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+    const RS = { done: 'הוחזר', partial: 'הוחזר חלקית', open: 'טרם הוחזר' };
+    const head = ['תאריך', 'שעה', 'סוג הוצאה', 'סכום (₪)', 'על חשבון הלקוח (₪)', 'על חשבון העסק (₪)', 'מי שילם', 'שולם ל', 'אמצעי תשלום', 'לקוח', 'עסקה', 'הערות', 'החזר לשותף', 'מצב'];
+    const lines = [head, ...rows.map(e => [dmy(e.date), e.time || '', e.category, (e.amount / 100).toFixed(2), (e.chargeAmount / 100).toFixed(2), (e.businessAmount / 100).toFixed(2), e.sourceName, e.payee || '', e.method || '',
+      e.customerName || '', e.saleLabel || '', e.description || '', e.reimbStatus ? RS[e.reimbStatus] : '', e.voided_at ? 'בוטלה' : ''])];
+    const buf = Buffer.from('﻿' + lines.map(l => l.map(cell).join(',')).join('\r\n'), 'utf8');
+    return { __raw: (res, headers) => { headers('text/csv; charset=utf-8'); res.setHeader('Cache-Control', 'private, no-store'); res.setHeader('Content-Disposition', `attachment; filename="expenses-${today()}.csv"`); res.writeHead(200); res.end(buf); } };
+  });
+
+  r.get('/api/expenses/:id', (c) => { const e = db.prepare('SELECT * FROM expenses WHERE id=?').get(Number(c.params.id)); if (!e) throw err(404, 'ההוצאה לא נמצאה'); return expView(e); });
 
   // שיוך בדיעבד של הוצאה קיימת ללקוח/עסקה: משנה רק את רווחיות הלקוח. הסכום, המקור והקופה לא משתנים.
   r.post('/api/expenses/:id/link', act({}, (c) => {
@@ -694,7 +872,10 @@ export function registerBusiness(app) {
     return { id: x.id };
   }));
 
-  r.get('/api/meta', () => ({ methods: METHODS, categories: (app.kvGet('settings') || {}).categories || [], expenseTypes: ['שליח', 'הובלה', 'אריזה', 'אחר'] }));
+  r.get('/api/meta', () => {
+    const used = db.prepare('SELECT category, COUNT(*) n FROM expenses WHERE voided_at IS NULL AND category IS NOT NULL GROUP BY category ORDER BY n DESC').all().map(x => x.category);
+    return { methods: METHODS, expenseTypes: EXP_TYPES, categories: [...new Set([...savedCats(), ...used])].filter(x => !EXP_TYPES.includes(x)), bearers: BEARER };
+  });
   app.srcName = srcName; app.pname = pname; app.bal = bal; app.partner = partner;
   void need; void canWrite;
 }

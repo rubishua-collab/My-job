@@ -224,3 +224,24 @@ ul.bullets { padding-inline-start: 18px; margin: 4px 0 10px; }
 .ev-row .ev-main { min-width: 0; } .ev-row .ev-main > span { display: block; overflow-wrap: anywhere; }
 .list li .main { min-width: 0; }
 .list li.ev-row { display: block; } .ev-row .ev-in { width: 100%; box-sizing: border-box; align-items: center; }
+
+/* הוצאות ברמת העסקה והלקוח */
+.exp-box { border: 1px dashed #cfc8ba; border-radius: 12px; padding: 10px; margin: 8px 0 10px; background: #fbfaf7; }
+.exp-box .list li, .exp-list li { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
+.exp-list li .main, .exp-draft li .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.exp-act { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.exp-act .icon-btn { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.exp-list li.voided { opacity: .6; }
+.profit-final.gain b, .profit-final.gain span { color: var(--good, #1d7a46); }
+.profit-final.loss b, .profit-final.loss span { color: var(--bad, #c0392b); }
+.profit-final { background: #f2f7f3; border-radius: 8px; padding: 6px 8px !important; }
+.profit-final.loss { background: #fbefed; }
+.big-in { font-size: 1.4rem; font-weight: 700; }
+details.more { margin: 4px 0 10px; }
+details.more > summary { padding: 8px 0; color: var(--muted, #6b6b6b); }
+details.filters > summary { cursor: pointer; }
+.seg.wide button { flex: 1; }
+@media print {
+  nav.tabs, header.top, #pb, details.filters, .btn, .kebab, .exp-act, #grp { display: none !important; }
+  body { background: #fff; } .card { box-shadow: none; border: 1px solid #ddd; break-inside: avoid; }
+}

@@ -9,7 +9,7 @@ import { err, clean, dmy, ils } from './util.js';
 import { tx } from './db.js';
 
 const BIN_DAYS = 30;
-const KIND = { customer: 'לקוח', product: 'מוצר', supplier: 'ספק', user: 'משתמש', invite: 'הזמנה' };
+const KIND = { customer: 'לקוח', product: 'מוצר', supplier: 'ספק', user: 'משתמש', invite: 'הזמנה', expense: 'הוצאה' };
 const validEmail = (e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && e.length <= 200;
 
 export function registerManage(app) {
@@ -57,6 +57,8 @@ export function registerManage(app) {
         .run(d.login, d.email, d.username || null, pid, u.id);
       return u.name + (d.partnerId && !pid ? ' (השותף שלו כבר משויך למשתמש אחר — יש לשייך מחדש)' : '');
     },
+    // הוצאה שבוטלה: נרשמת מחדש ביומן (כולל חיוב הלקוח, אם היה)
+    expense: (x, c) => app.restoreExpense(c, x.entity_id),
     invite(x) {
       const i = db.prepare('SELECT * FROM invites WHERE id=?').get(x.entity_id); if (!i) throw err(409, 'ההזמנה לא נמצאה');
       db.prepare('UPDATE invites SET deleted_at=NULL WHERE id=?').run(i.id);
@@ -100,7 +102,7 @@ export function registerManage(app) {
       if (!x) throw err(404, 'הרשומה לא נמצאה בסל המחזור');
       if (x.restored_at) throw err(409, `״${x.label}״ כבר שוחזר`);
       if (x.purged_at) throw err(409, `״${x.label}״ נמחק לצמיתות בתום תקופת השמירה`);
-      const label = RESTORE[x.entity](x);
+      const label = RESTORE[x.entity](x, c);
       db.prepare('UPDATE recycle_bin SET restored_at=?, restored_by=?, restored_name=? WHERE id=?').run(Date.now(), c.user.id, c.user.name, x.id);
       c.audit({ action: `שחזור ${x.kind_label} מסל המחזור`, entity: x.entity, id: x.entity_id, before: { deleted: true, deletedBy: x.deleted_name, at: x.deleted_at }, after: { restored: true, label } });
       done.push(label);

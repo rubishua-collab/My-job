@@ -15,7 +15,7 @@ export function registerClosings(app) {
       periodType: b.periodType === 'month' ? 'month' : b.periodType === 'week' ? 'week' : old.periodType,
       weekStart: b.weekStart !== undefined ? Math.min(6, Math.max(0, Number(b.weekStart) | 0)) : old.weekStart,
       reserve: b.reserve !== undefined ? Math.max(0, toAg(b.reserve)) : old.reserve,
-      categories: Array.isArray(b.categories) ? b.categories.map(x => clean(x, 40)).filter(Boolean).slice(0, 30) : old.categories,
+      categories: Array.isArray(b.categories) ? b.categories.map(x => clean(x, 40)).filter(Boolean).slice(0, 100) : old.categories,
       // פרטי העסק שמופיעים על הקבלה
       businessName: b.businessName !== undefined ? clean(b.businessName, 80) : (old.businessName || ''),
       businessId: b.businessId !== undefined ? clean(b.businessId, 20) : (old.businessId || ''),

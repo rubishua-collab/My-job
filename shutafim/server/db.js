@@ -9,6 +9,7 @@ export function openDb(file) {
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;');
   snapshotBeforeEmailAuth(db, file);
   snapshotBefore(db, file, 'recycle_bin', 'pre-data-management');
+  snapshotBeforeCol(db, file, 'expenses', 'charge_amount', 'pre-sale-expenses');
   db.exec(SCHEMA);
   migrate(db);
   return db;
@@ -31,6 +32,18 @@ function snapshotBeforeEmailAuth(db, file) {
 function snapshotBefore(db, file, marker, name) {
   const has = (t) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
   if (!has('users') || has(marker)) return;
+  const dir = path.join(path.dirname(file), 'rollback');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const out = path.join(dir, `${name}-${new Date().toISOString().replace(/[:.]/g, '-')}.sqlite`);
+  db.exec(`VACUUM INTO '${out.replace(/'/g, "''")}'`);
+  fs.chmodSync(out, 0o600);
+  console.log('גיבוי לפני השדרוג נשמר:', out);
+}
+
+// גיבוי מלא לפני שדרוג שמוסיף עמודה לטבלה קיימת (פעם אחת)
+function snapshotBeforeCol(db, file, table, col, name) {
+  const has = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
+  if (!has || db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) return;
   const dir = path.join(path.dirname(file), 'rollback');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const out = path.join(dir, `${name}-${new Date().toISOString().replace(/[:.]/g, '-')}.sqlite`);
@@ -102,6 +115,14 @@ CREATE TABLE IF NOT EXISTS password_resets(id INTEGER PRIMARY KEY, token_hash TE
   addCol(db, 'expenses', 'charge', 'INTEGER NOT NULL DEFAULT 0');
   addCol(db, 'expenses', 'charge_txn_id', 'INTEGER');
   addCol(db, 'expenses', 'charge_inst_id', 'INTEGER');
+  // הוצאות ברמת העסקה: שעה, למי שולם, אמצעי תשלום, החלק שהלקוח נושא בו (0 = על חשבון העסק)
+  addCol(db, 'expenses', 'time', 'TEXT');
+  addCol(db, 'expenses', 'payee', 'TEXT');
+  addCol(db, 'expenses', 'method', 'TEXT');
+  addCol(db, 'expenses', 'charge_amount', 'INTEGER NOT NULL DEFAULT 0');
+  db.exec('UPDATE expenses SET charge_amount=amount WHERE charge=1 AND charge_amount=0');
+  db.exec('CREATE INDEX IF NOT EXISTS expenses_sale ON expenses(sale_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS expenses_customer ON expenses(customer_id)');
   db.exec('CREATE INDEX IF NOT EXISTS expenses_sale ON expenses(sale_id)');
   // ניהול נתונים: ארכיון, מחיקה רכה (סל מחזור), פרטי לקוח נוספים, מצב משתמש והזמנות שנמחקו, תיקוני קבלות
   for (const t of ['customers', 'products', 'suppliers']) { addCol(db, t, 'archived_at', 'INTEGER'); addCol(db, t, 'deleted_at', 'INTEGER'); }

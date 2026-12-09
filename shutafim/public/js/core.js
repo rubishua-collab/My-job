@@ -13,8 +13,11 @@ export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 // ---------- עיצוב ----------
 const nf = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 2 });
-export const ils = (ag) => raw(`<span class="num">${(ag < 0 ? '-' : '') + nf.format(Math.abs(ag || 0) / 100)}&nbsp;₪</span>`);
-export const ilsT = (ag) => '\u2066' + (ag < 0 ? '-' : '') + nf.format(Math.abs(ag || 0) / 100) + ' ₪\u2069';
+// סכום כסף: שלם — בלי אגורות; עם אגורות — תמיד שתי ספרות (5,262.50)
+const nf2 = new Intl.NumberFormat('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (ag) => { const v = Math.abs(ag || 0); return v % 100 ? nf2.format(v / 100) : nf.format(v / 100); };
+export const ils = (ag) => raw(`<span class="num">${(ag < 0 ? '-' : '') + money(ag)}&nbsp;₪</span>`);
+export const ilsT = (ag) => '\u2066' + (ag < 0 ? '-' : '') + money(ag) + ' ₪\u2069';
 export const range = (a, b) => raw(`<span class="num">${a.split('-').reverse().join('.')} – ${b.split('-').reverse().join('.')}</span>`);
 export const n = (x) => raw(`<span class="num">${nf.format(x || 0)}</span>`);
 export const dmy = (d) => (d ? d.split('-').reverse().join('.') : '');

@@ -1,5 +1,6 @@
 // טפסי הפעולות: מכירה, קבלת תשלום, השקעה, הוצאה, רכישת מלאי, העברה לקופה, תשלום לשותף, תיקונים וביטולים.
-import { api, h, raw, $, $$, sheet, toast, field, bindSubmit, partnerOptions, fileField, uploadFrom, S, ils, ilsT, dmy, todayIL, addDays, addMonths, daysBetween, toAg, pname, STATUS, get } from './core.js';
+import { api, h, raw, $, $$, sheet, toast, field, bindSubmit, partnerOptions, fileField, uploadFrom, S, ils, ilsT, dmy, todayIL, addDays, addMonths, daysBetween, toAg, pname, STATUS, get, confirmAction } from './core.js';
+import { expenseForm as expenseSheet, profitBlock, srcLabel, chargeOf, amountOf } from './expenses.js';
 
 const dateIn = (id, v = todayIL()) => raw(`<input id="${id}" type="date" value="${v}">`);
 const money = (id, v = '', ph = '0') => raw(`<input id="${id}" inputmode="decimal" value="${v}" placeholder="${ph}">`);
@@ -27,6 +28,7 @@ export async function saleForm({ customerId, onDone, preset } = {}) {
     </div>
     ${field('מאיפה נמסרה הסחורה', raw(`<select id="fl">${locOptions(locs, locOf(locs, myPid()))}</select>`))}
     <div id="lots"></div>
+    <div class="exp-box"><div class="row" style="align-items:center"><b class="grow">הוצאות לעסקה <span class="tiny muted">(לא חובה)</span></b><button type="button" class="btn sm" id="xadd">➕ הוספת הוצאה</button></div><ul class="list exp-draft" id="xl"></ul></div>
     <div class="calc" id="calc"></div>
     <h3>צורת תשלום</h3>
     <div class="seg wide" id="pm" style="margin:8px 0 12px"><button data-v="full" class="on">תשלום מלא עכשיו</button><button data-v="credit">קרדיט בתשלום אחד</button><button data-v="installments">קרדיט בתשלומים</button></div>
@@ -34,20 +36,31 @@ export async function saleForm({ customerId, onDone, preset } = {}) {
     ${field('הערה', raw('<input id="nt">'))}
     <button class="btn block" id="sv">שמירת המכירה</button>`);
   const R = s.el;
-  let mode = 'full', rows = [];
+  let mode = 'full', rows = [], xs = [];
   const net = () => (Number(v(R, 'qt')) || 0) * toAg(v(R, 'up')) - toAg(v(R, 'ds'));
   const prod = () => products.find(p => p.id === Number(v(R, 'pr')));
   const calc = () => {
     const q = Number(v(R, 'qt')) || 0, p = prod(), N = net(), cost = Math.round(q * (p?.avgCost || 0));
-    $('#calc', R).innerHTML = h`<div class="line"><span>${q} × ${ils(toAg(v(R, 'up')))}</span>${ils(q * toAg(v(R, 'up')))}</div>
-      ${toAg(v(R, 'ds')) ? h`<div class="line"><span>הנחה</span>${ils(-toAg(v(R, 'ds')))}</div>` : ''}
-      <div class="line tot"><span>מחיר העסקה</span>${ils(N)}</div>
-      <div class="line small muted"><span>עלות ממוצעת במלאי (${ils(Math.round(p?.avgCost || 0))} ליחידה)</span>${ils(cost)}</div>
-      <div class="line small"><span>רווח גולמי צפוי</span>${ils(N - cost)}</div>
+    const chg = xs.reduce((a, x) => a + chargeOf(x), 0);
+    $('#calc', R).innerHTML = h`<div class="line small muted"><span>${q} × ${ils(toAg(v(R, 'up')))}${toAg(v(R, 'ds')) ? ` − הנחה ${ilsT(toAg(v(R, 'ds')))}` : ''}</span>${ils(q * toAg(v(R, 'up')))}</div>
+      ${profitBlock({ price: N, cost, list: xs })}
+      <div class="line small muted"><span>עלות ממוצעת במלאי: ${ils(Math.round(p?.avgCost || 0))} ליחידה · פנימי, לא מוצג ללקוח</span><span></span></div>
+      ${chg ? h`<div class="line"><span>הלקוח ישלם סה״כ (כולל חיובים)</span><b>${ils(N + chg)}</b></div>` : ''}
       ${p && q > p.qty ? h`<div class="err-box">יש במלאי רק ${p.qty} יחידות</div>` : ''}`;
     if (mode === 'installments') schedSum();
     lp && lp.redraw();
   };
+  // הוצאות בטיוטה: נשמרות יחד עם המכירה, באותה פעולה
+  const drawX = () => {
+    $('#xl', R).innerHTML = xs.map((x, i) => h`<li><div class="main"><div class="row"><b class="grow">${x.category}</b><b class="num">${ils(amountOf(x))}</b></div>
+      <span class="tiny muted">${srcLabel(x)}${x.payee ? ' · שולם ל' + x.payee : ''}${chargeOf(x) ? ` · הלקוח ${ilsT(chargeOf(x))}` : ''}</span></div>
+      <div class="exp-act">${x.attachment ? h`<a class="icon-btn" href="/api/files/${x.attachment}" target="_blank" aria-label="צפייה באסמכתה">📎</a>` : ''}<button type="button" class="icon-btn" data-xi="${i}" aria-label="עריכה">✏️</button><button type="button" class="icon-btn" data-xd="${i}" aria-label="מחיקה">🗑️</button></div></li>`).join('');
+    $$('[data-xi]', R).forEach(b => b.onclick = () => { const i = Number(b.dataset.xi); expenseSheet({ draft: xs[i], onDraft: (d) => { xs[i] = d; drawX(); calc(); } }); });
+    $$('[data-xd]', R).forEach(b => b.onclick = async () => { const i = Number(b.dataset.xd);
+      const ok = await confirmAction({ title: 'מחיקת הוצאה', what: 'הוצאה', name: xs[i].category, amount: amountOf(xs[i]), needReason: false, effects: ['ההוצאה תוסר מהעסקה והרווח יתעדכן'] });
+      if (ok !== null) { xs.splice(i, 1); drawX(); calc(); } });
+  };
+  $('#xadd', R).onclick = () => expenseSheet({ onDraft: (d) => { xs.push(d); drawX(); calc(); } });
   let flTouched = false;
   const lp = lotPicker($('#lots', R), { getProduct: () => v(R, 'pr'), getLoc: () => v(R, 'fl'), getQty: () => Number(v(R, 'qt')) || 0 });
   $('#fl', R).onchange = () => { flTouched = true; lp.reload(); };
@@ -104,7 +117,8 @@ export async function saleForm({ customerId, onDone, preset } = {}) {
   if (!customerId) $('#cu', R).onchange = () => $('#newc', R).classList.toggle('hidden', !!v(R, 'cu'));
   renderMode(); calc();
   bindSubmit(R, '#sv', async (key) => {
-    const b = { productId: v(R, 'pr'), date: v(R, 'dt'), qty: v(R, 'qt'), unitPrice: v(R, 'up'), discount: v(R, 'ds'), sellerId: v(R, 'sl'), fromLoc: v(R, 'fl'), lots: lp.lots(), payMode: mode, note: v(R, 'nt') };
+    const b = { productId: v(R, 'pr'), date: v(R, 'dt'), qty: v(R, 'qt'), unitPrice: v(R, 'up'), discount: v(R, 'ds'), sellerId: v(R, 'sl'), fromLoc: v(R, 'fl'), lots: lp.lots(), payMode: mode, note: v(R, 'nt'),
+      expenses: xs.map(x => ({ ...x, date: x.date || v(R, 'dt') })) };
     if (customerId) b.customerId = customerId; else if (v(R, 'cu')) b.customerId = v(R, 'cu'); else b.newCustomer = { name: v(R, 'cn'), phone: v(R, 'cp') };
     if (mode === 'full') b.payment = { method: v(R, 'fm'), receivedBy: v(R, 'fr'), dest: v(R, 'fd') };
     if (mode === 'credit') b.dueDate = v(R, 'cdd');
@@ -154,7 +168,7 @@ export async function receiptForm({ customerId, onDone } = {}) {
       ${sales.map(sl => h`<div style="margin:6px 0"><b class="small">${dmy(sl.date)} · ${sl.units} יח׳</b>
         ${sl.directExpenses.map(e => h`<div class="tiny">${expLine(e)}</div>`)}
         <button class="btn ghost sm" data-xs="${sl.id}">＋ הוצאה לעסקה</button></div>`)}</details>`.s : '';
-    $$('[data-xs]', R).forEach(b => b.onclick = () => { const sl = cu.sales.find(x => x.id === Number(b.dataset.xs)); expenseForm({ sale: { id: sl.id, customerId: cu.id, label: `${cu.name} (${dmy(sl.date)})` }, onDone: load }); });
+    $$('[data-xs]', R).forEach(b => b.onclick = () => { const sl = cu.sales.find(x => x.id === Number(b.dataset.xs)); expenseSheet({ sale: { id: sl.id, customerId: cu.id, label: `${cu.name} (${dmy(sl.date)})` }, onDone: load }); });
   };
   $('#cu', R).onchange = load;
   $$('#am2 button', R).forEach(b => b.onclick = () => { alloc = b.dataset.v; $$('#am2 button', R).forEach(x => x.classList.toggle('on', x === b)); drawInst(); });
@@ -186,77 +200,7 @@ export function investmentForm({ onDone, edit } = {}) {
 }
 
 // ---------- הוצאה ----------
-export async function expenseForm({ onDone, edit, sale, copy } = {}) {
-  const pre = edit || copy; // שכפול: הפרטים של הוצאה קיימת כנקודת התחלה להוצאה חדשה (בתאריך של היום)
-  const types = S.meta.expenseTypes || ['שליח', 'הובלה', 'אריזה', 'אחר'];
-  const cats = [...new Set([...types, ...(S.meta.categories || [])])];
-  // שיוך: כללית / ללקוח (עסקה מסוימת או ללקוח בלבד)
-  let link = sale ? { customerId: sale.customerId || null, saleId: sale.id, label: sale.label }
-    : edit?.customer_id ? { customerId: edit.customer_id, saleId: edit.sale_id || null, label: edit.customerName } : null;
-  const orig = edit ? { customerId: edit.customer_id || null, saleId: edit.sale_id || null } : null;
-  const s = sheet(edit ? 'עריכת הוצאה' : sale ? 'הוצאה לעסקה' : copy ? 'שכפול הוצאה' : 'הוספת הוצאה', h`
-    ${sale ? h`<div class="note-box small">ההוצאה תקושר לעסקה של <b>${sale.label}</b> ותקטין את הרווח שלה. חוב הלקוח לא משתנה.</div>` : h`
-      <div class="seg wide" id="mode" style="margin-bottom:10px"><button data-v="general" class="${link ? '' : 'on'}">הוצאה כללית</button><button data-v="customer" class="${link ? 'on' : ''}">הוצאה ללקוח</button></div>
-      <div id="cuw" class="${link ? '' : 'hidden'}">
-        ${field('לקוח', raw('<input id="cq" placeholder="חיפוש לפי שם או טלפון" autocomplete="off">'))}<div id="cr"></div>
-        <div id="sw"></div>
-      </div>`}
-    ${field('סוג הוצאה', raw(`<div class="chips" id="ty">${types.map(t => `<button type="button" class="chip" data-t="${t}">${t}</button>`).join('')}</div>`))}
-    <div class="grid2">${field('סכום', money('am', pre ? pre.amount / 100 : ''))}${field('תאריך', dateIn('dt', edit?.date))}</div>
-    ${field('קטגוריה', raw(`<input id="ct" list="cats" value="${(pre?.category || '').replace(/"/g, '&quot;')}"><datalist id="cats">${cats.map(c => `<option value="${c.replace(/"/g, '&quot;')}">`).join('')}</datalist>`))}
-    ${field('תיאור', raw(`<input id="de" value="${(pre?.description || '').replace(/"/g, '&quot;')}">`))}
-    ${field('מאיזה מקור שולם', raw(`<select id="sr"><option value="cash">קופת העסק</option><option value="pocket" ${pre?.source === 'pocket' ? 'selected' : ''}>מכיסו של שותף (מגיע לו החזר)</option><option value="held" ${pre?.source === 'held' ? 'selected' : ''}>מכספי העסק שאצל שותף</option></select>`))}
-    <div id="pbw">${field('מי שילם', raw(`<select id="pb">${partnerOptions(pre?.paid_by ?? myPid()).join('')}</select>`))}</div>
-    <div class="note-box small" id="pk"></div>
-    ${edit?.charge ? h`<div class="note-box small">הלקוח חויב בהוצאה הזו.</div>` : edit ? '' : h`<label class="f row" id="chw" style="gap:8px"><input type="checkbox" id="chg"><span style="margin:0">לחייב את הלקוח בסכום (מוסיף לחוב שלו)</span></label>`}
-    ${fileField('att')}
-    ${edit ? field('סיבת העריכה', raw('<input id="rs">'), 'נדרש רק כשמשנים סכום, תאריך, קטגוריה או מקור') : ''}
-    <button class="btn block" id="sv">שמירה</button>`);
-  const R = s.el;
-  const upd = () => {
-    const src = v(R, 'sr');
-    $('#pbw', R).classList.toggle('hidden', src === 'cash');
-    $('#pk', R).textContent = src === 'pocket' ? `לאחר השמירה יופיע ש־${ilsT(toAg(v(R, 'am')))} מגיעים ל${pname(v(R, 'pb'))} כהחזר הוצאה. ההחזר עצמו לא ייספר כהוצאה נוספת.` : 'ההוצאה על חשבון העסק ומקטינה את הרווח. חוב הלקוח משתנה רק בחיוב מפורש.';
-  };
-  ['sr', 'pb', 'am'].forEach(id => $('#' + id, R).oninput = upd); upd();
-  $$('#ty [data-t]', R).forEach(b => b.onclick = () => { $('#ct', R).value = b.dataset.t; $$('#ty [data-t]', R).forEach(x => x.classList.toggle('on', x === b)); });
-  const chw = $('#chw', R); const syncCh = () => { if (chw) chw.classList.toggle('hidden', !link?.saleId); };
-  // בחירת לקוח ועסקה
-  const pickCustomer = async (cid, name) => {
-    link = { customerId: cid, saleId: link?.customerId === cid ? link.saleId : null, label: name };
-    $('#cq', R).value = name; $('#cr', R).innerHTML = '';
-    const c = await get('/api/customers/' + cid);
-    $('#sw', R).innerHTML = h`${field('לאיזו עסקה', raw(`<select id="sa"><option value="">ללקוח בלבד (בלי עסקה)</option>${c.sales.slice().reverse().map(x => `<option value="${x.id}" ${link.saleId === x.id ? 'selected' : ''}>${dmy(x.date)} · ${x.units} יח׳ · ${ilsT(x.value)}</option>`).join('')}</select>`), 'הוצאה לעסקה מופיעה ב״הרווח שלנו״ של העסקה; ללקוח בלבד — ברווח הכולל מהלקוח')}`.s;
-    $('#sa', R).onchange = () => { link.saleId = Number($('#sa', R).value) || null; syncCh(); };
-    syncCh();
-  };
-  if (!sale) {
-    $$('#mode button', R).forEach(b => b.onclick = () => { $$('#mode button', R).forEach(x => x.classList.toggle('on', x === b)); $('#cuw', R).classList.toggle('hidden', b.dataset.v !== 'customer'); if (b.dataset.v === 'general') link = null; syncCh(); });
-    let t; $('#cq', R).oninput = () => { clearTimeout(t); t = setTimeout(async () => {
-      const q = $('#cq', R).value.trim(); if (q.length < 2) { $('#cr', R).innerHTML = ''; return; }
-      const list = await get('/api/customers?q=' + encodeURIComponent(q));
-      $('#cr', R).innerHTML = h`<ul class="list pick">${list.slice(0, 8).map(c => h`<li class="click" data-c="${c.id}" data-n="${c.name}"><b>${c.name}</b><span class="tiny muted num">${c.phone || ''}</span></li>`)}</ul>`.s;
-      $$('[data-c]', R).forEach(li => li.onclick = () => pickCustomer(Number(li.dataset.c), li.dataset.n));
-    }, 200); };
-    if (link?.customerId) pickCustomer(link.customerId, link.label || '');
-  }
-  syncCh();
-  bindSubmit(R, '#sv', async (key) => {
-    const attachment = await uploadFrom(R, 'att');
-    const L = link || { customerId: null, saleId: null };
-    const b = { amount: v(R, 'am'), date: v(R, 'dt'), category: v(R, 'ct'), description: v(R, 'de'), source: v(R, 'sr'), paidBy: v(R, 'sr') === 'cash' ? (pre?.paid_by ?? myPid()) : v(R, 'pb'), reason: v(R, 'rs'), version: edit?.version,
-      saleId: L.saleId || null, customerId: L.customerId || null, chargeCustomer: !!$('#chg', R)?.checked && !!L.saleId };
-    if (attachment) b.attachment = attachment;
-    if (edit) {
-      // שינוי שיוך בלבד: לא נוגע בסכום, במקור או בקופה
-      const relink = (orig.customerId || null) !== (b.customerId || null) || (orig.saleId || null) !== (b.saleId || null);
-      const money = toAg(b.amount) !== edit.amount || b.date !== edit.date || b.category !== edit.category || (b.description || '') !== (edit.description || '') || b.source !== edit.source || (b.source !== 'cash' && Number(b.paidBy) !== edit.paid_by) || !!attachment;
-      if (relink) await api('POST', `/api/expenses/${edit.id}/link`, { customerId: b.customerId, saleId: b.saleId }, { idem: key + '-l' });
-      if (money) await api('POST', `/api/expenses/${edit.id}/edit`, b, { idem: key });
-    } else await api('POST', '/api/expenses', b, { idem: key });
-    s.close(true); toast('ההוצאה נשמרה'); onDone && onDone();
-  });
-}
+export { expenseSheet as expenseForm };
 
 // ---------- בחירת ספק: חיפוש לפי שם או טלפון, הוספה מהירה מתוך הטופס ----------
 export function supplierPicker(R, el, { initial = null, onPick } = {}) {

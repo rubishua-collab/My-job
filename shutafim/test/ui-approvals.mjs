@@ -106,7 +106,7 @@ await B.shot('customer-pending');
 // הוצאת שליח לעסקה מתוך הכרטיס
 await B.page.click('[data-xe]');
 await B.page.waitForSelector('#ty');
-await B.page.click('#ty [data-t="שליח"]');
+await B.page.click('#ty [data-t="משלוח / שליח"]');
 await B.page.fill('#am', '75');
 await B.shot('expense-for-sale');
 await B.page.click('#sv');
@@ -143,7 +143,7 @@ await R.page.goto(base + '/#/customer/' + maor);
 await R.page.waitForSelector('text=הרווח שלנו');
 const card = (await R.page.textContent('main')).replace(/[\u2066-\u2069]/g, '');
 ok(/חשבון הלקוח/.test(card) && /נשאר לגבות/.test(card) && /8,000/.test(card), 'בלוק ״חשבון הלקוח״: נשאר לגבות 8,000');
-ok(/10,700/.test(card) && /5,300/.test(card) && /שליח · 75 ₪ · שולם מקופת העסק/.test(card) && /רווח לאחר הוצאות ישירות/.test(card) && /5,225/.test(card), 'בלוק ״הרווח שלנו״: 10,700 / 5,300 / שליח 75 / 5,225');
+ok(/10,700/.test(card) && /5,300/.test(card) && /משלוח \/ שליח/.test(card) && /רווח לאחר הוצאות/.test(card) && /5,225/.test(card), 'בלוק ״הרווח שלנו״: 10,700 / 5,300 / משלוח 75 / 5,225');
 ok(/סה״כ רווח מהלקוח לאחר הוצאות/.test(card), 'כרטיס לקוח: סה״כ רווח מהלקוח לאחר הוצאות');
 ok((await R.page.$$('text=הצג קבלה')).length === 2, 'שתי קבלות עם ״הצג קבלה״');
 await R.shot('customer-card');

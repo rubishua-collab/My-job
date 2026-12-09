@@ -120,7 +120,7 @@ const custId = Number(page.url().split('/').pop());
 // הוצאה דרך הטופס
 await page.goto(base + '/#/home'); await page.waitForSelector('[data-q="expense"]');
 await page.click('[data-q="expense"]'); await page.waitForSelector('#am');
-await page.fill('#am', '100'); await page.fill('#ct', 'שילוח'); await page.fill('#de', 'משלוח ללקוח');
+await page.fill('#am', '100'); await page.fill('#ct', 'שילוח'); await page.click('details.more summary'); await page.fill('#de', 'משלוח ללקוח');
 await shot('expense-form');
 await page.click('#sv'); await page.waitForTimeout(500);
 await page.goto(base + '/#/home'); await page.waitForSelector('[data-drill="distributable"]');

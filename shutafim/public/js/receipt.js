@@ -25,7 +25,7 @@ export function receiptHtml(d) {
       <div class="rc-after"><span>${multi ? 'יתרת חוב כוללת אחרי התשלום' : 'יתרת חוב אחרי התשלום'}</span>${ils(d.customerAfter)}</div>
     </div>
     ${d.lines.length ? h`<table class="t rc-lines"><thead><tr><th>עסקה</th>${multi ? h`<th>לפני</th>` : ''}<th>שולם</th><th>${multi ? 'יתרה בעסקה' : 'יתרה'}</th></tr></thead><tbody>
-      ${d.lines.map(l => h`<tr><td>${dmy(l.saleDate)} · ${l.product || ''} · ${l.qty} יח׳<div class="tiny muted">סכום העסקה ${ilsT(l.total)}</div></td>${multi ? h`<td>${ils(l.before)}</td>` : ''}<td>${ils(l.paid)}</td>
+      ${d.lines.map(l => h`<tr><td>${dmy(l.saleDate)} · ${l.product || ''} · ${l.qty} יח׳<div class="tiny muted">סכום העסקה ${ilsT(l.total)}</div>${(l.extras || []).length ? h`<div class="tiny muted">חיובים נוספים: ${l.extras.map(x => `${x.label} ${ilsT(x.amount)}`).join(', ')}</div>` : ''}</td>${multi ? h`<td>${ils(l.before)}</td>` : ''}<td>${ils(l.paid)}</td>
         <td>${l.fullyPaid ? h`<b class="good">שולם במלואו — יתרת העסקה 0 ₪</b>` : ils(l.after)}</td></tr>`)}</tbody></table>` : ''}
     ${d.note ? h`<p class="small">הערה: ${d.note}</p>` : ''}
     <p class="tiny muted">הופק ${dt(d.issuedAt)}${d.retro ? ` · נרשם בדיעבד ב־${dt(d.recordedAt)} על ידי ${d.recordedBy}` : ` · נרשם על ידי ${d.recordedBy}`}${d.approvedBy ? ` · אושר על ידי ${d.approvedBy}` : ''}</p>
@@ -84,6 +84,7 @@ function drawCanvas(d) {
     text('פירוט לפי עסקה', 32, { bold: true }); y += 60;
     for (const l of d.lines) {
       text(`${dmy(l.saleDate)} · ${l.product || ''} · ${l.qty} יח׳ · סכום העסקה ${money(l.total)}`, 28); y += 46;
+      if ((l.extras || []).length) { text(`חיובים נוספים: ${l.extras.map(x => `${x.label} ${money(x.amount)}`).join(', ')}`, 24); y += 40; }
       text(`${multi ? `לפני ${money(l.before)} · ` : ''}שולם ${money(l.paid)} · ${l.fullyPaid ? 'שולם במלואו — יתרת העסקה 0 ₪' : 'יתרה בעסקה ' + money(l.after)}`, 28, { color: l.fullyPaid ? '#0a7a3d' : '#333' }); y += 62;
       if (y > H - 300) break;
     }
