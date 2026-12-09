@@ -12,6 +12,7 @@ export function receiptHtml(d) {
     <div class="rc-head"><b class="rc-biz">${d.business.name}</b>${d.business.id ? h`<span class="tiny">ע.מ./ח.פ. ${d.business.id}</span>` : ''}${d.business.phone ? h`<span class="tiny num">${d.business.phone}</span>` : ''}</div>
     <h2 class="rc-title">${docTitle(d)}</h2>
     ${d.internalOnly && !d.externalNo ? h`<p class="tiny muted rc-c">מסמך פנימי לאישור התשלום — אינו קבלה לצורכי מס</p>` : ''}
+    ${d.corrects ? h`<p class="small rc-c" style="color:var(--accent)"><b>מסמך מתקן</b> — מחליף את ${d.title} מס׳ ${d.corrects}, שבוטל. סיבה: ${d.correctReason || ''}</p>` : ''}
     <div class="rc-grid">
       <span>לקוח</span><b>${d.customer.name}</b>
       <span>מועד התשלום</span><b>${when(d)}</b>
@@ -68,6 +69,7 @@ function drawCanvas(d) {
   if (d.business.id || d.business.phone) { y += 50; text([d.business.id && 'ע.מ./ח.פ. ' + d.business.id, d.business.phone].filter(Boolean).join(' · '), 30, { color: '#555' }); }
   y += 90; text(docTitle(d), 46, { bold: true });
   if (d.internalOnly && !d.externalNo) { y += 46; text('מסמך פנימי לאישור התשלום — אינו קבלה לצורכי מס', 26, { color: '#666' }); }
+  if (d.corrects) { y += 46; text(`מסמך מתקן — מחליף את מסמך מס׳ ${d.corrects} שבוטל`, 28, { bold: true, color: '#b45309' }); }
   y += 40; line(); y += 70;
   for (const [k, v] of [['לקוח', d.customer.name], ['מועד התשלום', when(d)], ['אמצעי תשלום', d.method], ['התקבל אצל', d.receivedBy]]) {
     text(k, 32, { color: '#555' }); text(v, 34, { bold: true, x: R - 330 }); y += 60;

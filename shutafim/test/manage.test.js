@@ -275,6 +275,63 @@ test('מחיקת משתמש שומרת את ההיסטוריה העסקית; ש�
   assert.equal(u.status, 'suspended');
 });
 
+test('תיקון העברה לקופה ותשלום לשותף: היתרות מתעדכנות פעם אחת והמקור נשמר מבוטל', async () => {
+  // כסף של לקוח שנשאר אצל השותף ואז הועבר לקופה
+  const s = await owner.ok('POST', '/api/sales', { newCustomer: { name: 'לקוח העברה' }, productId: prod.id, date: today, qty: 1, unitPrice: 1000, sellerId: P['שותף א׳'], payMode: 'credit', creditDays: 30 });
+  await owner.ok('POST', '/api/receipts', { customerId: s.customerId, date: today, amount: 1000, method: 'מזומן', receivedBy: P['שותף א׳'], dest: 'held' });
+  const cash0 = (await owner.ok('GET', '/api/dashboard')).closing.cash;
+  const t = await owner.ok('POST', '/api/transfers', { partnerId: P['שותף א׳'], amount: 800, date: today });
+  assert.equal((await owner.ok('GET', '/api/dashboard')).closing.cash, cash0 + ag(800));
+  await sens(owner, 'POST', `/api/transfers/${t.id}/correct`, { amount: 600, reason: 'הועברו 600 בפועל' });
+  assert.equal((await owner.ok('GET', '/api/dashboard')).closing.cash, cash0 + ag(600));
+  const trs = await owner.ok('GET', '/api/transfers');
+  assert.ok(trs.find(x => x.id === t.id).voided_at);
+  assert.equal(trs.filter(x => !x.voided_at && x.partner_id === P['שותף א׳']).reduce((a, x) => a + x.amount, 0), ag(600));
+  // תשלום לשותף (החזר השקעה) ותיקון הסכום
+  const c1 = (await owner.ok('GET', '/api/dashboard')).closing.cash;
+  const po = await owner.ok('POST', '/api/payouts', { kind: 'capital_return', partnerId: P['שותף א׳'], amount: 500, date: today, source: 'cash' });
+  assert.equal((await owner.ok('GET', '/api/dashboard')).closing.cash, c1 - ag(500));
+  await sens(owner, 'POST', `/api/payouts/${po.id}/correct`, { amount: 300, reason: 'סכום שגוי' });
+  assert.equal((await owner.ok('GET', '/api/dashboard')).closing.cash, c1 - ag(300));
+  const pays = await owner.ok('GET', '/api/payouts');
+  assert.ok(pays.find(x => x.id === po.id).voided_at);
+  assert.equal(pays.find(x => x.replaces === po.id).amount, ag(300));
+});
+
+test('מוצר וספק: מחיקה רק בלי תנועות, אחרת ארכיון; שחזור מוצר מסל המחזור', async () => {
+  const np = await owner.ok('POST', '/api/products', { name: 'מוצר זמני', plannedPrice: 10 });
+  await owner.ok('POST', `/api/products/${np.id}/delete`, { reason: 'נוצר בטעות' });
+  assert.ok(!(await owner.ok('GET', '/api/products')).some(p => p.id === np.id));
+  const it = (await owner.ok('GET', '/api/bin')).items.find(x => x.entity === 'product' && x.entityId === np.id);
+  await owner.ok('POST', '/api/bin/restore', { ids: [it.id] });
+  assert.ok((await owner.ok('GET', '/api/products')).some(p => p.id === np.id));
+  // מוצר עם תנועות — רק ארכיון
+  const used = await owner.post(`/api/products/${prod.id}/delete`, { reason: 'x' });
+  assert.equal(used.status, 409); assert.ok(used.data.archiveInstead);
+  // ספק עם רכישה — רק ארכיון; ספק חדש בלי רכישות נמחק
+  const sup = (await owner.ok('GET', '/api/suppliers'))[0];
+  assert.equal((await owner.post(`/api/suppliers/${sup.id}/delete`, { reason: 'x' })).status, 409);
+  await owner.ok('POST', `/api/suppliers/${sup.id}/archive`, { on: true, reason: 'לא עובדים איתו' });
+  assert.ok(!(await owner.ok('GET', '/api/suppliers')).some(x => x.id === sup.id));
+  assert.ok((await owner.ok('GET', '/api/suppliers?archived=1')).some(x => x.id === sup.id));
+  await owner.ok('POST', `/api/suppliers/${sup.id}/archive`, { on: false });
+  // ארכוב לא שינה את המלאי או את העלויות
+  assert.equal((await owner.ok('GET', '/api/products')).find(p => p.id === prod.id).avgCost, ag(50));
+});
+
+test('בקשה ליצירת לקוח חדש לא נקשרת ללקוח אחר שנוצר אחר כך', async () => {
+  await sens(owner, 'POST', `/api/users/${partnerUserId}/status`, { status: 'active' }).catch(() => {});
+  await codeLogin(S, partner, 'partner@example.com', 'PartnerPass99');
+  await sens(owner, 'POST', `/api/users/${partnerUserId}/secondary`, { on: true });
+  const sub = await partner.ok('POST', '/api/customers', { name: 'לקוח מבקשה' });
+  const real = await owner.ok('POST', '/api/customers', { name: 'לקוח אמיתי' });
+  const card = await owner.ok('GET', `/api/customers/${real.id}`);
+  assert.equal(card.pending.items.length, 0, 'הבקשה לא מופיעה בכרטיס של לקוח אחר');
+  const rq = await owner.ok('GET', `/api/requests/${sub.requestId}`);
+  assert.equal(rq.customerId, null);
+  await sens(owner, 'POST', `/api/users/${partnerUserId}/secondary`, { on: false });
+});
+
 test('הנתונים נשמרים אחרי הפעלה מחדש של השרת', async () => {
   const cnt = (await owner.ok('GET', '/api/customers')).length;
   const { createApp } = await import('../server/index.js?' + Date.now());

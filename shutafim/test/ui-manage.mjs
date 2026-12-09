@@ -53,7 +53,7 @@ async function newUser(device) {
     await page.waitForSelector('.sheet #oc', { state: 'detached' });
     return true;
   };
-  const go = async (hash) => { await page.goto(base + '/' + hash); await page.waitForSelector('#main > *'); await page.waitForTimeout(200); };
+  const go = async (hash) => { if (page.url() === base + '/' + hash) await page.reload(); else await page.goto(base + '/' + hash); await page.waitForSelector('#main > *'); await page.waitForTimeout(200); };
   const menu = async (rowSel, label) => {
     await page.click(`${rowSel} .kebab`);
     await page.click(`.kmenu button:has-text("${label}")`);
@@ -141,6 +141,150 @@ await D.api('POST', '/api/customers', { name: 'לקוח ה' });
 await O2.go('#/events'); assert.equal((await O2.api('GET', '/api/events?kind=request')).items.length, 1);
 await O2.shot('desktop-events-new');
 console.log('✓ מרכז ההתראות');
+
+// ---------- לקוח: עריכה מלאה מתפריט ⋮ ----------
+const sale = await O.api('POST', '/api/sales', { newCustomer: { name: 'משה כהן', phone: '052-7777777' }, productId: prod.id, date: today, qty: 5, unitPrice: 2000, sellerId: P['אבי'], payMode: 'credit', creditDays: 30 });
+const cid = sale.customerId;
+await O.go('#/customer/' + cid);
+await O.page.click('#ec');
+await O.page.fill('.sheet #ad', 'הרצל 10, חיפה');
+await O.page.selectOption('.sheet #pa', String(P['דני']));
+await O.shot('customer-edit-form');
+await O.page.click('.sheet #sv');
+await O.page.waitForSelector('text=הרצל 10, חיפה');
+await O.page.waitForSelector('text=שותף אחראי: דני');
+console.log('✓ עריכת לקוח');
+
+// ---------- תיקון תשלום: 3,000 במקום 2,000 → חוב 8,000 וקבלה מתקנת ----------
+const rc = await O.api('POST', '/api/receipts', { customerId: cid, date: today, amount: 3000, method: 'מזומן', receivedBy: P['אבי'], dest: 'cash' });
+assert.equal((await O.api('GET', `/api/customers/${cid}`)).open, ag(7000));
+const cash0 = (await O.api('GET', '/api/dashboard')).closing.cash;
+await O.go('#/customer/' + cid);
+await O.shot('customer-card-with-menu');
+const rcRow = `li:has(a[href="#/receipt/${rc.id}"])`;
+await O.menu(rcRow, 'תיקון (קבלה מתקנת)');
+await O.page.fill('.sheet #am', '2000');
+await O.page.fill('.sheet #rs', 'הוקלד 3,000 במקום 2,000');
+await O.shot('receipt-correct-form');
+await O.page.click('.sheet #sv');
+await O.reauth('avi@example.com');
+await O.page.waitForSelector('text=מתקן תשלום קודם');
+const cu1 = await O.api('GET', `/api/customers/${cid}`);
+assert.equal(cu1.open, ag(8000)); assert.equal(cu1.paid, ag(2000));
+assert.equal((await O.api('GET', '/api/dashboard')).closing.cash, cash0 - ag(1000));
+const fixed = cu1.receipts.find(r => r.replaces === rc.id);
+assert.ok(fixed, 'נוצר תשלום מתקן');
+await O.page.waitForSelector(`text=מתקן תשלום קודם`);
+await O.shot('receipt-corrected');
+await O.go('#/receipt/' + fixed.id);
+await O.shot('corrective-receipt-doc');
+console.log('✓ תיקון תשלום וחוב 8,000');
+
+// ---------- ביטול עסקה: 5 יחידות חוזרות למלאי פעם אחת ----------
+const qty0 = (await O.api('GET', '/api/products'))[0].qty;
+const prof0 = (await O.api('GET', '/api/dashboard')).profit;
+await O.go('#/customer/' + cid);
+await O.menu('.card:has([data-rt])', 'ביטול העסקה');
+await O.page.fill('.sheet #rs', 'הלקוח ביטל');
+await O.page.click('.sheet #sv');
+await O.page.waitForSelector('text=העסקה בוטלה במלואה');
+assert.equal((await O.api('GET', '/api/products'))[0].qty, qty0 + 5);
+assert.equal((await O.api('GET', `/api/customers/${cid}`)).open, 0);
+assert.equal((await O.api('GET', '/api/dashboard')).profit, prof0 - ag(10000 - 250));
+await O.shot('sale-cancelled');
+console.log('✓ ביטול עסקה, מלאי ורווח');
+
+// ---------- הוצאה: עריכה, שכפול וביטול עם עדכון הרווח ----------
+const d0 = await O.api('GET', '/api/dashboard');
+const ex = await O.api('POST', '/api/expenses', { date: today, amount: 200, category: 'שילוח', description: 'משלוח', source: 'cash' });
+await O.go('#/expenses');
+await O.page.click(`[data-ee="${ex.id}"]`);
+await O.page.fill('.sheet #am', '350');
+await O.page.fill('.sheet #rs', 'הסכום האמיתי');
+await O.page.click('.sheet #sv');
+await O.page.waitForSelector('text=350');
+assert.equal((await O.api('GET', '/api/dashboard')).profit, d0.profit - ag(350));
+await O.menu(`li:has([data-ee="${ex.id}"])`, 'ביטול ההוצאה');
+await O.shot('expense-void-confirm');
+await O.confirm('נרשם בטעות');
+await O.page.waitForSelector('text=בוטל: נרשם בטעות');
+assert.equal((await O.api('GET', '/api/dashboard')).profit, d0.profit);
+console.log('✓ הוצאה: עריכה וביטול');
+
+// ---------- ארכיון ומחיקה של לקוח, ושחזור מסל המחזור ----------
+const s2 = await O.api('POST', '/api/sales', { newCustomer: { name: 'חייב' }, productId: prod.id, date: today, qty: 1, unitPrice: 500, sellerId: P['אבי'], payMode: 'credit', creditDays: 30 });
+await O.go('#/customer/' + s2.customerId);
+await O.menu('.row', 'העברה לארכיון');
+await O.confirm('לא פעיל');
+await O.page.waitForSelector('text=ללקוח יש חוב פתוח');
+await O.shot('archive-debt-warning');
+await O.confirm();
+await O.page.waitForSelector('text=הלקוח בארכיון');
+// מחיקה של לקוח עם עסקאות → מוצעת העברה לארכיון
+await O.menu('.row', 'מחיקת לקוח');
+await O.confirm('ניסיון');
+await O.page.waitForSelector('text=אי אפשר למחוק');
+await O.page.click('#ca-no');
+const empty = await O.api('POST', '/api/customers', { name: 'לקוח כפול' });
+await O.go('#/customer/' + empty.id);
+await O.menu('.row', 'מחיקת לקוח');
+await O.shot('delete-confirm');
+await O.confirm('נפתח פעמיים');
+await O.page.waitForFunction(() => location.hash === '#/customers');
+await O.go('#/bin');
+await O.page.waitForSelector('text=לקוח כפול');
+await O.shot('recycle-bin');
+await O.menu('li:has-text("לקוח כפול")', 'שחזור');
+await O.confirm();
+await O.page.waitForSelector('text=סל המחזור ריק');
+assert.equal((await O.api('GET', `/api/customers/${empty.id}`)).name, 'לקוח כפול');
+console.log('✓ ארכיון, מחיקה ושחזור');
+
+// ---------- משתמשים: השעיה, החזרה, מחיקה; הגנה על המנהל ----------
+await O.go('#/users');
+await O.shot('users');
+const urow = 'li:has-text("דני · אדמין")';
+await O.menu(urow, 'השעיה זמנית');
+await O.confirm('חופשה');
+await O.page.waitForSelector('text=מושעה');
+assert.equal((await D.page.request.get(base + '/api/dashboard')).status(), 401);
+await O.menu(urow, 'החזרה לפעילות');
+await O.confirm();
+await O.reauth('avi@example.com');
+await O.page.waitForFunction(() => !document.body.innerText.includes('מושעה'));
+// אין תפריט מחיקה למנהל הראשי עצמו
+const ownerMenu = await O.page.$('li:has-text("אבי · ") .kebab');
+if (ownerMenu) { await ownerMenu.click(); assert.equal(await O.page.$('.kmenu button:has-text("מחיקת משתמש")'), null); await O.page.keyboard.press('Escape'); }
+console.log('✓ ניהול משתמשים');
+
+// ---------- הרשאות: צופה לא רואה פעולות עריכה, ושרת חוסם ----------
+await O.api('POST', `/api/users/${danyId}/secondary`, { on: false });
+await D.login('dani@example.com', 'DaniPass1234');
+await D.go('#/customer/' + cid);
+assert.equal(await D.page.$('#ec'), null);
+assert.equal((await D.page.request.post(base + `/api/customers/${cid}/delete`, { headers: { 'X-Req': '1', 'Content-Type': 'application/json' }, data: { reason: 'x' } })).status(), 403);
+assert.equal((await D.page.request.get(base + '/api/bin')).status(), 403);
+await D.shot('viewer-customer-card');
+console.log('✓ הרשאות צופה');
+
+// ---------- שותפים: אחוזים מתאריך תחילה ----------
+await O.go('#/partners');
+await O.page.fill(`[data-pct="${P['אבי']}"]`, '60');
+await O.page.fill(`[data-pct="${P['דני']}"]`, '40');
+await O.page.fill('#preason', 'הסכם חדש');
+await O.page.click('#spct');
+await O.reauth('avi@example.com');
+await O.page.waitForSelector('text=היסטוריית אחוזים');
+await O.shot('partners-pcts-history');
+console.log('✓ אחוזים עם תאריך תחילה');
+
+// ---------- מחשב ----------
+await O2.go('#/customer/' + cid);
+await O2.page.click('.row .kebab');
+await O2.shot('desktop-customer-menu');
+await O2.page.keyboard.press('Escape');
+await O2.go('#/bin');
+await O2.shot('desktop-bin');
 
 // ---------- סיכום ----------
 await browser.close(); server.close(); mail.close();

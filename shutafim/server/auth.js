@@ -158,7 +158,7 @@ export function registerAuth(app) {
   r.get('/api/users', (ctx) => {
     need(isOwner(ctx.user), 'רק המנהל הראשי מנהל הרשאות');
     return db.prepare('SELECT id,name,login,email,username,role,partner_id,secondary_admin,active,email_verified_at,created_at,block_kind,block_reason,last_login_at FROM users WHERE deleted_at IS NULL ORDER BY id').all().map(u => ({
-      ...u, status: u.active ? 'active' : (u.block_kind || 'suspended'), statusLabel: u.active ? 'פעיל' : u.block_kind === 'blocked' ? 'חסום' : 'מושהה', partnerName: db.prepare('SELECT name FROM partners WHERE id=?').get(u.partner_id)?.name || null, roleLabel: u.role === 'owner' ? 'מנהל ראשי' : u.secondary_admin ? 'אדמין משני בפיקוח' : 'צפייה בלבד', origin: app.accountOrigin ? app.accountOrigin(u) : null, sessions: sessionsOf(u.id, ctx) }));
+      ...u, status: u.active ? 'active' : (u.block_kind || 'suspended'), statusLabel: u.active ? 'פעיל' : u.block_kind === 'blocked' ? 'חסום' : 'מושעה', partnerName: db.prepare('SELECT name FROM partners WHERE id=?').get(u.partner_id)?.name || null, roleLabel: u.role === 'owner' ? 'מנהל ראשי' : u.secondary_admin ? 'אדמין משני בפיקוח' : 'צפייה בלבד', origin: app.accountOrigin ? app.accountOrigin(u) : null, sessions: sessionsOf(u.id, ctx) }));
   });
   // ---------- מי מחובר עכשיו ----------
   const ONLINE = 75e3, ACTIVE = 2 * 60e3;

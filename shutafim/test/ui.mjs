@@ -196,7 +196,7 @@ await page.waitForTimeout(600);
 await pp.goto(base + '/#/partners'); await pp.reload(); await pp.waitForSelector('#spct');
 await pp.fill(`[data-pct="${A}"]`, '55'); await pp.fill(`[data-pct="${B}"]`, '45'); await pp.dispatchEvent(`[data-pct="${B}"]`, 'input');
 await pp.click('#spct'); await pp.waitForTimeout(600);
-await page.goto(base + '/#/events'); await page.waitForSelector('[data-go]');
+await page.goto(base + '/#/events'); await page.waitForSelector('#ev-list .ev-row');
 await shot('events');
 // השינוי של השותף ממתין לאישור: המנהל פותח את הבקשה ורואה ערך קיים מול מוצע
 await page.goto(base + '/#/requests'); await page.waitForSelector('[data-go]');

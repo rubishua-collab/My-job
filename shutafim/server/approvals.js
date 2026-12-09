@@ -96,13 +96,16 @@ export function registerApprovals(app) {
     db.exec('BEGIN IMMEDIATE');
     try {
       const before = state(), out = []; let error = null;
+      // לקוח שנוצר רק בהרצה המדומה מקבל מזהה זמני שמתבטל. אסור לשייך אליו את הבקשה — אותו מזהה יינתן אחר כך ללקוח אחר.
+      const maxCust = db.prepare('SELECT COALESCE(MAX(id),0) m FROM customers').get().m;
       for (const it of items) {
         const sink = {};
         try { runItem(it, user, ctxBase, sink); } catch (e) { error = e.message || 'שגיאה'; out.push({ error }); break; }
         const link = sink.ev?.link || '';
         const body = typeof it.body === 'string' ? JSON.parse(it.body) : it.body;
         const cm = /#\/customer\/(\d+)/.exec(link);
-        out.push({ summary: sink.ev?.detail || '', changes: sink.ev?.changes || [], link, customerId: cm ? Number(cm[1]) : (Number(body.customerId) || null) });
+        const temp = cm && Number(cm[1]) > maxCust;
+        out.push({ summary: sink.ev?.detail || '', changes: sink.ev?.changes || [], link: temp ? '' : link, customerId: cm && !temp ? Number(cm[1]) : (Number(body.customerId) || null) });
       }
       return { items: out, impact: error ? [] : diff(before, state()), error };
     } finally { db.exec('ROLLBACK'); }

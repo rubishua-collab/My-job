@@ -160,6 +160,14 @@ export function registerReports(app) {
     return Object.fromEntries(partners().map(p => [p.id, p.profit_bp / 100]));
   }
   app.pctsAt = pctsAt;
+  // שינוי שנקבע לתאריך עתידי נכנס לתוקף מעצמו: האחוזים ״הנוכחיים״ מסונכרנים להיסטוריה בהפעלה ופעם בשעה
+  function syncPcts() {
+    if (!db.prepare('SELECT 1 FROM pct_history').get()) return;
+    const now = pctsAt(todayIL());
+    for (const p of partners()) { const bp = Math.round(Number(now[p.id] ?? p.profit_bp / 100) * 100); if (bp !== p.profit_bp) db.prepare('UPDATE partners SET profit_bp=? WHERE id=?').run(bp, p.id); }
+  }
+  try { syncPcts(); } catch (e) { console.error(e); }
+  setInterval(() => { try { syncPcts(); } catch (e) { console.error(e); } }, 3600e3).unref();
   r.get('/api/partners/pcts/history', () => db.prepare('SELECT * FROM pct_history ORDER BY from_date DESC, id DESC').all().map(h => ({ id: h.id, from: h.from_date, pcts: JSON.parse(h.pcts), reason: h.reason, by: h.created_name, at: h.created_at })));
   r.post('/api/partners/pcts', app.act({ kind: 'pcts' }, (c) => {
     const P = partners(); const map = c.body.pcts || {};

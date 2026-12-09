@@ -10,7 +10,7 @@ const srcSel = (id, extra = '') => raw(`<select id="${id}"><option value="cash">
 const v = (root, id) => $('#' + id, root)?.value;
 
 // ---------- מכירה חדשה ----------
-export async function saleForm({ customerId, onDone } = {}) {
+export async function saleForm({ customerId, onDone, preset } = {}) {
   const [customers, products, locs] = await Promise.all([get('/api/customers'), get('/api/products'), get('/api/locations')]);
   const p0 = products[0];
   const s = sheet('מכירה חדשה', h`
@@ -99,6 +99,8 @@ export async function saleForm({ customerId, onDone } = {}) {
   $$('#pm button', R).forEach(b => b.onclick = () => { mode = b.dataset.v; $$('#pm button', R).forEach(x => x.classList.toggle('on', x === b)); renderMode(); calc(); });
   ['qt', 'up', 'ds', 'pr'].forEach(id => $('#' + id, R).oninput = calc);
   $('#pr', R).onchange = () => { const p = prod(); if (p) $('#up', R).value = p.plannedPrice / 100; calc(); lp.reload(); };
+  // שכפול: פרטי העסקה הקודמת כנקודת התחלה (אפשר לשנות לפני השמירה)
+  if (preset) { if (preset.productId) { $('#pr', R).value = preset.productId; $('#pr', R).onchange(); } if (preset.qty) $('#qt', R).value = preset.qty; if (preset.unitPrice) $('#up', R).value = preset.unitPrice; calc(); lp.reload(); }
   if (!customerId) $('#cu', R).onchange = () => $('#newc', R).classList.toggle('hidden', !!v(R, 'cu'));
   renderMode(); calc();
   bindSubmit(R, '#sv', async (key) => {
@@ -184,14 +186,15 @@ export function investmentForm({ onDone, edit } = {}) {
 }
 
 // ---------- הוצאה ----------
-export async function expenseForm({ onDone, edit, sale } = {}) {
+export async function expenseForm({ onDone, edit, sale, copy } = {}) {
+  const pre = edit || copy; // שכפול: הפרטים של הוצאה קיימת כנקודת התחלה להוצאה חדשה (בתאריך של היום)
   const types = S.meta.expenseTypes || ['שליח', 'הובלה', 'אריזה', 'אחר'];
   const cats = [...new Set([...types, ...(S.meta.categories || [])])];
   // שיוך: כללית / ללקוח (עסקה מסוימת או ללקוח בלבד)
   let link = sale ? { customerId: sale.customerId || null, saleId: sale.id, label: sale.label }
     : edit?.customer_id ? { customerId: edit.customer_id, saleId: edit.sale_id || null, label: edit.customerName } : null;
   const orig = edit ? { customerId: edit.customer_id || null, saleId: edit.sale_id || null } : null;
-  const s = sheet(edit ? 'עריכת הוצאה' : sale ? 'הוצאה לעסקה' : 'הוספת הוצאה', h`
+  const s = sheet(edit ? 'עריכת הוצאה' : sale ? 'הוצאה לעסקה' : copy ? 'שכפול הוצאה' : 'הוספת הוצאה', h`
     ${sale ? h`<div class="note-box small">ההוצאה תקושר לעסקה של <b>${sale.label}</b> ותקטין את הרווח שלה. חוב הלקוח לא משתנה.</div>` : h`
       <div class="seg wide" id="mode" style="margin-bottom:10px"><button data-v="general" class="${link ? '' : 'on'}">הוצאה כללית</button><button data-v="customer" class="${link ? 'on' : ''}">הוצאה ללקוח</button></div>
       <div id="cuw" class="${link ? '' : 'hidden'}">
@@ -199,11 +202,11 @@ export async function expenseForm({ onDone, edit, sale } = {}) {
         <div id="sw"></div>
       </div>`}
     ${field('סוג הוצאה', raw(`<div class="chips" id="ty">${types.map(t => `<button type="button" class="chip" data-t="${t}">${t}</button>`).join('')}</div>`))}
-    <div class="grid2">${field('סכום', money('am', edit ? edit.amount / 100 : ''))}${field('תאריך', dateIn('dt', edit?.date))}</div>
-    ${field('קטגוריה', raw(`<input id="ct" list="cats" value="${(edit?.category || '').replace(/"/g, '&quot;')}"><datalist id="cats">${cats.map(c => `<option value="${c.replace(/"/g, '&quot;')}">`).join('')}</datalist>`))}
-    ${field('תיאור', raw(`<input id="de" value="${(edit?.description || '').replace(/"/g, '&quot;')}">`))}
-    ${field('מאיזה מקור שולם', raw(`<select id="sr"><option value="cash">קופת העסק</option><option value="pocket" ${edit?.source === 'pocket' ? 'selected' : ''}>מכיסו של שותף (מגיע לו החזר)</option><option value="held" ${edit?.source === 'held' ? 'selected' : ''}>מכספי העסק שאצל שותף</option></select>`))}
-    <div id="pbw">${field('מי שילם', raw(`<select id="pb">${partnerOptions(edit?.paid_by ?? myPid()).join('')}</select>`))}</div>
+    <div class="grid2">${field('סכום', money('am', pre ? pre.amount / 100 : ''))}${field('תאריך', dateIn('dt', edit?.date))}</div>
+    ${field('קטגוריה', raw(`<input id="ct" list="cats" value="${(pre?.category || '').replace(/"/g, '&quot;')}"><datalist id="cats">${cats.map(c => `<option value="${c.replace(/"/g, '&quot;')}">`).join('')}</datalist>`))}
+    ${field('תיאור', raw(`<input id="de" value="${(pre?.description || '').replace(/"/g, '&quot;')}">`))}
+    ${field('מאיזה מקור שולם', raw(`<select id="sr"><option value="cash">קופת העסק</option><option value="pocket" ${pre?.source === 'pocket' ? 'selected' : ''}>מכיסו של שותף (מגיע לו החזר)</option><option value="held" ${pre?.source === 'held' ? 'selected' : ''}>מכספי העסק שאצל שותף</option></select>`))}
+    <div id="pbw">${field('מי שילם', raw(`<select id="pb">${partnerOptions(pre?.paid_by ?? myPid()).join('')}</select>`))}</div>
     <div class="note-box small" id="pk"></div>
     ${edit?.charge ? h`<div class="note-box small">הלקוח חויב בהוצאה הזו.</div>` : edit ? '' : h`<label class="f row" id="chw" style="gap:8px"><input type="checkbox" id="chg"><span style="margin:0">לחייב את הלקוח בסכום (מוסיף לחוב שלו)</span></label>`}
     ${fileField('att')}
@@ -241,7 +244,7 @@ export async function expenseForm({ onDone, edit, sale } = {}) {
   bindSubmit(R, '#sv', async (key) => {
     const attachment = await uploadFrom(R, 'att');
     const L = link || { customerId: null, saleId: null };
-    const b = { amount: v(R, 'am'), date: v(R, 'dt'), category: v(R, 'ct'), description: v(R, 'de'), source: v(R, 'sr'), paidBy: v(R, 'sr') === 'cash' ? (edit?.paid_by ?? myPid()) : v(R, 'pb'), reason: v(R, 'rs'), version: edit?.version,
+    const b = { amount: v(R, 'am'), date: v(R, 'dt'), category: v(R, 'ct'), description: v(R, 'de'), source: v(R, 'sr'), paidBy: v(R, 'sr') === 'cash' ? (pre?.paid_by ?? myPid()) : v(R, 'pb'), reason: v(R, 'rs'), version: edit?.version,
       saleId: L.saleId || null, customerId: L.customerId || null, chargeCustomer: !!$('#chg', R)?.checked && !!L.saleId };
     if (attachment) b.attachment = attachment;
     if (edit) {
@@ -606,7 +609,4 @@ export async function returnForm(sale, onDone) {
     await api('POST', `/api/sales/${sale.id}/return`, { qty: v(s.el, 'qt'), date: v(s.el, 'dt'), toLoc: v(s.el, 'tl'), lots, refundSource: v(s.el, 'sr'), reason: v(s.el, 'rs') }, { idem: key }); s.close(true); toast('ההחזרה נרשמה'); onDone();
   });
 }
-export function customerForm(cu, onDone) {
-  const s = sheet(cu ? 'עריכת לקוח' : 'לקוח חדש', h`${field('שם', raw(`<input id="nm" value="${(cu?.name || '').replace(/"/g, '&quot;')}">`))}${field('טלפון', raw(`<input id="ph" type="tel" value="${(cu?.phone || '').replace(/"/g, '&quot;')}">`))}${field('הערה', raw(`<input id="nt" value="${(cu?.note || '').replace(/"/g, '&quot;')}">`))}<button class="btn block" id="sv">שמירה</button>`);
-  bindSubmit(s.el, '#sv', async (key) => { const out = await api('POST', cu ? `/api/customers/${cu.id}` : '/api/customers', { name: v(s.el, 'nm'), phone: v(s.el, 'ph'), note: v(s.el, 'nt') }, { idem: key }); s.close(true); toast('נשמר'); onDone(out); });
-}
+export { customerForm } from './records.js'; // הטופס המלא (כתובת, שותף אחראי, בדיקת התנגשות)

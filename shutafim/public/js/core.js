@@ -245,7 +245,7 @@ document.addEventListener('click', (e) => {
   const items = KEBABS.get(b.dataset.kebab) || [];
   const m = document.createElement('div'); m.className = 'kmenu'; m.setAttribute('role', 'menu'); m.dataset.for = b.dataset.kebab;
   m.innerHTML = items.map((x, i) => `<button type="button" role="menuitem" data-i="${i}" class="${x.danger ? 'danger' : x.good ? 'good' : ''}"><span>${esc(x.icon || '')}</span>${esc(x.label)}</button>`).join('');
-  document.body.appendChild(m);
+  document.body.appendChild(m); menuY = window.scrollY;
   const r = b.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
   const left = Math.max(8, Math.min(window.innerWidth - mw - 8, r.right - mw));
   const top = r.bottom + mh + 8 > window.innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4;
@@ -254,7 +254,8 @@ document.addEventListener('click', (e) => {
   m.querySelector('button')?.focus({ preventScroll: true });
 }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
-window.addEventListener('scroll', () => closeMenus(), { passive: true });
+let menuY = 0; // נסגר רק בגלילה של ממש, לא בתזוזה קטנה בזמן הנגיעה
+window.addEventListener('scroll', () => { if ($('.kmenu') && Math.abs(window.scrollY - menuY) > 60) closeMenus(); }, { passive: true });
 
 // חלון אישור מחיקה / ביטול: מה נמחק, סכום, מה יושפע, האם אפשר לשחזר, וסיבה.
 // מחזיר את הסיבה ('' כשאין צורך בסיבה), או null אם בוטל.
@@ -262,10 +263,7 @@ export function confirmAction({ title = 'אישור מחיקה', what, name, amo
   return new Promise((resolve) => {
     let done = false;
     const s = sheet(title, h`
-      <div class="${danger ? 'err-box' : 'note-box'}" style="margin-bottom:10px">
-        ${what ? h`<div><b>${what}</b>${name ? h`: ${name}` : ''}</div>` : ''}
-        ${amount !== undefined && amount !== null ? h`<div>סכום: ${ils(amount)}</div>` : ''}
-      </div>
+      <div class="${danger ? 'err-box' : 'note-box'}" style="margin-bottom:10px;white-space:normal">${what ? h`<div><b>${what}</b>${name ? h`: ${name}` : ''}</div>` : ''}${amount !== undefined && amount !== null ? h`<div>סכום: ${ils(amount)}</div>` : ''}</div>
       ${effects.length ? h`<p class="small"><b>מה יקרה:</b></p><ul class="small bullets">${effects.map(x => h`<li>${x}</li>`)}</ul>` : ''}
       ${restorable === true ? h`<p class="small">♻️ אפשר לשחזר מסל המחזור (תחת ״עוד״).</p>` : restorable === false ? h`<p class="small">הרשומה המקורית נשמרת בהיסטוריה ומסומנת כמבוטלת. אי אפשר להחזיר אותה — אפשר לרשום מחדש.</p>` : ''}
       ${note ? h`<p class="small muted">${note}</p>` : ''}
@@ -300,7 +298,7 @@ export async function historySheet(entity, id, title = 'היסטוריית שי�
   try {
     const rows = await get(`/api/history/${entity}/${id}`);
     s.el.innerHTML = rows.length ? h`<ul class="list">${rows.map(r => h`<li><div class="main"><b>${r.action}</b>
-      <span class="tiny muted">${dt(r.at)} · ${r.user_name || ''}${r.approved_name ? h` · אושר ע״י ${r.approved_name}` : ''}</span>
+      <span class="tiny muted">${dt(r.at)} · ${r.by || ''}${r.approvedBy ? h` · אושר ע״י ${r.approvedBy}` : ''}</span>
       ${diffLines(r.before, r.after)}</div></li>`)}</ul>`.s : h`<p class="muted">אין שינויים מתועדים לרשומה הזו.</p>`.s;
   } catch (e) { s.el.innerHTML = h`<div class="err-box">${e.message}</div>`.s; }
 }
