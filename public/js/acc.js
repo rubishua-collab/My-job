@@ -3,6 +3,8 @@ import { groupSettle, allSettle, settleCss } from './settle.js';
 import { get, save, uid } from './api.js';
 import { $, $$, esc, fmt, money, dmy, weekday, todayISO, when, toast, openSheet, viewState } from './ui.js';
 import { App, onLive } from './app.js';
+import { mnFor } from './mnotes-lib.js';
+import { mnBlockHTML, mnAddBtnHTML, mnOpen, mnLoad, mnConfirmDelete } from './mnotes-ui.js';
 import { calcPLine, ssOk } from './calc.js';
 import { calcMorning, calcCollectors, calcSplit, workGroups, calcWork, wExpList, normName, num, r2, sum, collKey, cleanColl, normStatus, normTime, CHANGE, NOC_SP } from './calc.js';
 import { normPhone, phoneProblem, fmtPhone } from './phone.js';
@@ -92,6 +94,9 @@ export async function renderAccount(view, [id], q) {
   const st = viewState.get('acc:' + id);
   const ctx = { a, id, view, q, sel: new Set(st.sel || []), filter: st.filter || '', coll: q.get('c') || st.coll || '', /* ?c= — נפתח מסונן לגובה (מ״ניהול גבייה יומית״) */ nav: my, today: q.get('today') === '1', xcolls: st.xcolls || [] };
   if (q.get('edit') === '1' && App.can.finance) return renderEditor(ctx);
+  // ״הערות מנהל״ של התאריך (מנהל בלבד — השרת בודק): מוצגות בשורות ומתעדכנות מיד כשנשמרת / נמחקת / נקראת הערה
+  ctx.mn = []; MN_CTX = ctx;
+  if (a.kind === 'work' && App.can.finance) { try { ctx.mn = await mnLoad(a.date); } catch { ctx.mn = []; } if (App.nav !== my) return; }
   draw(ctx);
   const hl = q.get('hl'); if (hl) { const el = view.querySelector(`[data-key="${CSS.escape(hl)}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.style.outline = '3px solid var(--gold)'; } }
   // חזרה למסך (פתיחה מחדש / אחרי מזעור / אחרי ניתוק): טוענים מהשרת את הנתונים העדכניים — הכרטיסים ״צפוי״, ״נגבה״ ו״נשאר״ מתעדכנים
@@ -105,6 +110,7 @@ export async function renderAccount(view, [id], q) {
   };
   document.addEventListener('visibilitychange', catchUp); window.addEventListener('live-state', catchUp); window.addEventListener('online', catchUp);
   return onLive(async (e) => {
+    if (e.col === 'mnotes') { if (ctx.a.kind === 'work' && App.can.finance && ctx.nav === App.nav) mnRefresh(ctx); return; }
     if (e.col === 'day' && ctx.today && e.date !== ctx.a.date) { location.hash = '#/work-today'; return; } // חצות — היום החדש
     if (e.col !== 'accounts' || e.id !== id || !(e.version > ctx.a._version)) return; // גרסה שכבר מוצגת (או ישנה ממנה) — אין מה לרענן
     if (markBusy(ctx)) { ctx.liveLater = true; return; } // סימון ״נאסף״ באמצע שמירה — מרעננים אחרי שהוא מסתיים, לא באמצע
@@ -528,12 +534,13 @@ export function workRow(ctx, e, gname) {
     ${dgLine(ctx, e)}
     ${ctx.part && ctx.part.key === e._k ? partPanel(ctx, e) : ''}
     <div class="m">${courier}${e.p ? `<a href="tel:${esc(e.p)}">${esc(fmtPhone(e.p))}</a>` : '<span class="neg">אין טלפון</span>'}${e.pmt ? `<span>${esc(e.pmt)}</span>` : ''}${e.mk ? `<span>סומן ע״י ${esc(e.mk.u)} ${when(e.mk.at)}</span>` : ''}</div>
+    ${mnBlockHTML(mnFor(ctx.mn, e, ctx.a.date), { mode: App.can.finance ? 'mgr' : 'view', c: e.c, rk: e._k })}
     <div class="st no-print"${busy ? ' aria-busy="true"' : ''}>${['נאסף', 'לא נאסף', 'לעבור', 'לא ענו'].map(x => `<button data-s="${x}" aria-pressed="${s === x}" data-mark="${esc(e._k)}|${s === x ? '' : x}"${busy ? ' disabled' : ''}>${x}</button>`).join('')}</div>
     ${busy ? `<div class="mkst no-print" role="status">⏳ שומר ${mk.s ? '״' + esc(mk.s) + '״' : 'ביטול סימון'}…</div>` : ''}
     ${mk && mk.st === 'err' ? `<div class="mkerr note err no-print" role="alert"><b>${mk.s ? '״' + esc(mk.s) + '״' : 'ביטול הסימון'} לא נשמר.</b> ${esc(mk.msg)}<div class="row" style="margin-top:6px"><button class="btn sm" data-mkretry="${esc(e._k)}">נסה שוב</button><button class="btn ghost sm" data-mkx="${esc(e._k)}">סגור</button></div></div>` : ''}
     ${ctx.edit && ctx.edit.key === e._k ? inlineEditor(ctx, e) : ''}
     ${!App.can.finance && s !== 'נאסף' ? `<div class="delent no-print">${s !== 'נאסף' ? `<button type="button" class="btn ghost sm partbtn" data-part="${esc(e._k)}" aria-expanded="${!!(ctx.part && ctx.part.key === e._k)}" aria-label="פיצול / תשלום חלקי — ${esc(e.n)}">פיצול / תשלום חלקי</button>` : ''}</div>` : ''}
-    ${App.can.finance ? `<div class="delent no-print">${s !== 'נאסף' ? `<button type="button" class="btn ghost sm partbtn" data-part="${esc(e._k)}" aria-expanded="${!!(ctx.part && ctx.part.key === e._k)}" aria-label="פיצול / תשלום חלקי — ${esc(e.n)}">פיצול / תשלום חלקי</button>` : ''}<button class="btn sm ghost" data-rhist="${esc(e._k)}" aria-label="היסטוריית שינויים של ${esc(e.n)}">היסטוריית שינויים</button><button class="btn sm ghost" data-edrow="${esc(e._k)}" aria-label="ערוך גבייה של ${esc(e.n)}"${ctx.edit && ctx.edit.key === e._k && ctx.edit.fields.length > 1 ? ' aria-expanded="true"' : ''}>✎ ערוך גבייה</button><button class="btn sm${collKey(cleanColl(e.c)) ? ' ghost' : ''}" data-assign="${esc(e._k)}" aria-label="${collKey(cleanColl(e.c)) ? 'העבר לגובה אחר' : 'שייך לגובה'}: ${esc(e.n)}">${collKey(cleanColl(e.c)) ? '⇄ העבר לגובה אחר' : '👤 שייך לגובה'}</button>${efGot(e) > 0 ? `<button class="btn danger sm" type="button" disabled aria-disabled="true" title="נגבו ${fmt(efGot(e))} ₪ — אי אפשר למחוק מהגבייה של היום" aria-label="מחיקה מהגבייה של היום חסומה — נגבו ${fmt(efGot(e))} ₪">🗑 מחק מהגבייה של היום</button>` : `<button class="btn danger sm" data-delent="${esc(e._k)}" aria-label="מחק מהגבייה של היום — ${esc(e.n)}">🗑 מחק מהגבייה של היום</button>`}</div>` : ''}</div>`;
+    ${App.can.finance ? `<div class="delent no-print">${mnAddBtnHTML(e._k, 'btn sm ghost')}${s !== 'נאסף' ? `<button type="button" class="btn ghost sm partbtn" data-part="${esc(e._k)}" aria-expanded="${!!(ctx.part && ctx.part.key === e._k)}" aria-label="פיצול / תשלום חלקי — ${esc(e.n)}">פיצול / תשלום חלקי</button>` : ''}<button class="btn sm ghost" data-rhist="${esc(e._k)}" aria-label="היסטוריית שינויים של ${esc(e.n)}">היסטוריית שינויים</button><button class="btn sm ghost" data-edrow="${esc(e._k)}" aria-label="ערוך גבייה של ${esc(e.n)}"${ctx.edit && ctx.edit.key === e._k && ctx.edit.fields.length > 1 ? ' aria-expanded="true"' : ''}>✎ ערוך גבייה</button><button class="btn sm${collKey(cleanColl(e.c)) ? ' ghost' : ''}" data-assign="${esc(e._k)}" aria-label="${collKey(cleanColl(e.c)) ? 'העבר לגובה אחר' : 'שייך לגובה'}: ${esc(e.n)}">${collKey(cleanColl(e.c)) ? '⇄ העבר לגובה אחר' : '👤 שייך לגובה'}</button>${efGot(e) > 0 ? `<button class="btn danger sm" type="button" disabled aria-disabled="true" title="נגבו ${fmt(efGot(e))} ₪ — אי אפשר למחוק מהגבייה של היום" aria-label="מחיקה מהגבייה של היום חסומה — נגבו ${fmt(efGot(e))} ₪">🗑 מחק מהגבייה של היום</button>` : `<button class="btn danger sm" data-delent="${esc(e._k)}" aria-label="מחק מהגבייה של היום — ${esc(e.n)}">🗑 מחק מהגבייה של היום</button>`}</div>` : ''}</div>`;
 }
 // ״מחק גבייה״: מוחק רק את השורה שנבחרה (לפי המזהה שלה), בשרת. השורה יורדת מהמסך רק אחרי שהמחיקה נשמרה.
 function delEntrySheet(ctx, key) {
@@ -678,6 +685,17 @@ function addClientSheet(ctx) {
   };
   setTimeout(() => { const i = $(ctx.coll ? '#ac-q' : '#ac-c', s.el); if (i) i.focus(); }, 50);
 }
+// ״הערות מנהל״ (מסך איסוף יום של המנהל): הוספה / עריכה / מחיקה מהשורה. אחרי שמירה — אותו מקום במסך (בלי קפיצה לראש הדף)
+let MN_CTX = null;
+async function mnRefresh(ctx) { try { const L = await mnLoad(ctx.a.date); if (ctx.nav !== App.nav) return; ctx.mn = L; } catch { return; } if (document.querySelector('#sheet:not([hidden])') || document.querySelector('.mn-bg')) return; redraw(ctx); }
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest && ev.target.closest('[data-mnadd],[data-mnedit],[data-mndel]'); const ctx = MN_CTX; if (!t || !ctx || !ctx.view.contains(t)) return;
+  ev.preventDefault(); ev.stopPropagation();
+  const row = (k) => (ctx.a.entries || []).find(x => x && x._k === k);
+  if (t.dataset.mnadd) { const e = row(t.dataset.mnadd); if (e) mnOpen({ row: e, date: ctx.a.date, work: ctx.id, onDone: () => mnRefresh(ctx) }); return; }
+  if (t.dataset.mnedit) { const n = (ctx.mn || []).find(x => x.id === t.dataset.mnedit); if (n) mnOpen({ note: n, row: row(t.dataset.mnrk), date: ctx.a.date, onDone: () => mnRefresh(ctx) }); return; }
+  if (t.dataset.mndel) { const n = (ctx.mn || []).find(x => x.id === t.dataset.mndel); if (n) mnConfirmDelete(n, () => mnRefresh(ctx)); }
+}, true);
 function redraw(ctx) {
   const A = anchorCapture(ctx); draw(ctx); anchorApply(ctx, A);
   HOLD = A ? { ctx, A, until: Date.now() + 4000, n: 0 } : null;

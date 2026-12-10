@@ -4,6 +4,8 @@
 import { normTime, timeMin, r2, num, normStatus, cleanColl, collKey } from './calc.js';
 import { settleHTML, settleSumHTML, settleCss } from './settle.js';
 import { dayCalc, dayOf } from './day-calc.js';
+import { mnFor } from './mnotes-lib.js';
+import { mnBlockHTML, mnAddBtnHTML, mnOpen, mnLoad, mnAck, mnConfirmDelete } from './mnotes-ui.js';
 
 // קישור ליום מסוים (#token — מה-PDF / הוואטסאפ) או קישור קבוע ״הגבייה שלי״ (?k=token — הסמל במסך הבית, נפתח תמיד להיום)
 const QS = new URLSearchParams(location.search);
@@ -44,7 +46,7 @@ if (ALL) { const m = document.querySelector('meta[name="apple-mobile-web-app-tit
 const tok = ALL ? '' : (QS.get('k') || decodeURIComponent((location.hash || '').slice(1)));
 const QK = 'clq:' + (ALL ? 'all:' + ALL : tok);
 const NOC = 'ללא גובה';
-const S = { add: null, colls: [], sq: '', ssel: null, listening: false, rec: null, smsg: '', perm: false, home: QS.get('add') === '1', c: '', date: '', es: [], x: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '', xf: false, xd: { a: '', n: '' }, xerr: '', xmsg: '', pend: new Map(), xpend: new Map(), xe: null, xr: null, mev: [], bell: false, np: { msg: '' } };
+const S = { mn: [], add: null, colls: [], sq: '', ssel: null, listening: false, rec: null, smsg: '', perm: false, home: QS.get('add') === '1', c: '', date: '', es: [], x: [], order: new Map(), q: [], busy: false, edit: null, hist: null, err: '', state: '', xf: false, xd: { a: '', n: '' }, xerr: '', xmsg: '', pend: new Map(), xpend: new Map(), xe: null, xr: null, mev: [], bell: false, np: { msg: '' } };
 const hhNow = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -120,6 +122,9 @@ function spSecHTML(list, byColl) {
 const gotOf = (e) => e.s === GOT ? (e.ga != null ? num(e.ga) : num(e.a)) : 0;
 const LOCK = 'המשרד כבר בדק את הגבייה הזו — אי אפשר לבטל אותה או להקטין את הסכום מכאן. לשינוי: ״החשבון בינינו״ ← ״בקש תיקון״, או פנה למשרד.';
 const locked = (e) => !ALL && e && e.chk && e.s === GOT; // ״בדקתי״ של המשרד על הגבייה — ביטול / הקטנה רק בבקשת תיקון (הגדלה מותרת)
+// ״הערות מנהל״: במנהל — מהרשימה שנטענה לתאריך (עריכה / מחיקה / מצב קריאה); אצל הגובה — מה שהשרת צירף לשורות שלו בלבד
+const mnRow = (e) => ALL ? mnBlockHTML(mnFor(S.mn, e, S.date), { mode: S.mgr ? 'mgr' : 'view', c: e.c, rk: e._k }) : mnBlockHTML(e.mn || [], { mode: S.ro ? 'view' : 'coll' });
+async function mnReload() { if (!ALL || !S.date) return; try { S.mn = await mnLoad(S.date); } catch { /* בלי הרשאה / בלי קליטה — נשארים עם מה שמוצג */ } render(); }
 function rowHTML(e) {
   const lk = locked(e);
   const got = e.s === GOT, part = got && e.ga != null && num(e.ga) < num(e.a), over = got && e.ga != null && num(e.ga) > num(e.a), ed = S.edit && S.edit.key === e._k ? S.edit : null, H = S.hist && S.hist.key === e._k ? S.hist : null;
@@ -147,11 +152,12 @@ function rowHTML(e) {
     ${over ? `<div class="cp-pl cp-over">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | שולם מעבר למתוכנן ${fmt(r2(num(e.ga) - num(e.a)))} ₪</div>` : ''}
     ${lk ? `<div class="cp-pl cp-chk" role="status">✓ נבדק במשרד — לביטול או להקטנת הסכום: ״החשבון בינינו״ ← ״בקש תיקון״</div>` : ''}
     ${e.cn ? `<div class="cp-cn" data-cn="${esc(e._k)}">📝 הערה מהמנהל: ${esc(e.cn)}</div>` : ''}
+    ${mnRow(e)}
     ${e.dreq ? `<div class="cp-pl cp-req" role="status">ממתין לאישור מחיקה — השורה נשארת ברשימה עד החלטת המנהל</div>` : ''}
     ${!e.dreq && e.drej ? `<div class="cp-pl cp-rej" role="status">בקשת המחיקה נדחתה — השורה נשארת פעילה</div>` : ''}
     ${e.areq && !ALL ? `<div class="cp-pl cp-req">בקשה לשינוי סכום ל-${fmt(e.areq.a)} ₪ ממתינה לאישור המשרד</div>` : ''}
     ${ALL ? pendHTML(e) : ''}
-    <div class="cp-acts"><button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eo="${esc(e._k)}">נגבה יותר</button><button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button>${ALL ? `<button type="button" class="btn ghost sm" data-efull="${esc(e._k)}">ערוך גבייה</button>${S.mgr && openOf(e) > 0 ? `<button type="button" class="btn ghost sm" data-emv="${esc(e._k)}">העבר לגובה אחר</button>` : ''}${gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר למחוק מהיום">מחק מהגבייה של היום</button>` : `<button type="button" class="btn ghost sm cp-delb" data-edd="${esc(e._k)}">מחק מהגבייה של היום</button>`}` : gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר לבקש מחיקה">בקש מחיקה מהיום</button>` : e.dreq ? '' : `<button type="button" class="btn ghost sm cp-delb" data-ed="${esc(e._k)}">בקש מחיקה מהיום</button>`}</div>
+    <div class="cp-acts"><button type="button" class="btn ghost sm" data-ep="${esc(e._k)}">נגבה חלקית</button><button type="button" class="btn ghost sm" data-eo="${esc(e._k)}">נגבה יותר</button><button type="button" class="btn ghost sm" data-eh="${esc(e._k)}" aria-expanded="${!!H}">היסטוריה</button>${ALL && S.mgr ? mnAddBtnHTML(e._k) : ''}${ALL ? `<button type="button" class="btn ghost sm" data-efull="${esc(e._k)}">ערוך גבייה</button>${S.mgr && openOf(e) > 0 ? `<button type="button" class="btn ghost sm" data-emv="${esc(e._k)}">העבר לגובה אחר</button>` : ''}${gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר למחוק מהיום">מחק מהגבייה של היום</button>` : `<button type="button" class="btn ghost sm cp-delb" data-edd="${esc(e._k)}">מחק מהגבייה של היום</button>`}` : gotOf(e) > 0 ? `<button type="button" class="btn ghost sm" disabled aria-disabled="true" title="נגבו ${fmt(gotOf(e))} ₪ — אי אפשר לבקש מחיקה">בקש מחיקה מהיום</button>` : e.dreq ? '' : `<button type="button" class="btn ghost sm cp-delb" data-ed="${esc(e._k)}">בקש מחיקה מהיום</button>`}</div>
     ${form}${ed && ed.err ? `<div class="cp-err">${esc(ed.err)}</div>` : ''}
     ${H ? `<div class="cp-hist">${H.items ? (H.items.length ? H.items.map(h => `<div><span class="num">${esc(h.hh)}</span> · ${esc(h.text)}${h.status === 'pending' ? ' <b>(ממתין לאישור)</b>' : h.status === 'approved' ? ' (אושר)' : h.status === 'rejected' ? ' (נדחה)' : ''}</div>`).join('') : '<div class="small">אין עדיין שינויים בשורה הזו</div>') : '<div class="small">טוען…</div>'}</div>` : ''}
   </div>`;
@@ -321,6 +327,17 @@ async function mvOk() {
 }
 document.addEventListener('change', (ev) => { if (ev.target.id === 'cp-mv-c' && S.mv) { S.mv.c = ev.target.value; S.mv.err = ''; render(); } });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && S.mv && !S.mv.busy) { S.mv = null; render(); } });
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest && ev.target.closest('[data-mnadd],[data-mnedit],[data-mndel],[data-mnack]'); if (!t) return;
+  if (t.dataset.mnadd) { const e = ent(t.dataset.mnadd); if (e) mnOpen({ row: e, date: S.date, work: WID, onDone: mnReload }); return; }
+  if (t.dataset.mnedit) { const n = S.mn.find(x => x.id === t.dataset.mnedit); if (n) mnOpen({ note: n, row: ent(t.dataset.mnrk), date: S.date, onDone: mnReload }); return; }
+  if (t.dataset.mndel) { const n = S.mn.find(x => x.id === t.dataset.mndel); if (n) mnConfirmDelete(n, mnReload); return; }
+  if (t.dataset.mnack) { // ״קראתי והבנתי״ של הגובה — מוצג מיד, נשמר בשרת; בלי חיבור — חוזר לכפתור עם הודעה
+    const id = t.dataset.mnack, ver = +t.dataset.mnver || 1, rows = S.es.filter(x => (x.mn || []).some(n => n.id === id));
+    rows.forEach(x => x.mn.forEach(n => { if (n.id === id) n.ack = { at: Date.now() }; })); render();
+    mnAck(tok, id, ver).then(() => load(true)).catch(err => { rows.forEach(x => x.mn.forEach(n => { if (n.id === id) n.ack = null; })); render(); status('err', err.message || 'האישור לא נשמר — נסה שוב'); });
+  }
+});
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest && ev.target.closest('[data-emv]'); if (b) { mvOpen(b.dataset.emv); return; }
   if (!S.mv) return;
@@ -572,6 +589,7 @@ async function loadAll(silent) {
   if (r.status === 401 || r.status === 403) { S.state = 'err'; S.err = 'login'; return render(); }
   if (!r.ok || !a || a.kind !== 'work') { S.state = 'err'; S.err = (a && a.error) || 'רשימת האיסוף לא נמצאה'; return render(); }
   S.state = 'on'; S.c = 'איסוף כללי'; S.date = a.date;
+  try { S.mn = await mnLoad(S.date); } catch { S.mn = S.mn || []; }
   // כפתורי מנהל (״העבר לגובה אחר״) — רק למנהל מחובר; השרת בודק שוב בכל פעולה
   if (S.mgr === undefined) { S.mgr = false; fetch('/api/me', { cache: 'no-store', credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(j => { S.mgr = !!(j && j.can && j.can.finance); if (S.mgr) render(); }).catch(() => { S.mgr = undefined; }); }
   if (!S.colls.length) fetch('/api/collectors', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : []).then(L => { if (Array.isArray(L) && L.length) { S.colls = L.map(cleanColl).filter(Boolean); if (S.add || S.edit) render(); } }).catch(() => {});
@@ -676,7 +694,7 @@ function live() {
   if (es || (!tok && !ALL) || document.hidden) return;
   try {
     es = new EventSource(ALL ? '/api/events' : '/api/public/coll/' + encodeURIComponent(tok) + '/events');
-    es.onmessage = (m) => { if (ALL) { let e = {}; try { e = JSON.parse(m.data); } catch { /* */ } if (!(e.col === 'day' || (e.col === 'accounts' && (e.id === WID || (ALL === 'today' && !WID))) || (e.col === 'cev' && (!e.work || e.work === WID)))) return; } clearTimeout(liveT); liveT = setTimeout(() => { if (!S.edit && !S.q.length && !S.busy) load(true); else S.pendingLoad = true; }, 150); };
+    es.onmessage = (m) => { if (ALL) { let e = {}; try { e = JSON.parse(m.data); } catch { /* */ } if (e.col === 'mnotes') { mnReload(); return; } if (!(e.col === 'day' || (e.col === 'accounts' && (e.id === WID || (ALL === 'today' && !WID))) || (e.col === 'cev' && (!e.work || e.work === WID)))) return; } clearTimeout(liveT); liveT = setTimeout(() => { if (!S.edit && !S.q.length && !S.busy) load(true); else S.pendingLoad = true; }, 150); };
     es.onerror = () => { if (es && es.readyState === 2) { es = null; setTimeout(live, 3000); } };
   } catch { es = null; }
 }
