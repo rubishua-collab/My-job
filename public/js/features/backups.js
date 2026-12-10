@@ -7,7 +7,7 @@ import { App } from '../app.js';
 
 const bkWhen = iso => { try { const d = new Date(iso); return d.toLocaleDateString('he-IL') + ' ' + d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }); } catch { return String(iso || ''); } };
 const bkSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
-const NAMES = { accounts: 'חשבונות', loans: 'הלוואות', loan_requests: 'בקשות להלוואה', clients: 'לקוחות במאגר', contracts: 'חוזים', settings: 'הגדרות', files: 'קבצים' };
+const NAMES = { accounts: 'חשבונות', loans: 'הלוואות', loan_requests: 'בקשות להלוואה', clients: 'לקוחות במאגר', contracts: 'חוזים', settings: 'הגדרות', mnotes: 'הערות מנהל', files: 'קבצים' };
 const countTxt = c => c ? Object.entries(c).filter(([k, v]) => v || k === 'accounts').map(([k, v]) => v + ' ' + (NAMES[k] || k)).join(' · ') : '';
 
 let RS = null; // שחזור פתוח: {label, id|uploadId, pv, sel, arm}

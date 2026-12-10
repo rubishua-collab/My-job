@@ -29,6 +29,7 @@ export function parseBackup(text) {
     out.source = 'גיבוי מלא מהתוכנה המקורית';
   } else if (o && o.format === 'yoman-app-backup') {
     for (const c of COLS) out.collections[c] = (o.collections[c] || []).map(x => ({ id: x.id, d: x.data }));
+    out.collections.mnotes = (o.collections.mnotes || []).map(x => ({ id: x.id, d: x.data })); // הערות מנהל — רק בשחזור מגיבוי (לא בייבוא)
     out.files = o.files || []; out.source = 'גיבוי של האפליקציה החדשה';
   } else {
     throw Object.assign(new Error('הקובץ הזה אינו קובץ גיבוי מלא של יומן חשבון בוקר'), { status: 400 });

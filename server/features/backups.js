@@ -9,7 +9,7 @@ import zlib from 'node:zlib';
 import { parseBackup, keyRows } from '../importer.js';
 import { sha256 } from '../db.js';
 
-export const BK_COLS = [['accounts', 'חשבונות שמורים'], ['loans', 'הלוואות'], ['loan_requests', 'בקשות להלוואה'], ['clients', 'מאגר לקוחות'], ['contracts', 'חוזים (כולל קבצי חתימה ות.ז.)'], ['settings', 'הגדרות וטיוטות']];
+export const BK_COLS = [['accounts', 'חשבונות שמורים'], ['loans', 'הלוואות'], ['loan_requests', 'בקשות להלוואה'], ['clients', 'מאגר לקוחות'], ['contracts', 'חוזים (כולל קבצי חתימה ות.ז.)'], ['settings', 'הגדרות וטיוטות'], ['mnotes', 'הערות מנהל']];
 const KEEP = 60;
 const AUTO_EVERY = 20 * 3600e3; // כמו במקור: גיבוי אוטומטי אם האחרון ישן מ-20 שעות
 

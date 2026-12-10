@@ -68,11 +68,11 @@ const T = (s) => String(s || '').replace(/\s+/g, ' ');
       assert.deepStrictEqual(s.sp, [{ n: 'מיוחדת דמה', a: 250 }]); assert.strictEqual(s.exp, 1100); assert.strictEqual(s.end, 650);
       assert.deepStrictEqual(s.byOther, [{ n: 'לקוח דמה 11', a: 1000, by: OS }]);
     });
-    await step('סריקה רטרואקטיבית: נמצא ההפרש של 650 ₪ אצל גבסו, עם המקור — שורה מ״חשבון גובים״ שאין לה שורה של גבסו בטבלה', async () => {
-      const A = await api('GET', '/api/settle/audit'); const r = A.rows.find(x => x.c === GB && x.date === DATE);
-      assert.ok(r, JSON.stringify(A.rows.map(x => [x.c, x.date, x.diff])));
-      assert.strictEqual(r.shownGot, 13950); assert.strictEqual(r.got, 13300); assert.strictEqual(r.end, 13240); assert.strictEqual(r.diff, 650);
-      assert.ok(r.causes.some(c => c.kind === 'extra-got' && c.a === 650 && c.text.includes('לקוח דמה 650') && c.text.includes('חשבון גובים')), JSON.stringify(r.causes));
+    await step('סריקה רטרואקטיבית (v113): ה-650 מ״חשבון גובים״ כבר לא נספר אצל גבסו — ״החשבון בינינו״ = השורות בטבלה, בלי הפרש', async () => {
+      const A = await api('GET', '/api/settle/audit');
+      assert.ok(!A.rows.some(x => x.c === GB && x.date === DATE), JSON.stringify(A.rows.map(x => [x.c, x.date, x.diff])));
+      const acc = await api('GET', '/api/between/account?c=' + encodeURIComponent(GB) + '&from=' + DATE + '&to=' + DATE);
+      assert.strictEqual(acc.period.got, 13300); assert.ok(!acc.moves.some(m => m.n === 'לקוח דמה 650'));
       // אצל אושר: בתיבה הקודמת נספרו גם 1,000 ₪ שאסף עבור גובה ב (בטבלה השורה של גובה ב)
       const ro = A.rows.find(x => x.c === OS && x.date === DATE); assert.ok(ro && ro.diff === 1000 && ro.end === 18800 && ro.causes.some(c => c.text.includes('לקוח דמה 11')), JSON.stringify(ro));
     });
@@ -155,9 +155,10 @@ const T = (s) => String(s || '').replace(/\s+/g, ' ');
       const D = (await api('GET', '/api/settle/day?date=' + Y)).accounts[0]; assert.strictEqual(S(D, GB).end, 29188); assert.strictEqual(S(D, OS).end, 1050);
       await o.goto(URL + '/#/acc/' + WY); await o.waitForSelector('.stl-box[data-stl="' + OS + '"]'); assert.ok((await box(o, OS)).includes('נשאר אצל אושר סוף יום 1,050 ₪'));
     });
-    await step('מסך ״בדיקת התאמה — סיכום סוף יום״ מציג את ההפרש ואת מקורו', async () => {
+    await step('מסך ״בדיקת התאמה — סיכום סוף יום״ מציג את ההפרש ואת מקורו (אושר — ״אסף בפועל״), ואין שורה לגבסו', async () => {
       await o.goto(URL + '/#/settle-audit'); await o.waitForSelector('.sa-row');
-      const t = T(await o.locator(`.sa-row[data-c="${GB}"]`).first().innerText()); assert.ok(t.includes('650') && t.includes('לקוח דמה 650') && t.includes('חשבון גובים'), t);
+      const t = T(await o.locator(`.sa-row[data-c="${OS}"]`).first().innerText()); assert.ok(t.includes('1,000') && t.includes('לקוח דמה 11'), t);
+      assert.strictEqual(await o.locator(`.sa-row[data-c="${GB}"]`).count(), 0);
       if (shots) await o.screenshot({ path: path.join(shots, 'settle-audit.png'), fullPage: true });
     });
     await step('בלי שגיאות דף', async () => { assert.deepStrictEqual(errs, []); });

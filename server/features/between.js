@@ -61,12 +61,23 @@ export async function register(ctx) {
   };
   const pendingExpKeys = () => new Set(db.prepare("SELECT key FROM cev WHERE kind='exp' AND seen=0").all().map(x => x.key));
   const recDate = (rc) => (rc.dates && rc.dates.length ? [...rc.dates].sort()[0] : rc.date) || '';
+  // v113 — הטבלה היא המקור: שורה מ״חשבון גובים״ נספרת לפי השורה התואמת ברשימת האיסוף (סטטוס, סכום שנגבה בפועל, הגובה האחראי
+  // ו״מי אסף״), ולא כאילו נאספה במלואה. שורה מ״חשבון גובים״ שאין לה שורה בטבלה, ביום שיש לו רשימת איסוף — לא נספרת (אין שורה גלויה).
+  // ימים בלי רשימת איסוף בכלל (היסטוריה שנרשמה רק ב״חשבון גובים״) — נספרים כמו קודם. הספר המקורי (ledger-calc.js) לא השתנה.
+  const tableDays = (L) => L._td || (L._td = new Set([...L.srcs.filter(s => s.k === 'w' && !s.skip).map(s => s.date), ...(L.notes.pair || []).map(p => p.c)]));
+  function effRec(rc, L) {
+    if (rc.srcs[0] !== 'c') return rc;                           // שורה מרשימת האיסוף — כמו שהיא
+    const w = rc.pairW;
+    if (!w) return tableDays(L).has(rc.date) ? null : rc;         // רק ב״חשבון גובים״: ביום עם טבלה — לא נספרת; בלי טבלה — כמו קודם
+    const by = w.byk ? w : rc;                                     // ״מי אסף״ מהטבלה, ואם לא צוין שם — מחשבון הגובים
+    return { ...rc, got: w.got, due: w.due, st: w.st, rc: w.rc, rck: w.rck, by: by.by, byk: by.byk, date: w.date, dates: [w.date] };
+  }
 
   // כל התנועות של גובה אחד (מתאריך ההתחלה). מחזיר רשימה ממוינת, כל תנועה עם השפעה על היתרה (eff) — 0 לממתינות / לא נכללות.
   function movesOf(ck, S, C) {
     const { L, byId } = S, start = C.start, pend = pendingExpKeys(), out = [];
-    for (const rc of L.recs) {
-      if (!(rc.got > 0.005)) continue;
+    for (const rc0 of L.recs) {
+      const rc = effRec(rc0, L); if (!rc || !(rc.got > 0.005)) continue;
       const d = recDate(rc); if (!d || d < start) continue;
       // מי מחזיק את הכסף: ״הגובה עצמו״ / לא צוין ⟵ הגובה האחראי; שם של גובה אחר ⟵ אותו גובה; שליח ⟵ אצל השליח (עד העברה)
       let holder = '', note = '';
@@ -101,7 +112,7 @@ export async function register(ctx) {
   }
   // ״נותר לאסוף מלקוחות״ — לפי השורות שהגובה אחראי עליהן (לא קשור לכסף שאצלו)
   function leftOf(ck, S, from, to) {
-    const rs = S.L.recs.filter(rc => rc.rck === ck && (rc.dates || [rc.date]).some(d => d >= from && d <= to));
+    const rs = S.L.recs.map(rc => effRec(rc, S.L)).filter(rc => rc && rc.rck === ck && (rc.dates || [rc.date]).some(d => d >= from && d <= to));
     return { due: r2(sum(rs.map(x => x.due))), left: r2(sum(rs.map(x => Math.max(0, r2(x.due - x.got))))), n: rs.length };
   }
   // הלוואות שהמנהל מסר ישירות ללקוח (מסירה ״מכספי המנהל״) ע״י העובד — לתצוגה בלבד, לא מנוכות מהעובד (אין הוצאה)
@@ -319,7 +330,7 @@ export async function register(ctx) {
   });
 
   // ---- ״מי אסף״ שלא צוין: רשימה לתיקון. המנהל בוחר מי אסף בפועל — נשמר בשורה המקורית (שדה by), אותו שדה שקיים היום ----
-  const unknownBy = (S, C, from, to) => S.L.recs.filter(rc => rc.got > 0.005 && !rc.byk).map(rc => {
+  const unknownBy = (S, C, from, to) => S.L.recs.map(rc => effRec(rc, S.L)).filter(rc => rc && rc.got > 0.005 && !rc.byk).map(rc => {
     const d = recDate(rc); if (!d || d < C.start || (from && d < from) || (to && d > to)) return null;
     const refs = (rc.refs || []).map(ref => { const a = S.byId.get(ref.id); const e = a && (a[ref.arr] || [])[ref.i]; return e ? { id: ref.id, i: ref.i, k: e._k || '', kind: a.kind } : null; }).filter(Boolean);
     return refs.length ? { date: d, n: rc.n, c: rc.rc, ck: rc.rck, got: rc.got, due: rc.due, t: rc.t || '', refs } : null;
