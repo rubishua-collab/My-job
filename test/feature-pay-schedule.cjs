@@ -20,7 +20,8 @@ const results = []; const step = async (n, f) => { try { await f(); results.push
   const api = async (m, u, body) => { const r = await ctx.request.fetch(URL + u, { method: m, data: body, headers: { 'Content-Type': 'application/json' } }); const j = await r.json(); if (!r.ok()) throw new Error(u + ': ' + JSON.stringify(j)); return j; };
   // הבקשה של אבי לוי עם הלוח השמור (כמו בצילום — הפרש של אגורה בתשלום האחרון)
   const rows = [{ i: 1, date: '2026-12-27', open: 10000, payment: 3503.82, interest: 300, principal: 3203.82, close: 6796.18 }, { i: 2, date: '2027-01-27', open: 6796.18, payment: 3503.82, interest: 203.89, principal: 3299.93, close: 3496.25 }, { i: 3, date: '2027-02-27', open: 3496.25, payment: 3503.81, interest: 104.89, principal: 3398.92, close: 0 }];
-  await api('POST', '/api/docs/loan_requests', { id: 'Qavi', data: { name: 'אבי לוי', amount: 10000, date: '2026-11-27', phone: '0521112233', note: '', chk: 3, lk: 'new', created: '', updated: '', terms: { rate: '3', n: '3', type: 'month', mode: 'n', first: '2026-12-27', date: '2026-11-27' }, sched: { pay: 3503.82, totalPay: 10511.45, totalInt: 608.78, n: 3, rows } }, opId: 'q' });
+  // בקשה שכבר שמורה (הלוח נשמר כמו שהוא) — נכתבת ישר למסד, כי השרת מחשב מחדש לוח של בקשה חדשה
+  require('child_process').execFileSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', `import { putDoc } from './server/db.js'; putDoc('loan_requests', 'Qavi', ${JSON.stringify({ name: 'אבי לוי', amount: 10000, date: '2026-11-27', phone: '0521112233', note: '', chk: 3, lk: 'new', created: '', updated: '', terms: { rate: '3', n: '3', type: 'month', mode: 'n', first: '2026-12-27', date: '2026-11-27' }, sched: { pay: 3503.82, totalPay: 10511.45, totalInt: 608.78, n: 3, rows } })}, { user: { name: 'seed' } });`], { cwd: ROOT, env: { ...process.env, DATA_DIR: DATA } });
   const card = p.locator('.rq-item', { hasText: 'אבי לוי' });
   let html, sentB64;
 

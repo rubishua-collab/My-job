@@ -86,7 +86,7 @@ const numOf = s => +String(s).replace(/[^\d.\-]/g, '');
   await step('הלוואה חדשה לפי החזר קבוע (שבועית): הלוח = lnSchedulePay, ההחזר הנמוך מדי נחסם', async () => {
     await p.click('#ln-new'); await p.click('#ln-seg-w'); await p.click('#ln-seg-p');
     await p.fill('#ln-f-name', 'בדיקה החזר קבוע'); await p.fill('#ln-f-amount', '5000'); await p.fill('#ln-f-rate', '2'); await p.fill('#ln-f-pay', '100');
-    assert.ok((await p.innerText('#ln-prev')).includes('ההחזר נמוך מדי'));
+    assert.ok((await p.innerText('#ln-prev')).includes('ההחזר אינו מספיק להקטנת הקרן'));
     await p.fill('#ln-f-pay', '600');
     const L = { amount: 5000, rate: 2, payAmt: 600, type: 'week', mode: 'pay', date: today };
     const s = await checkTable('#ln-sched', L);
