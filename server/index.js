@@ -16,6 +16,7 @@ import { normPhone, phoneProblem } from '../public/js/phone.js';
 import { dayInfo } from './features/day-expense.js';
 import { attachNotes } from './split-notes.js';
 import { attachLoanReqs } from './features/loan-flow.js';
+import { termsCheck, schedSnap } from '../public/js/loan-renew.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const PORT = +process.env.PORT || 8080;
@@ -462,11 +463,31 @@ export const COLLECTIONS = {
   clients: { read: can.finance, write: can.finance }, contracts: { read: can.sensitive, write: can.sensitive },
   settings: { read: can.finance, write: can.finance },
 };
+// בדיקת תנאי הלוואה בשרת (אותה בדיקה כמו במסך): בקשה / הלוואה חדשה או שתנאיה השתנו — ריבית חובה, החזר שמכסה את הריבית, לוח מאוזן עד האגורה.
+// מסמך שהתנאים שלו לא השתנו (כולל בקשות והלוואות ישנות) נשמר כמו שהוא. בבקשה — הלוח השמור מחושב מחדש בשרת, כדי שיתאים תמיד לתנאים.
+const LOAN_KEYS = ['amount', 'rate', 'type', 'mode', 'payAmt', 'n', 'first', 'date'];
+function docCheck(col, data, old) {
+  if (col === 'loan_requests') {
+    if (data.given || !data.terms) return;
+    const same = old && JSON.stringify(old.terms || null) === JSON.stringify(data.terms) && +old.amount === +data.amount;
+    if (same) return;
+    if (data.terms.auto && !(old && old.terms && old.terms.auto)) throw err(400, 'שיטת החישוב הישנה (החזר + מספר תשלומים) הוחלפה. רענן את האפליקציה ומלא ריבית והחזר קבוע.');
+    const C = termsCheck(data.terms, { amount: +data.amount, name: data.name, date: data.terms.date || data.date });
+    if (C.err) throw err(400, 'תנאי ההלוואה: ' + C.err);
+    data.sched = schedSnap(C.L);
+  } else if (col === 'loans') {
+    if (old && LOAN_KEYS.every(k => String(old[k] ?? '') === String(data[k] ?? ''))) return;
+    if (data.auto && data.payN) return; // הלוואה שנפתחה מבקשה ישנה — הלוח לפי מספר התשלומים שנקבע
+    const t = { type: data.type, mode: data.mode, rate: data.rate == null ? '' : String(data.rate), first: data.first || '', ...(data.mode === 'pay' ? { payAmt: data.payAmt } : { n: data.n == null ? '' : String(data.n) }) };
+    const C = termsCheck(t, { amount: +data.amount, date: data.date });
+    if (C.err) throw err(400, 'תנאי ההלוואה: ' + C.err);
+  }
+}
 const colRule = (col, mode, user) => { const c = COLLECTIONS[col]; if (!c) throw err(404, 'אוסף לא מוכר'); need(c[mode](user)); };
 r.get('/api/docs/:col', (req, res, { user, params }) => { colRule(params.col, 'read', user); return listDocs(params.col).map(x => ({ id: x.id, _version: x.version, _updatedAt: x.updated_at, _updatedBy: x.updated_by, ...x.data })); });
 r.get('/api/docs/:col/:id', (req, res, { user, params }) => { colRule(params.col, 'read', user); const d = getDoc(params.col, params.id); if (!d || d.deleted) throw err(404, 'לא נמצא'); return { id: d.id, _version: d.version, ...d.data }; });
-r.put('/api/docs/:col/:id', (req, res, { user, params, body }) => { colRule(params.col, 'write', user); return once(body.opId, user, () => { const data = { ...body.data }; ['id', '_version', '_updatedAt', '_updatedBy'].forEach(k => delete data[k]); const out = putDoc(params.col, params.id, data, { user, baseVersion: body.baseVersion, note: body.note, action: body.action }); return { id: params.id, version: out.version }; }); });
-r.post('/api/docs/:col', (req, res, { user, params, body }) => { colRule(params.col, 'write', user); return once(body.opId, user, () => { const id = body.id || newId(params.col[0].toUpperCase()); const data = { ...body.data }; delete data.id; const out = putDoc(params.col, id, data, { user }); return { id, version: out.version }; }); });
+r.put('/api/docs/:col/:id', (req, res, { user, params, body }) => { colRule(params.col, 'write', user); return once(body.opId, user, () => { const data = { ...body.data }; ['id', '_version', '_updatedAt', '_updatedBy'].forEach(k => delete data[k]); { const o = getDoc(params.col, params.id); docCheck(params.col, data, o && !o.deleted ? o.data : null); } const out = putDoc(params.col, params.id, data, { user, baseVersion: body.baseVersion, note: body.note, action: body.action }); return { id: params.id, version: out.version }; }); });
+r.post('/api/docs/:col', (req, res, { user, params, body }) => { colRule(params.col, 'write', user); return once(body.opId, user, () => { const id = body.id || newId(params.col[0].toUpperCase()); const data = { ...body.data }; delete data.id; { const o = getDoc(params.col, id); docCheck(params.col, data, o && !o.deleted ? o.data : null); } const out = putDoc(params.col, id, data, { user }); return { id, version: out.version }; }); });
 r.del('/api/docs/:col/:id', (req, res, { user, params }) => { colRule(params.col, 'write', user); need(user.role === 'owner', 'רק בעל התוכנה יכול למחוק'); deleteDoc(params.col, params.id, { user }); return { ok: true }; });
 
 // ---- טעינת יכולות נוספות מהתיקייה server/features ----

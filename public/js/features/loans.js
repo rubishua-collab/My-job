@@ -59,6 +59,8 @@ const CSS = `
 .ln-prev div{display:flex;flex-direction:column;gap:1px;min-width:0}
 .ln-prev span{font-size:12px;color:var(--muted);font-weight:600}
 .ln-prev b{font-size:18px;font-weight:700}
+.ln-prev div.ln-key b{color:var(--accent);font-size:20px}
+.ln-nout{display:flex;align-items:center;background:var(--accent-soft);font-weight:700;color:var(--fg);min-height:40px}
 .ln-prev .msg{grid-column:1/-1;font-size:13.5px;color:var(--fg);font-weight:500}
 .ln-prev .msg.bad{color:var(--err-fg);font-weight:600}
 .ln-items{display:flex;flex-direction:column;gap:8px}
@@ -128,7 +130,7 @@ function lnOpenForm() {
 async function lnSave() {
   const L = lnFormLoan();
   if (!L.name) return lnFormMsg('חסר שם לווה.');
-  if (!lnSchedule(L) || isNaN(L.rate)) return lnFormMsg(L.mode === 'pay' ? 'בדוק סכום, ריבית והחזר קבוע (ההחזר חייב להיות גבוה מהריבית הראשונה).' : 'בדוק סכום, ריבית ומספר תשלומים.');
+  const C = LNT.check(); if (C.err) return lnFormMsg(C.err + '.');
   if (!canW()) return lnFormMsg('אין לך הרשאה לשמור הלוואות.');
   const id = 'L' + Date.now().toString(36);
   const doc = Object.assign({}, L, { paid: {}, created: new Date().toISOString() });

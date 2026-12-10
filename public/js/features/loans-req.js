@@ -3,7 +3,7 @@
 import { get, save, uid } from '../api.js';
 import { chkLine } from './loan-flow.js';
 import { chkOk } from './loans-box.js';
-import { renewCalc, loanOwe, loanFromTerms, schedSnap } from '../loan-renew.js';
+import { renewCalc, loanOwe, loanFromTerms, schedSnap, termsCheck } from '../loan-renew.js';
 import { termsFieldsHTML, termsOutHTML, mountTerms, tableHTML } from './loan-terms.js';
 import { lnCss } from './loans.js';
 import { lnBuildPdf, lnFmt, lnD, lnPayOnlyPages, lnPagesPdf } from './loans-pdf.js';
@@ -286,13 +286,11 @@ async function rqSave() {
   doc.chk = chkRaw ? +chkRaw : '';
   if (old && old.given) { if (old.terms) doc.terms = old.terms; if (old.sched) doc.sched = old.sched; } // אחרי המסירה הלוח נעול — ההלוואה כבר נפתחה לפיו
   else {
-    const t = RQ.LT.get(), any = t.auto ? String(t.payAmt).trim() || t.nIn : String(t.rate).trim() || String(t.mode === 'pay' ? t.payAmt : t.n).trim();
-    if (any) {
-      const L = loanFromTerms(t, { amount, name, date }), sn = !isNaN(L.rate) ? schedSnap(L) : null;
-      // החזר קבוע בלי מספר תשלומים — שומרים כטיוטה (בלי לוח), ומשלימים בהמשך
-      if (!sn && t.auto && !(L.n >= 1)) doc.terms = { ...t, date };
-      else if (!sn && t.auto) { rqFormMsg(L.payAmt > 0 ? 'סך התשלומים נמוך מסכום ההלוואה. הגדל את ההחזר או את מספר התשלומים.' : 'מלא את ההחזר הקבוע, או נקה את תנאי ההלוואה כדי לשמור בלי לוח.'); return; }
-      else if (!sn) { rqFormMsg('תנאי ההלוואה לא שלמים: ' + (t.mode === 'pay' ? 'ריבית והחזר קבוע (ההחזר גבוה מהריבית הראשונה).' : 'ריבית ומספר תשלומים.') + ' מלא אותם, או נקה אותם כדי לשמור בלי לוח.'); return; }
+    const t = RQ.LT.get();
+    if (RQ.LT.any()) {
+      // אותה בדיקה כמו בשרת: ריבית חובה (ריק ≠ 0%), החזר שמכסה את הריבית, לוח שמתאזן עד האגורה
+      const C = termsCheck(t, { amount, name, date }), sn = C.err ? null : schedSnap(C.L);
+      if (!sn) { rqFormMsg('תנאי ההלוואה: ' + (C.err || 'לא שלמים') + '. תקן, או נקה את תנאי ההלוואה כדי לשמור בלי לוח.'); return; }
       else { doc.terms = { ...t, date }; doc.sched = sn; }
     }
   }
@@ -368,8 +366,7 @@ async function renderRequestsPage(view) {
   $('#rq-f-amount').addEventListener('blur', e => { const v = e.target.value.trim(), a = r2(num(v)); if (v && a > 0) { const f = fmt(a); if (f !== v) e.target.value = f; } });
   $('#rq-f-name').addEventListener('input', () => { rqFormMsg(''); rqLoanForm(); });
   $('#rq-f-amount').addEventListener('input', () => { rqLoanForm(); RQ.LT.render(); });
-  RQ.LT = mountTerms(view, 'rq-t', { base: () => ({ amount: r2(num($('#rq-f-amount').value)), name: $('#rq-f-name').value.trim(), phone: $('#rq-f-phone').value.trim(), date: $('#rq-f-date').value || todayISO() }), autoPay: true, nDefault: () => { const v = $('#rq-f-chk').value.trim(); return chkOk(v) ? v : ''; } });
-  $('#rq-f-chk').addEventListener('input', () => RQ.LT.render());
+  RQ.LT = mountTerms(view, 'rq-t', { base: () => ({ amount: r2(num($('#rq-f-amount').value)), name: $('#rq-f-name').value.trim(), phone: $('#rq-f-phone').value.trim(), date: $('#rq-f-date').value || todayISO() }) });
   ['#rq-f-name', '#rq-f-date'].forEach(k => $(k).addEventListener('input', () => RQ.LT.render()));
   $$('input[name="rq-f-lk"]').forEach(i => i.addEventListener('change', () => rqLoanForm()));
   $('#rq-f-prev').addEventListener('change', () => { RQ.fPrev = $('#rq-f-prev').value; rqLoanForm(); });

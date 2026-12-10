@@ -57,3 +57,48 @@ export function solveRate(P, pay, n) {
   for (let k = 0; k < 200; k++) { const mid = (lo + hi) / 2; if (f(mid) > 0) hi = mid; else lo = mid; }
   return Math.round(((lo + hi) / 2) * 100 * 1e6) / 1e6;
 }
+
+// ---- בדיקת תנאי הלוואה (משותף למסך ולשרת) ----
+// מחזיר {L, s, err}: הלוואה, לוח, והודעת שגיאה ברורה אם התנאים לא שלמים / לא הגיוניים. ריבית ריקה ≠ 0% (0 רק כשהוזן במפורש).
+const agr = (x) => Math.round((+x || 0) * 100);
+export function termsCheck(t, base = {}) {
+  t = t || {};
+  const L = loanFromTerms(t, base), unitW = L.type === 'week' ? 'השבועית' : 'החודשית';
+  const out = (err) => ({ L, s: null, err });
+  if (!(L.amount > 0)) return out('חסר סכום הלוואה');
+  if (t.auto) { const s = isNaN(L.rate) ? null : lnSchedule(L); return s ? { L, s, err: schedVerify(L, s) } : out('תנאי ההלוואה לא שלמים'); } // בקשה ישנה (החזר + מספר תשלומים) — נשמרת כמו שהיא
+  const rs = String(t.rate ?? '').trim();
+  if (rs === '') return out('הזן את אחוז הריבית ' + unitW + ' (ללא ריבית — הזן 0)');
+  if (!/^\d*\.?\d+$/.test(rs) || isNaN(L.rate)) return out('אחוז הריבית לא תקין');
+  if (L.rate > 100) return out('אחוז הריבית גבוה מ-100%');
+  if (L.mode === 'pay') {
+    if (!(+t.payAmt > 0)) return out('הזן את סכום ההחזר הקבוע');
+    const i1 = agr(L.amount * L.rate / 100);
+    if (agr(t.payAmt) <= i1) return out('ההחזר אינו מספיק להקטנת הקרן: הריבית בתשלום הראשון היא ' + (i1 / 100).toLocaleString('he-IL') + ' ₪, וההחזר הקבוע חייב להיות גבוה ממנה');
+  } else if (!(parseInt(t.n, 10) >= 1) || !/^\d+$/.test(String(t.n).trim())) return out('הזן מספר תשלומים (מספר שלם, 1 ומעלה)');
+  const s = lnSchedule(L);
+  if (!s) return out(L.mode === 'pay' ? 'ההחזר נמוך מדי — ההלוואה לא נסגרת (יותר מ-2,000 תשלומים)' : 'לא הצלחתי לחשב את לוח הסילוקין');
+  return { L, s, err: schedVerify(L, s) };
+}
+// בדיקת הלוח עד האגורה: סך הקרן = סכום ההלוואה, סך התשלומים = קרן + ריבית, יתרת סיום 0, אין תשלום עודף / יתרה שלילית
+export function schedVerify(L, s) {
+  if (!s || !s.rows.length) return 'לוח הסילוקין ריק';
+  let P = 0, I = 0, T = 0;
+  for (const x of s.rows) {
+    if (agr(x.open) - agr(x.principal) !== agr(x.close) || agr(x.interest) + agr(x.principal) !== agr(x.payment)) return 'שגיאת חישוב בתשלום ' + x.i;
+    if (agr(x.close) < 0 || agr(x.payment) <= 0) return 'שגיאת חישוב בתשלום ' + x.i + ' (יתרה שלילית או תשלום אפס)';
+    if (L.mode === 'pay' && !L.payN && agr(x.payment) > agr(L.payAmt)) return 'תשלום ' + x.i + ' גבוה מההחזר הקבוע';
+    P += agr(x.principal); I += agr(x.interest); T += agr(x.payment);
+  }
+  if (P !== agr(L.amount)) return 'סך החזרי הקרן (' + P / 100 + ') שונה מסכום ההלוואה (' + L.amount + ')';
+  if (T !== P + I || agr(s.totalPay) !== T || agr(s.totalInt) !== I) return 'סך התשלומים שונה מקרן + ריבית';
+  if (agr(s.rows[s.rows.length - 1].close) !== 0) return 'יתרת הסיום אינה 0';
+  return null;
+}
+// תקציר להצגה: מספר תשלומים, תשלומים מלאים, התשלום האחרון, משך
+export function schedFacts(L, s) {
+  const n = s.rows.length, last = s.rows[n - 1], pay = L.mode === 'pay' && !L.payN ? lnR2(+L.payAmt) : s.pay;
+  const full = s.rows.filter(x => agr(x.payment) === agr(pay)).length;
+  const u = L.type === 'week' ? ['שבוע', 'שבועות'] : ['חודש', 'חודשים'];
+  return { n, full, pay, last: last.payment, lastDate: last.date, firstDate: s.rows[0].date, dur: n === 1 ? u[0] + ' אחד' : n + ' ' + u[1] };
+}
