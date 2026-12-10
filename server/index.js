@@ -210,6 +210,25 @@ r.post('/api/accounts/:id/part', (req, res, { user, params, body }) => {
     return { ok: true, version: out.version, entry: e, added, dg };
   });
 });
+// העברת שורה אחת לגובה אחר (בתוך המסמך, בלי שמירה): שולם חלקית — החלק שנגבה נשאר שורה ״נאסף״ אצל מי שגבה ורק היתרה עוברת;
+// נגבה במלואו — נרשם במפורש ״אסף בפועל״ כדי שהכסף יישאר בחשבון שלו. משמש את ״שייך לגובה״ ואת ״העבר את כל הלקוחות״
+function assignEntry(d, e, c, user) {
+  const before = cleanColl(e.c) || '';
+  let added = null, note = (before || 'ללא גובה') + ' ← ' + c;
+  const moving = before && collKey(before) !== collKey(c) && normStatus(e.s) === ST_GOT;
+  const paid = moving ? r2(e.ga != null && e.ga !== '' ? num(e.ga) : num(e.a)) : 0, due = r2(num(e.a));
+  if (moving && paid > 0 && paid < due) {
+    // שולם חלקית ואז הועבר: כמו ״תשלום חלקי״ הקיים (dg) — החלק שנגבה נשאר שורה ״נאסף״ אצל מי שגבה, ורק היתרה עוברת לגובה החדש
+    const t = now(), dg = e.dg || ('d' + newId()), dgA = e.dgA != null ? e.dgA : due, byP = e.by && e.by !== '@' ? e.by : '@';
+    added = { n: e.n, ...(e.p ? { p: e.p } : {}), ...(e.t ? { t: e.t } : {}), ...(e.h ? { h: e.h } : {}), ...(e.sid ? { sid: e.sid, spl: e.spl } : {}), ...(e.pg ? { pg: e.pg, pp: e.pp } : {}), ...(Array.isArray(e.sn) ? { sn: e.sn } : {}),
+      dg, dgA, _k: 'e' + newId(), a: paid, c: before, s: 'נאסף', ga: paid, by: byP, pay: 1, mk: e.mk || { u: user.name, at: t } };
+    e.a = r2(due - paid); e.s = ''; delete e.ga; delete e.by; delete e.mk; e.dg = dg; e.dgA = dgA;
+    const list = d.data.entries; list.splice(list.indexOf(e), 0, added);
+    note = `נגבו ${paid} ₪ אצל ${before} (נשאר אצלו) · היתרה ${e.a} ₪ עברה ל${c}`;
+  } else if (moving && (!e.by || e.by === '@')) e.by = before; // נגבה במלואו: נרשם במפורש מי אסף בפועל, כדי שהכסף יישאר בחשבון שלו
+  e.c = c; e.ca = { u: user.name, at: now() };
+  return { added, note, before };
+}
 // ״שייך לגובה״ / ״העבר לגובה אחר״: משנה רק את הגובה האחראי על השורה (c). ״אסף בפועל״ (by), הסטטוס והסכום שנגבה לא משתנים
 r.post('/api/accounts/:id/assign', (req, res, { user, params, body }) => {
   need(can.finance(user), 'רק בעלים או מנהל יכולים לשייך לגובה');
@@ -221,19 +240,7 @@ r.post('/api/accounts/:id/assign', (req, res, { user, params, body }) => {
     // מהדף הכללי נשלח גם הגובה שהיה במסך (from): אם בינתיים השורה כבר שויכה למישהו אחר — לא מעבירים בשקט
     if (body.from !== undefined && collKey(cleanColl(body.from)) !== collKey(before)) { const x = err(409, `${e.n} כבר משויך ל${before || 'ללא גובה'} (במסך שלך היה ${cleanColl(body.from) || 'ללא גובה'}). רענן ובדוק.`); x.current = { c: before }; throw x; }
     if (body.from !== undefined && collKey(before) === collKey(c)) throw err(400, `${e.n} כבר אצל ${c}`);
-    let added = null, note = (before || 'ללא גובה') + ' ← ' + c;
-    const moving = before && collKey(before) !== collKey(c) && normStatus(e.s) === ST_GOT;
-    const paid = moving ? r2(e.ga != null && e.ga !== '' ? num(e.ga) : num(e.a)) : 0, due = r2(num(e.a));
-    if (moving && paid > 0 && paid < due) {
-      // שולם חלקית ואז הועבר: כמו ״תשלום חלקי״ הקיים (dg) — החלק שנגבה נשאר שורה ״נאסף״ אצל מי שגבה, ורק היתרה עוברת לגובה החדש
-      const t = now(), dg = e.dg || ('d' + newId()), dgA = e.dgA != null ? e.dgA : due, byP = e.by && e.by !== '@' ? e.by : '@';
-      added = { n: e.n, ...(e.p ? { p: e.p } : {}), ...(e.t ? { t: e.t } : {}), ...(e.h ? { h: e.h } : {}), ...(e.sid ? { sid: e.sid, spl: e.spl } : {}), ...(e.pg ? { pg: e.pg, pp: e.pp } : {}), ...(Array.isArray(e.sn) ? { sn: e.sn } : {}),
-        dg, dgA, _k: 'e' + newId(), a: paid, c: before, s: 'נאסף', ga: paid, by: byP, pay: 1, mk: e.mk || { u: user.name, at: t } };
-      e.a = r2(due - paid); e.s = ''; delete e.ga; delete e.by; delete e.mk; e.dg = dg; e.dgA = dgA;
-      const list = d.data.entries; list.splice(list.indexOf(e), 0, added);
-      note = `נגבו ${paid} ₪ אצל ${before} (נשאר אצלו) · היתרה ${e.a} ₪ עברה ל${c}`;
-    } else if (moving && (!e.by || e.by === '@')) e.by = before; // נגבה במלואו: נרשם במפורש מי אסף בפועל, כדי שהכסף יישאר בחשבון שלו
-    e.c = c; e.ca = { u: user.name, at: now() };
+    const { added, note } = assignEntry(d, e, c, user);
     d.data.updatedAt = now();
     const out = putDoc('accounts', params.id, d.data, { user, action: 'שיוך לגובה', item: e.n + ' (' + body.key + ')', note });
     logAudit({ user, action: 'שינוי גובה אחראי', col: 'accounts', doc_id: params.id, item: body.key, before: { c: before }, after: { c }, note: e.n });
@@ -486,13 +493,15 @@ function docCheck(col, data, old) {
 const colRule = (col, mode, user) => { const c = COLLECTIONS[col]; if (!c) throw err(404, 'אוסף לא מוכר'); need(c[mode](user)); };
 r.get('/api/docs/:col', (req, res, { user, params }) => { colRule(params.col, 'read', user); return listDocs(params.col).map(x => ({ id: x.id, _version: x.version, _updatedAt: x.updated_at, _updatedBy: x.updated_by, ...x.data })); });
 r.get('/api/docs/:col/:id', (req, res, { user, params }) => { colRule(params.col, 'read', user); const d = getDoc(params.col, params.id); if (!d || d.deleted) throw err(404, 'לא נמצא'); return { id: d.id, _version: d.version, ...d.data }; });
-r.put('/api/docs/:col/:id', (req, res, { user, params, body }) => { colRule(params.col, 'write', user); return once(body.opId, user, () => { const data = { ...body.data }; ['id', '_version', '_updatedAt', '_updatedBy'].forEach(k => delete data[k]); { const o = getDoc(params.col, params.id); docCheck(params.col, data, o && !o.deleted ? o.data : null); } const out = putDoc(params.col, params.id, data, { user, baseVersion: body.baseVersion, note: body.note, action: body.action }); return { id: params.id, version: out.version }; }); });
-r.post('/api/docs/:col', (req, res, { user, params, body }) => { colRule(params.col, 'write', user); return once(body.opId, user, () => { const id = body.id || newId(params.col[0].toUpperCase()); const data = { ...body.data }; delete data.id; { const o = getDoc(params.col, id); docCheck(params.col, data, o && !o.deleted ? o.data : null); } const out = putDoc(params.col, id, data, { user }); return { id, version: out.version }; }); });
+// מסמכים שרק בעל התוכנה משנה, גם דרך הנתיב הכללי (״ניהול גובים בדף היומי״)
+const ownerDoc = (col, id, user) => { if (col === 'settings' && id === 'coll_page') need(user && user.role === 'owner', 'רק בעל התוכנה יכול לנהל את הגובים בדף היומי'); };
+r.put('/api/docs/:col/:id', (req, res, { user, params, body }) => { colRule(params.col, 'write', user); ownerDoc(params.col, params.id, user); return once(body.opId, user, () => { const data = { ...body.data }; ['id', '_version', '_updatedAt', '_updatedBy'].forEach(k => delete data[k]); { const o = getDoc(params.col, params.id); docCheck(params.col, data, o && !o.deleted ? o.data : null); } const out = putDoc(params.col, params.id, data, { user, baseVersion: body.baseVersion, note: body.note, action: body.action }); return { id: params.id, version: out.version }; }); });
+r.post('/api/docs/:col', (req, res, { user, params, body }) => { colRule(params.col, 'write', user); return once(body.opId, user, () => { const id = body.id || newId(params.col[0].toUpperCase()); ownerDoc(params.col, String(id), user); const data = { ...body.data }; delete data.id; { const o = getDoc(params.col, id); docCheck(params.col, data, o && !o.deleted ? o.data : null); } const out = putDoc(params.col, id, data, { user }); return { id, version: out.version }; }); });
 r.del('/api/docs/:col/:id', (req, res, { user, params }) => { colRule(params.col, 'write', user); need(user.role === 'owner', 'רק בעל התוכנה יכול למחוק'); deleteDoc(params.col, params.id, { user }); return { ok: true }; });
 
 // ---- טעינת יכולות נוספות מהתיקייה server/features ----
 const GUARDS = [], LOGIN_GATES = []; // בדיקות גישה נוספות לפני כל בקשה (devices.js: כניסת גובים)
-export const featureCtx = { guards: GUARDS, loginGates: LOGIN_GATES, SECURE, startSession, r, err, need, can, db, getDoc, listDocs, putDoc, deleteDoc, once, newId, now, logAudit, kvGet, kvSet, DATA_DIR, COLLECTIONS, wa, send, bus };
+export const featureCtx = { assignEntry, guards: GUARDS, loginGates: LOGIN_GATES, SECURE, startSession, r, err, need, can, db, getDoc, listDocs, putDoc, deleteDoc, once, newId, now, logAudit, kvGet, kvSet, DATA_DIR, COLLECTIONS, wa, send, bus };
 const FDIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'features');
 if (fs.existsSync(FDIR)) for (const f of fs.readdirSync(FDIR).filter(f => f.endsWith('.js')).sort()) {
   const m = await import(path.join(FDIR, f)); if (m.register) await m.register(featureCtx);

@@ -6,6 +6,7 @@ import { settleHTML, settleSumHTML, settleCss } from './settle.js';
 import { dayCalc, dayOf } from './day-calc.js';
 import { mnFor } from './mnotes-lib.js';
 import { addOpen } from './coll-add.js';
+import { cfgLoad, cfgPost, cfgCss, manageOpen, removeOpen, moveAllOpen } from './coll-cfg-ui.js';
 import { mnBlockHTML, mnAddBtnHTML, mnOpen, mnLoad, mnAck, mnConfirmDelete } from './mnotes-ui.js';
 
 // קישור ליום מסוים (#token — מה-PDF / הוואטסאפ) או קישור קבוע ״הגבייה שלי״ (?k=token — הסמל במסך הבית, נפתח תמיד להיום)
@@ -236,13 +237,42 @@ async function mevSeen(id) {
   try { await fetch('/api/public/coll/' + encodeURIComponent(tok) + '/mev/' + id + '/seen', { method: 'POST' }); } catch { x.seen = false; status('wait', 'אין חיבור — ״ראיתי״ לא נשמר, נסה שוב'); render(); }
 }
 // ---- ״איסוף כללי״: סיכום היום, ובלוק לכל גובה (הלקוחות לפי שעה, ההוצאות שלו ונטו למסירה) ----
+// תפריט ⋮ של כרטיסיית גובה (בעל התוכנה): הסרה, הסתרה להיום, העברת כל הלקוחות, שינוי מיקום
+function cmenuHTML(B) {
+  const inL = S.cfg && S.cfg.list.some(c => collKey(c) === collKey(B.c));
+  return `<div class="cp-cm" role="menu" aria-label="אפשרויות ל${esc(B.c)}">
+    ${inL ? `<button type="button" role="menuitem" data-cm="remove">🗑 הסרה מדף הגבייה היומי</button>` : ''}
+    ${B.hid ? `<button type="button" role="menuitem" data-cm="unhide">↩ החזר להיום</button>` : `<button type="button" role="menuitem" data-cm="hide">🙈 הסתרה להיום בלבד</button>`}
+    <button type="button" role="menuitem" data-cm="moveall">⇄ העברת כל הלקוחות לגובה אחר</button>
+    ${inL ? `<div class="cp-cmr"><button type="button" role="menuitem" data-cm="up">▲ הזז למעלה</button><button type="button" role="menuitem" data-cm="down">▼ הזז למטה</button></div><button type="button" role="menuitem" data-cm="manage">⚙ סדר בגרירה — ניהול גובים</button>` : `<button type="button" role="menuitem" data-cm="add">➕ הוסף לרשימה הקבועה של הדף</button>`}
+  </div>`;
+}
+const groupOf = (c) => groups().find(B => collKey(B.c) === collKey(c)) || null;
+const cfgSet = (C2) => { if (C2 && S.cfg) { S.cfg = { ...S.cfg, ...C2 }; } render(); };
+function cfgAsk(c, mode, after) {
+  removeOpen({ c, mode, B: groupOf(c), cfg: S.cfg, date: S.date, work: WID, onDone: async (C2, moved) => { cfgSet(C2); after && after(C2); if (moved) await loadAll(true);
+    status('ok', (moved ? moved.note + ' · ' : '') + (mode === 'hide' || (C2.hidden || []).includes(collKey(c)) ? `${c} הוסתר מהדף להיום` : `${c} הוסר מדף הגבייה היומי`)); setTimeout(() => status('', ''), 4000); } });
+}
+async function cmenuAct(c, a) {
+  S.cmenu = null;
+  if (a === 'remove' || a === 'hide') return cfgAsk(c, a);
+  if (a === 'moveall') return moveAllOpen({ c, B: groupOf(c), cfg: S.cfg, work: WID, onDone: async (j) => { await loadAll(true); status('ok', j.note); setTimeout(() => status('', ''), 4000); } });
+  if (a === 'manage') return manageOpen({ cfg: S.cfg, date: S.date, dmy, groupOf, onChange: cfgSet, onAskRemove: cfgAsk });
+  try { const j = await cfgPost({ op: a === 'up' || a === 'down' ? 'move' : a, c, dir: a, date: S.date }); cfgSet({ list: j.list, hidden: j.hidden }); }
+  catch (e) { status('err', e.message); render(); }
+}
 function groups() {
   const G = new Map(); const g = (c) => { const k = collKey(c) || '~'; if (!G.has(k)) G.set(k, { c: c || NOC, es: [], x: [] }); return G.get(k); };
   sorted().filter(e => !e.sp).forEach(e => g(cleanColl(e.c)).es.push(e)); S.x.forEach(x => g(cleanColl(x.c)).x.push(x));
-  if (S.owner) collList().filter(c => c !== CHANGE && c !== NOC_SP && c !== NOC).forEach(c => g(c)); // כל גובה פעיל מקבל כרטיסייה (וכפתור ״הוסף לקוח״) — גם בלי לקוחות היום
+  // ״ניהול גובים בדף היומי״: הגובים שבדף (לפי הסדר שנקבע) מקבלים כרטיסייה גם בלי לקוחות היום — חוץ ממי שהוסתר להיום.
+  // גובה שיש לו היום לקוחות או הוצאות — מוצג תמיד (גם אם הוסר מהדף), כדי שאף סכום לא ייעלם מהדף.
+  const C = S.cfg, H = new Set(C ? C.hidden || [] : []), pos = new Map((C ? C.list : []).map((c, i) => [collKey(c), i]));
+  if (S.owner && C) C.list.filter(c => c !== CHANGE && c !== NOC_SP && c !== NOC && !H.has(collKey(c))).forEach(c => g(c));
+  const P = (B) => B.c === NOC ? 1e9 : pos.has(collKey(B.c)) ? pos.get(collKey(B.c)) : 1e6;
   return [...G.values()].map(B => { const exp = r2(B.es.reduce((s, e) => s + num(e.a), 0)), got = r2(B.es.reduce((s, e) => s + gotOf(e), 0)), xp = r2(B.x.reduce((s, x) => s + num(x.a), 0));
-    return { ...B, exp, got, xp, net: r2(got - xp), left: r2(B.es.reduce((s, e) => s + Math.max(0, num(e.a) - gotOf(e)), 0)), nGot: B.es.filter(e => e.s === GOT).length };
-  }).sort((p, q) => (p.c === NOC) - (q.c === NOC) || p.c.localeCompare(q.c, 'he'));
+    const k = collKey(B.c), off = !!C && B.c !== NOC && (H.has(k) || !pos.has(k));
+    return { ...B, exp, got, xp, net: r2(got - xp), left: r2(B.es.reduce((s, e) => s + Math.max(0, num(e.a) - gotOf(e)), 0)), nGot: B.es.filter(e => e.s === GOT).length, off, hid: H.has(k), gotOf, leftOf: openOf };
+  }).sort((p, q) => P(p) - P(q) || p.c.localeCompare(q.c, 'he'));
 }
 // ---- חיפוש לקוח בדף הכללי (בקול או בהקלדה): כל שורות הגבייה של התאריך הפתוח, אצל כל הגובים ----
 // שם פרטי, שם משפחה או חלק מהשם, בכל סדר; אותיות סופיות וסימנים לא משנים. כל גבייה מוצגת בנפרד (גם לאותו שם)
@@ -363,10 +393,10 @@ function renderAll() {
     ${searchHTML()}
     ${homeHTML()}
     ${S.stale ? `<div class="note err cp-stale" role="alert">אין חיבור לעדכון דף הגבייה. הדף המוצג הוא של ${esc(dmy(S.date))} — אי אפשר לרשום עליו. נסה שוב כשיש קליטה.</div>` : ''}
-    <div class="cp-share"><a class="btn wa" href="${esc(wa)}" target="_blank" rel="noopener" data-allwa>שתף קישור בוואטסאפ</a><button type="button" class="btn ghost" data-allpdf>PDF מעודכן</button>${S.owner ? '<button type="button" class="btn ghost" data-addopen>＋ הוסף לקוח להיום</button>' : ''}</div><div id="cp-pdfbox"></div>${addHTML()}
+    <div class="cp-share"><a class="btn wa" href="${esc(wa)}" target="_blank" rel="noopener" data-allwa>שתף קישור בוואטסאפ</a><button type="button" class="btn ghost" data-allpdf>PDF מעודכן</button>${S.owner ? '<button type="button" class="btn ghost" data-addopen>＋ הוסף לקוח להיום</button>' : ''}${S.owner && S.cfg ? '<button type="button" class="btn ghost cp-mng" data-cfgopen>⚙ ניהול גובים בדף היומי</button>' : ''}</div><div id="cp-pdfbox"></div>${addHTML()}
     <div class="cp-sum"><div><span>סה״כ לגבייה</span><b id="cp-s-exp">${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b id="cp-s-got">${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b id="cp-s-left">${fmt(T.left)} ₪</b></div></div>
     <div class="cp-sum cp-sum2"><div><span>סה״כ הוצאות</span><b id="cp-s-xp">${fmt(T.xp)} ₪</b></div><div class="g"><span>נטו למסירה</span><b id="cp-s-net">${fmt(T.net)} ₪</b></div></div>
-    <div id="cp-groups" ${srch ? 'hidden' : ''}>${groups().map(B => `<section class="cp-blk" data-c="${esc(B.c)}"><div class="cp-bh"><h2>${esc(B.c)}</h2><span>${B.es.length} לקוחות · נאסף ${fmt(B.got)} ₪ מתוך ${fmt(B.exp)} ₪ · נשאר ${fmt(B.left)} ₪</span></div>${S.owner && B.c !== NOC ? `<button type="button" class="btn cp-addc" data-addc="${esc(B.c)}">➕ הוסף לקוח ל${esc(B.c)}</button>` : ''}
+    <div id="cp-groups" ${srch ? 'hidden' : ''}>${groups().map(B => `<section class="cp-blk" data-c="${esc(B.c)}"><div class="cp-bh">${S.owner && S.cfg && B.c !== NOC ? `<div class="cp-bt"><h2>${esc(B.c)}</h2><button type="button" class="cp-kb" data-cmenu="${esc(B.c)}" aria-label="אפשרויות ל${esc(B.c)}" aria-expanded="${S.cmenu === B.c}">⋮</button></div>` : `<h2>${esc(B.c)}</h2>`}<span>${B.es.length} לקוחות · נאסף ${fmt(B.got)} ₪ מתוך ${fmt(B.exp)} ₪ · נשאר ${fmt(B.left)} ₪</span>${S.owner && B.off ? `<span class="cp-cfgtag">${B.hid ? 'מוסתר היום' : 'לא ברשימת הדף'} — מוצג כי יש לו היום לקוחות או הוצאות</span>` : ''}</div>${S.owner && S.cmenu === B.c ? cmenuHTML(B) : ''}${S.owner && B.c !== NOC ? `<button type="button" class="btn cp-addc" data-addc="${esc(B.c)}">➕ הוסף לקוח ל${esc(B.c)}</button>` : ''}
       <div class="cp-list">${B.es.map(rowHTML).join('') || '<div class="small muted">אין גביות</div>'}</div>${xpHTML(null, B)}${stlBox(B.c)}</section>`).join('') || '<div class="empty cp-empty">אין עדיין גביות ברשימה של היום</div>'}${spSecHTML(S.es, true)}${stlSum()}</div>
     <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ (לחיצה נוספת מבטלת). לחיצה על השעה — תיקון השעה. לחיצה על הסכום — תיקון הסכום הצפוי או הסכום שנגבה בפועל. כל עריכה נשמרת מיד ומופיעה אצל הגובה.</p>${mvHTML()}`;
   window.scrollTo(0, y);
@@ -602,6 +632,7 @@ async function loadAll(silent) {
   (cv.items || []).slice().reverse().forEach(x => { if (x.seen || !x.key || ['approve', 'reject', 'delok', 'delno', 'time', 'xok', 'xno'].includes(x.kind)) return; if (['req', 'delreq', 'xreq', 'xdel'].includes(x.kind) && x.status !== 'pending') return; const m = ['exp', 'xreq', 'xdel'].includes(x.kind) ? S.xpend : S.pend; if (!m.has(x.key)) m.set(x.key, []); m.get(x.key).push(x); });
   document.title = 'איסוף כללי · ' + dmy(a.date);
   S.q = loadQ(); S.q.forEach(applyLocal);
+  try { const j = await cfgLoad(S.date); if (j) cfgCss(); if (j) S.cfg = { list: j.list || [], hidden: j.hidden || [], all: j.all || [] }; } catch { /* בלי חיבור — נשארת ההגדרה האחרונה */ }
   render(); if (S.q.length) flush(); else if (!silent) status('', '');
 }
 async function load(silent) {
@@ -667,6 +698,9 @@ document.addEventListener('click', (ev) => {
   const dc = ev.target.closest('[data-dec]'); if (dc) { const ok = !!dc.dataset.ok; dc.disabled = true; fetch('/api/cev/' + dc.dataset.dec + '/decide', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approve: ok, opId: uid() }) }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) status('err', j.error || 'לא בוצע'); else status('ok', j.deleted ? 'המחיקה אושרה ✓' : j.status === 'rejected' ? 'הבקשה נדחתה' : 'אושר ✓'); load(true); }).catch(() => { dc.disabled = false; status('wait', 'אין חיבור — נסה שוב'); }); return; }
   const ef = ev.target.closest('[data-efull]'); if (ef) { S.hist = null; S.edit = { key: ef.dataset.efull, f: 'full', err: '' }; return render(); }
   const edd = ev.target.closest('[data-edd]'); if (edd) { const e = ent(edd.dataset.edd); if (!e || gotOf(e) > 0) return; S.hist = null; S.edit = { key: e._k, f: 'dd', err: '' }; return render(); }
+  const km = ev.target.closest('[data-cmenu]'); if (km) { if (!S.owner) return; S.cmenu = S.cmenu === km.dataset.cmenu ? null : km.dataset.cmenu; render(); return; }
+  const cm = ev.target.closest('[data-cm]'); if (cm) { if (!S.owner) return; const c = cm.closest('.cp-blk').dataset.c; cmenuAct(c, cm.dataset.cm); return; }
+  if (ev.target.closest('[data-cfgopen]')) { if (!S.owner || !S.cfg) return; manageOpen({ cfg: S.cfg, date: S.date, dmy, groupOf, onChange: cfgSet, onAskRemove: cfgAsk }); return; }
   const ac = ev.target.closest('[data-addopen],[data-addc]');
   if (ac) { if (!S.owner) return; addOpen({ work: WID, date: S.date, c: ac.dataset.addc || '', colls: collList(), dmy, onAdded: () => load(true) }); return; }
   if (ev.target.closest('[data-addno]')) { S.add = null; return render(); }
@@ -697,7 +731,7 @@ function live() {
   if (es || (!tok && !ALL) || document.hidden) return;
   try {
     es = new EventSource(ALL ? '/api/events' : '/api/public/coll/' + encodeURIComponent(tok) + '/events');
-    es.onmessage = (m) => { if (ALL) { let e = {}; try { e = JSON.parse(m.data); } catch { /* */ } if (e.col === 'mnotes') { mnReload(); return; } if (!(e.col === 'day' || (e.col === 'accounts' && (e.id === WID || (ALL === 'today' && !WID))) || (e.col === 'cev' && (!e.work || e.work === WID)))) return; } clearTimeout(liveT); liveT = setTimeout(() => { if (!S.edit && !S.q.length && !S.busy) load(true); else S.pendingLoad = true; }, 150); };
+    es.onmessage = (m) => { if (ALL) { let e = {}; try { e = JSON.parse(m.data); } catch { /* */ } if (e.col === 'mnotes') { mnReload(); return; } if (e.col === 'settings' && e.id === 'coll_page') { cfgLoad(S.date).then(j => { if (j) { S.cfg = { list: j.list || [], hidden: j.hidden || [], all: j.all || [] }; render(); } }).catch(() => {}); return; } if (!(e.col === 'day' || (e.col === 'accounts' && (e.id === WID || (ALL === 'today' && !WID))) || (e.col === 'cev' && (!e.work || e.work === WID)))) return; } clearTimeout(liveT); liveT = setTimeout(() => { if (!S.edit && !S.q.length && !S.busy) load(true); else S.pendingLoad = true; }, 150); };
     es.onerror = () => { if (es && es.readyState === 2) { es = null; setTimeout(live, 3000); } };
   } catch { es = null; }
 }
