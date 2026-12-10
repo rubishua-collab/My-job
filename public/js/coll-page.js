@@ -594,7 +594,7 @@ async function loadAll(silent) {
   try { S.mn = await mnLoad(S.date); } catch { S.mn = S.mn || []; }
   // כפתורי מנהל (״העבר לגובה אחר״) — רק למנהל מחובר; השרת בודק שוב בכל פעולה
   if (S.mgr === undefined) { S.mgr = false; fetch('/api/me', { cache: 'no-store', credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(j => { S.mgr = !!(j && j.can && j.can.finance); S.owner = !!(j && j.can && j.can.addEntry); if (S.mgr) render(); }).catch(() => { S.mgr = undefined; }); }
-  if (!S.colls.length) fetch('/api/collectors', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : []).then(L => { if (Array.isArray(L) && L.length) { S.colls = L.map(cleanColl).filter(Boolean); if (S.add || S.edit) render(); } }).catch(() => {});
+  if (!S.colls.length) fetch('/api/collectors', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : []).then(L => { if (Array.isArray(L) && L.length) { S.colls = L.map(cleanColl).filter(Boolean); if (S.add || S.edit || S.owner) render(); } }).catch(() => {});
   S.es = (a.entries || []).filter(e => e && (e.n || num(e.a))).map(e => ({ ...e, c: cleanColl(e.c), t: normTime(e.t) || '', s: normStatus(e.s) || '' }));
   S.x = (a.expenses || []).filter(x => x && (x.n || num(x.a))).map(x => ({ _k: x._k, n: x.n || '', a: r2(num(x.a)), t: x.t || '', c: cleanColl(x.c) }));
   S.order = new Map(S.es.map((e, i) => [e._k, i]));
