@@ -25,7 +25,7 @@ export function bwStyle() {
 .bw-day{margin-top:4px}.bw-day h3{font-size:15px;margin:10px 0 4px;color:var(--muted,#5a6678)}
 .bw-mv{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:8px 10px;background:var(--surface,#fff);border:1px solid var(--line,#e3e6ea);border-radius:10px;margin-bottom:6px}
 .bw-mv .n{font-weight:600}.bw-mv .bw-x{grid-column:1/-1;font-size:13px;color:var(--muted,#5a6678)}.bw-mv .acts{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
-.bw-mv.pend{border-style:dashed;background:var(--warn-bg,#FDF0D5)}.bw-mv.off{opacity:.75}
+.bw-mv.pend{border-style:dashed;background:var(--warn-bg,#FDF0D5)}.bw-jo{grid-column:1/-1;margin-top:6px;padding:6px 10px;border-radius:8px;background:#FFF3B0;border:1px solid #E8C36A;color:#6B4E00;font-size:13.5px;font-weight:600}.bw-jo a{color:inherit;text-decoration:underline}tr.jo td{color:#6B4E00;background:#FFF3B0}.bw-mv.off{opacity:.75}
 .bw-m{font-variant-numeric:tabular-nums}.bw-m.neg{color:var(--neg,#B42318)}
 .bw-f{display:grid;grid-template-columns:1fr 2fr auto;gap:6px;align-items:end}.bw-f .in{min-height:44px}
 .bw-fixb{all:unset;cursor:pointer;font-size:13px;color:var(--accent,#0f6e66);text-decoration:underline;padding:6px 0;min-height:32px}
@@ -53,6 +53,7 @@ export function betweenHTML(A, opt = {}) {
     return `<div class="bw-mv${pend ? ' pend' : ''}${off ? ' off' : ''}" data-kind="${m.kind}"><div class="n">${esc(lbl)}${m.n && m.kind !== 'hand' && m.kind !== 'hpend' && m.kind !== 'hrej' ? ' · ' + esc(m.n) : m.kind === 'hand' ? ' · התקבלה' : m.kind === 'hpend' ? ' · ממתינה לאישור' : m.kind === 'hrej' ? ' · לא אושרה' : ''}${m.t ? ` <span class="small muted">${esc(m.t)}</span>` : m.at ? ` <span class="small muted">${hh(m.at)}</span>` : ''}</div>
       <div class="a">${sg === '·' ? `<span class="muted">${bwMoney(m.a)}</span>` : `${sg}${bwMoney(m.a)}`}</div>
       ${m.note || m.by ? `<div class="bw-x">${esc(m.note || '')}${m.by && (m.kind === 'hand' || m.kind === 'hpend' || m.kind === 'hrej') ? `${m.note ? ' · ' : ''}דיווח: ${esc(m.by)}${m.decBy ? ' · ' + (m.kind === 'hrej' ? 'דחה' : 'אישר') + ': ' + esc(m.decBy) + ' ' + hh(m.decAt) : ''}` : ''}</div>` : ''}
+      ${opt.manager && m.jo ? `<div class="bw-jo" role="note">⚠ רשומה רק בחשבון גובים — לא ברשימת האיסוף של היום. אם הכסף באמת יצא — אין צורך לעשות כלום. אם לא — תקן או מחק אותה בחשבון הגובים.${(m.refs || []).find(r => r.k === 'c') ? ` <a href="#/acc/${encodeURIComponent((m.refs || []).find(r => r.k === 'c').id)}">פתח את חשבון הגובים</a>` : ''}</div>` : ''}
       ${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}</div>`;
   };
   const row = (l, v, cls = '') => `<tr class="${cls}"><td>${l}</td><td class="a">${v}</td></tr>`;
@@ -96,6 +97,7 @@ export function betweenHTML(A, opt = {}) {
         ${row(single && A.to === A.today ? '= נותר למסור' : '= יתרה בסוף התקופה', bwMoney(P.after), 't')}
         ${P.hpend ? row('מסירות שממתינות לאישור (לא נוכו)', bwMoney(P.hpend), 'p') : ''}
         ${P.xpend ? row('הוצאות שממתינות לאישור (לא נוכו)', bwMoney(P.xpend), 'p') : ''}
+        ${opt.manager && P.jo ? row(`⚠ מתוך ההוצאות: ${P.joN === 1 ? 'הוצאה אחת רשומה' : P.joN + ' הוצאות רשומות'} רק בחשבון גובים — לבדיקה (${P.joN === 1 ? 'מסומנת' : 'מסומנות'} בצהוב למטה)`, bwMoney(P.jo), 'p jo') : ''}
         ${P.xmgr ? row('הוצאות ששילם המנהל (לא מנוכות מהגובה)', bwMoney(P.xmgr), 'p') : ''}
         ${P.loanMgr ? row('הלוואות שנמסרו מכספי המנהל (לא מנוכות)', bwMoney(P.loanMgr), 'p') : ''}
         ${row(`נותר לאסוף מלקוחות בתקופה (${P.n} שורות)`, bwMoney(P.left), 'p')}

@@ -98,7 +98,9 @@ export async function register(ctx) {
       const d = x.date || ''; if (!d || d < start) continue;
       const k = expKeyOf(x, byId);
       const pending = !!k.key && pend.has(k.key);
-      out.push({ kind: x.nf ? 'xmgr' : pending ? 'xpend' : 'exp', date: d, n: x.n, a: x.a, refs: (x.refs || []).map(r => ({ k: r.k, id: r.id, date: r.date })), ...(x.lk ? { lk: x.lk } : {}), eff: x.nf || pending ? 0 : -x.a, key: k.key, work: k.work,
+      // v114: הוצאה שרשומה רק ב״חשבון גובים״ ביום שיש לו רשימת איסוף — ממשיכה להיות מנוכה, ומסומנת לבדיקת המנהל
+      const jo = x.srcs[0] === 'c' && !x.pairW && tableDays(L).has(x.date);
+      out.push({ kind: x.nf ? 'xmgr' : pending ? 'xpend' : 'exp', date: d, n: x.n, a: x.a, refs: (x.refs || []).map(r => ({ k: r.k, id: r.id, date: r.date })), ...(x.lk ? { lk: x.lk } : {}), ...(jo ? { jo: 1 } : {}), eff: x.nf || pending ? 0 : -x.a, key: k.key, work: k.work,
         note: x.nf ? 'שולם על ידי המנהל — לא מנוכה' : pending ? 'ממתינה לאישור — עוד לא נוכתה' : '' });
     }
     for (const h of db.prepare('SELECT * FROM handovers WHERE ck=? AND date>=? ORDER BY at').all(ck, start)) {
@@ -135,7 +137,7 @@ export async function register(ctx) {
     return {
       c: cleanColl(cName), ck, start: C.start, open, openSet: !!o, from, to, today,
       now: { toHand: nowBal, pendingHand: pendHand, afterPending: r2(nowBal - pendHand), pendingExp: pendExp, left: leftOf(ck, S, today, today).left },
-      period: { before, after, loan: r2(sum(inR.filter(m => m.kind === 'exp' && m.lk === 'מתן הלוואה').map(m => m.a))), loanMgr: loanMgrOf(ck, from, to), got: T(['got']), trin: T(['trin']), trout: T(['trout']), exp: T(['exp']), xpend: T(['xpend']), xmgr: T(['xmgr']), hand: T(['hand']), hpend: T(['hpend']), ...leftOf(ck, S, from, to) },
+      period: { before, after, loan: r2(sum(inR.filter(m => m.kind === 'exp' && m.lk === 'מתן הלוואה').map(m => m.a))), loanMgr: loanMgrOf(ck, from, to), got: T(['got']), trin: T(['trin']), trout: T(['trout']), exp: T(['exp']), xpend: T(['xpend']), xmgr: T(['xmgr']), hand: T(['hand']), hpend: T(['hpend']), jo: r2(sum(inR.filter(m => m.jo && m.kind === 'exp').map(m => m.a))), joN: inR.filter(m => m.jo && m.kind === 'exp').length, ...leftOf(ck, S, from, to) },
       moves: inR,
       closes: db.prepare('SELECT * FROM dayclose WHERE ck=? AND date>=? AND date<=? ORDER BY date').all(ck, from, to).map(x => closeInfo(x, all, open)),
       corrections: db.prepare("SELECT * FROM corrections WHERE ck=? AND (status='pending' OR (date>=? AND date<=?)) ORDER BY at").all(ck, from, to).map(pubCorr),

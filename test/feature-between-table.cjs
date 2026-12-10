@@ -32,29 +32,30 @@ const OS = 'אושר', SH = 'שימרי';
   ]; d.expenses = [{ _k: 'x1', n: 'דלק', a: 100, c: OS }]; });
   const CA = (await api('POST', '/api/accounts', { kind: 'collectors', date: DATE, opId: 'c' })).id;
   await put(CA, d => { d.entries = [{ k: 'd', n: 'לעבור דמה', a: 3000, c: OS }, { k: 'd', n: 'חלקי דמה', a: 1000, c: OS }, { k: 'd', n: 'מלא דמה', a: 2000, c: OS },
-    { k: 'd', n: 'אסף אחר דמה', a: 700, c: OS }, { k: 'd', n: 'רק ביומן דמה', a: 400, c: OS }]; });
+    { k: 'd', n: 'אסף אחר דמה', a: 700, c: OS }, { k: 'd', n: 'רק ביומן דמה', a: 400, c: OS },
+    { k: 'e', n: 'דלק', a: 100, c: OS }, { k: 'e', n: 'משכורת דמה', a: 300, c: OS }]; }); // הוצאות: ״דלק״ גם בטבלה; ״משכורת״ רק ביומן
   // לפני 3 ימים: רק ״חשבון גובים״ (בלי רשימת איסוף) — היסטוריה, נספרת כמו קודם
   const CH = (await api('POST', '/api/accounts', { kind: 'collectors', date: D3, opId: 'ch' })).id;
-  await put(CH, d => { d.entries = [{ k: 'd', n: 'היסטוריה דמה', a: 900, c: OS }]; });
+  await put(CH, d => { d.entries = [{ k: 'd', n: 'היסטוריה דמה', a: 900, c: OS }, { k: 'e', n: 'מפרעה ישנה דמה', a: 50, c: OS }]; });
   const acc = (c, from = D3, to = DATE) => api('GET', `/api/between/account?c=${encodeURIComponent(c)}&from=${from}&to=${to}`);
 
   await step('״לעבור״ בטבלה לא נספר, חלקי נספר לפי מה שנגבה (500), מלא נספר פעם אחת, ושורה שרק ביומן (ביום עם טבלה) לא נספרת', async () => {
     const A = await acc(OS, DATE, DATE); const got = A.moves.filter(x => x.kind === 'got');
     assert.deepStrictEqual(got.map(x => [x.n, x.a]).sort(), [['חלקי דמה', 500], ['מלא דמה', 2000]]);
-    assert.strictEqual(A.period.got, 2500); assert.strictEqual(A.period.exp, 100); assert.strictEqual(A.period.after - A.period.before, 2400);
+    assert.strictEqual(A.period.got, 2500); assert.strictEqual(A.period.exp, 400); assert.strictEqual(A.period.after - A.period.before, 2100);
   });
   await step('״אסף בפועל: שימרי״ — הכסף נספר אצל שימרי פעם אחת, לא אצל אושר', async () => {
     const S = await acc(SH, DATE, DATE); assert.deepStrictEqual(S.moves.filter(x => x.kind === 'got').map(x => [x.n, x.a]), [['אסף אחר דמה', 700]]);
   });
   await step('יום היסטורי בלי רשימת איסוף: השורה מ״חשבון גובים״ נספרת כמו קודם (900)', async () => {
-    const A = await acc(OS, D3, D3); assert.strictEqual(A.period.got, 900);
-    const T = await acc(OS); assert.strictEqual(T.now.toHand, 900 + 2400);
+    const A = await acc(OS, D3, D3); assert.strictEqual(A.period.got, 900); assert.strictEqual(A.period.exp, 50); assert.ok(!A.moves.some(m => m.jo), 'יום בלי טבלה — לא מסומן');
+    const T = await acc(OS); assert.strictEqual(T.now.toHand, 850 + 2100);
   });
   await step('״החשבון בינינו״ של היום = ״סיכום סוף יום״ מהטבלה (2,500 − 100), ו״מי אסף?״ לא מציג את שורות היומן שלא נספרו', async () => {
     const D = (await api('GET', '/api/settle/day?date=' + DATE)).accounts[0].list.find(g => g.c === OS);
     assert.deepStrictEqual([D.got, D.exp, D.end], [3200, 100, 3100]); // בטבלה: 700 של ״אסף אחר״ נשאר בשורה של אושר (לידיעה)
     const A = await api('GET', '/api/settle/audit'); const r = A.rows.find(x => x.c === OS && x.date === DATE);
-    assert.ok(r && r.causes.every(c => c.text.includes('אסף אחר דמה')), JSON.stringify(r)); // ההפרש היחיד: ״אסף בפועל״ — לא מהיומן
+    assert.ok(r && r.causes.filter(c => c.kind.endsWith('got')).every(c => c.text.includes('אסף אחר דמה')), JSON.stringify(r)); // בגביות — רק ״אסף בפועל״, לא מהיומן
     const U = await api('GET', '/api/between/unknown-by'); const names = JSON.stringify(U);
     assert.ok(!names.includes('לעבור דמה') && !names.includes('רק ביומן דמה'), names);
   });
@@ -63,9 +64,22 @@ const OS = 'אושר', SH = 'שימרי';
     const g = await b.newContext({ ...devices['iPhone 13'], locale: 'he-IL' }); const p = await g.newPage(); p.on('pageerror', e => errs.push('גובה: ' + e.message));
     await p.goto(URL + '/#/login'); await p.fill('input[name=u]', 'osh'); await p.fill('input[name=p]', 'Coll-pass-12'); await p.click('form button'); await p.waitForTimeout(1500);
     const mine = (await call(g, 'GET', `/api/between/account?c=x&from=${DATE}&to=${DATE}`)).j; assert.strictEqual(mine.c, OS); assert.strictEqual(mine.period.got, 2500);
+    await p.goto(URL + '/#/between/me'); await p.waitForFunction(() => /2,500/.test(document.body.innerText), null, { timeout: 8000 }); assert.strictEqual(await p.locator('.bw-jo,tr.jo').count(), 0, 'לגובה אין סימון צהוב');
     await m.goto(URL + '/#/between/' + encodeURIComponent(OS)); await m.waitForFunction(() => /2,500/.test(document.body.innerText), null, { timeout: 8000 });
     assert.ok(!(await m.innerText('body')).includes('לעבור דמה'));
     await g.close();
+  });
+  await step('הוצאה שרשומה רק ב״חשבון גובים״: ממשיכה להיות מנוכה (אין שינוי בסכום), מסומנת בצהוב אצל המנהל בלבד, עם קישור לחשבון הגובים', async () => {
+    const A = await acc(OS, DATE, DATE); const x = A.moves.filter(m => m.kind === 'exp');
+    assert.deepStrictEqual(x.map(m => [m.n, m.a, !!m.jo]).sort(), [['דלק', 100, false], ['משכורת דמה', 300, true]]);
+    assert.deepStrictEqual([A.period.jo, A.period.joN], [300, 1]);
+    await m.goto(URL + '/#/between/' + encodeURIComponent(OS)); await m.waitForSelector('.bw-jo');
+    assert.strictEqual(await m.locator('.bw-jo').count(), 1);
+    const row = m.locator('.bw-mv', { hasText: 'משכורת דמה' }); assert.match(await row.locator('.bw-jo').innerText(), /רשומה רק בחשבון גובים/);
+    assert.strictEqual(await row.locator('.bw-jo a').getAttribute('href'), '#/acc/' + CA);
+    assert.match(await m.innerText('tr.jo'), /הוצאה אחת רשומה רק בחשבון גובים[\s\S]*300/);
+    assert.strictEqual(await m.locator('.bw-mv', { hasText: 'דלק' }).locator('.bw-jo').count(), 0);
+    await row.screenshot({ path: path.join(os.tmpdir(), 'bw-jo-row.png') }); await m.locator('.bw-calc').screenshot({ path: path.join(os.tmpdir(), 'bw-jo-calc.png') });
   });
   await step('שינוי בטבלה מתעדכן ב״החשבון בינינו״: ״לעבור״ ⟵ ״נאסף״ = +3,000', async () => {
     await put(W, d => { const e = d.entries.find(x => x.n === 'לעבור דמה'); e.s = 'נאסף'; });
