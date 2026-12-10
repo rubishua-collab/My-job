@@ -13,6 +13,14 @@ export async function register(ctx) {
   const forColl = (n, k) => ({ id: n.id, text: n.text, dur: n.dur, until: n.until || '', by: n.by || '', at: n.at, ver: n.ver || 1, ack: pubAck(n, k) });
   ctx.mnEntries = (entries, date, k) => { const L = all().filter(n => mnActive(n, date)); return entries.map(e => { const m = mnFor(L, e, date); return m.length ? { ...e, mn: m.map(n => forColl(n, k)) } : e; }); };
 
+  const create = (v, e, work, user) => {
+    const t = now(), id = 'MN' + t.toString(36) + Math.random().toString(36).slice(2, 6), cl = mnClient(e);
+    const data = { text: v.text, dur: v.dur, date: v.date, until: v.until, rk: String(e._k || ''), ph: cl.ph, nk: cl.nk, n: String(e.n || ''), work: String(work || ''), by: user.name, at: t, ver: 1, acks: {} };
+    const out = putDoc('mnotes', id, data, { user, action: 'הערת מנהל', item: data.n, note: v.text.slice(0, 80) });
+    return { note: { id, ...data }, version: out.version };
+  };
+  // הערה שנכתבת יחד עם הוספת לקוח לגבייה (work-add.js) — אותה בדיקה ואותה שמירה
+  ctx.mnCreate = (b, e, work, user, today) => { const v = mnCheck(b, today); if (v.err) throw err(400, 'הערת מנהל: ' + v.err); return create(v, e, work, user); };
   // מנהל: כל ההערות הפעילות בתאריך (כולל מי קרא ומתי)
   r.get('/api/mnotes', (req, res, { user, q }) => {
     need(can.finance(user), 'רק המנהל רואה את כל הערות המנהל');
@@ -33,10 +41,7 @@ export async function register(ctx) {
         return { note: { id: cur.id, ...data }, version: out.version };
       }
       const e = body.row || {}; if (!e._k && !e.n) throw err(400, 'חסר הלקוח');
-      const id = 'MN' + t.toString(36) + Math.random().toString(36).slice(2, 6), cl = mnClient(e);
-      const data = { text: v.text, dur: v.dur, date: v.date, until: v.until, rk: String(e._k || ''), ph: cl.ph, nk: cl.nk, n: String(e.n || ''), work: String(body.work || ''), by: user.name, at: t, ver: 1, acks: {} };
-      const out = putDoc('mnotes', id, data, { user, action: 'הערת מנהל', item: data.n, note: v.text.slice(0, 80) });
-      return { note: { id, ...data }, version: out.version };
+      return create(v, e, body.work, user);
     });
   });
   // מנהל: מחיקה (נשמרת ביומן — אפשר לשחזר)

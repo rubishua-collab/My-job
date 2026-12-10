@@ -63,4 +63,5 @@ export const can = {
   restore: u => u && u.role === 'owner',
   send: u => u && (u.role === 'owner' || u.role === 'manager'),
   waConfig: u => u && u.role === 'owner',
+  addEntry: u => u && u.role === 'owner', // הוספת לקוח לגבייה היומית — רק בעל התוכנה (המנהל הראשי)
 };

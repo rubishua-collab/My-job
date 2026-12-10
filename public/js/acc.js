@@ -124,7 +124,7 @@ function header(ctx, extra = '') {
   const a = ctx.a;
   if (a.kind === 'pmonth') return pmHeader(ctx);
   return `<div class="band"><div class="grow"><div class="eyebrow">${KINDS[a.kind]} · ${esc(weekday(a.date))}</div><h1>${esc(a.title || KINDS[a.kind])}</h1><div class="acctimes band-t" data-acctimes>${timesHTML(a._times)}</div></div>
-  <div class="row no-print">${App.can.finance ? `<a class="btn sm" href="#/acc/${a.id}?edit=1">עריכה</a>` : ''}${SaveCtl.button('id="hsave"')}${a.kind === 'work' && App.can.finance ? '<span class="pr-add"><button class="btn sm" data-act="print">הדפסה</button><button class="btn sm" type="button" id="addcl" aria-label="הוספה של לקוח לאיסוף של היום">＋ הוספה של לקוח</button></span>' : '<button class="btn sm" data-act="print">הדפסה</button>'}${(R.accountActions[a.kind] || []).concat(R.accountActions['*'] || []).map((x, i) => (!x.can || x.can(App, a)) ? `<button class="btn sm" data-xact="${i}">${esc(x.label)}</button>` : '').join('')}${extra}</div></div>
+  <div class="row no-print">${App.can.finance ? `<a class="btn sm" href="#/acc/${a.id}?edit=1">עריכה</a>` : ''}${SaveCtl.button('id="hsave"')}${a.kind === 'work' && App.can.finance ? '<span class="pr-add"><button class="btn sm" data-act="print">הדפסה</button>' + (App.can.addEntry ? '<button class="btn sm" type="button" id="addcl" aria-label="הוספה של לקוח לאיסוף של היום">＋ הוספה של לקוח</button>' : '') + '</span>' : '<button class="btn sm" data-act="print">הדפסה</button>'}${(R.accountActions[a.kind] || []).concat(R.accountActions['*'] || []).map((x, i) => (!x.can || x.can(App, a)) ? `<button class="btn sm" data-xact="${i}">${esc(x.label)}</button>` : '').join('')}${extra}</div></div>
   <div class="daybar no-print"><button class="btn ghost sm" id="dprev">‹ יום קודם</button><button class="btn ghost sm" id="dnext">יום הבא ›</button>${App.can.finance ? `<span class="grow"></span><button class="btn sm" id="dnew">פתיחת יום חדש</button><button class="btn danger sm" id="dclear">ניקוי הדף הנוכחי</button>` : ''}</div>`;
 }
 
@@ -533,7 +533,7 @@ export function workRow(ctx, e, gname) {
     ${e.areq ? `<div class="dgline areqline"><span class="pill warn">בקשה לשינוי סכום</span><span>${money(num(e.a))} ← ${money(num(e.areq.a))}</span>${e.areq.reason ? `<span class="small muted">סיבה: ${esc(e.areq.reason)}</span>` : ''}<span class="small muted">— לאישור ב״עדכוני גובים״</span></div>` : ''}
     ${dgLine(ctx, e)}
     ${ctx.part && ctx.part.key === e._k ? partPanel(ctx, e) : ''}
-    <div class="m">${courier}${e.p ? `<a href="tel:${esc(e.p)}">${esc(fmtPhone(e.p))}</a>` : '<span class="neg">אין טלפון</span>'}${e.pmt ? `<span>${esc(e.pmt)}</span>` : ''}${e.mk ? `<span>סומן ע״י ${esc(e.mk.u)} ${when(e.mk.at)}</span>` : ''}</div>
+    <div class="m">${courier}${e.p ? `<a href="tel:${esc(e.p)}">${esc(fmtPhone(e.p))}</a>` : '<span class="neg">אין טלפון</span>'}${e.pmt ? `<span>${esc(e.pmt)}</span>` : ''}${e.addr ? `<span>📍 ${esc(e.addr)}</span>` : ''}${e.mk ? `<span>סומן ע״י ${esc(e.mk.u)} ${when(e.mk.at)}</span>` : ''}</div>
     ${mnBlockHTML(mnFor(ctx.mn, e, ctx.a.date), { mode: App.can.finance ? 'mgr' : 'view', c: e.c, rk: e._k })}
     <div class="st no-print"${busy ? ' aria-busy="true"' : ''}>${['נאסף', 'לא נאסף', 'לעבור', 'לא ענו'].map(x => `<button data-s="${x}" aria-pressed="${s === x}" data-mark="${esc(e._k)}|${s === x ? '' : x}"${busy ? ' disabled' : ''}>${x}</button>`).join('')}</div>
     ${busy ? `<div class="mkst no-print" role="status">⏳ שומר ${mk.s ? '״' + esc(mk.s) + '״' : 'ביטול סימון'}…</div>` : ''}
@@ -670,9 +670,12 @@ function addClientSheet(ctx) {
     qt = setTimeout(async () => { try { found = (await get('/api/search?q=' + encodeURIComponent(q))).slice(0, 6); } catch { found = []; }
       box.hidden = !found.length; box.innerHTML = found.map((c, i) => `<button type="button" class="li noc link" data-acpick="${i}" style="text-align:start;width:100%"><div class="t">${esc(c.name)}</div><div class="m"><span>${esc((c.phones || []).map(fmtPhone).join(' · ') || 'אין טלפון')}</span>${(c.collectors || []).length ? `<span>${esc(c.collectors.join(', '))}</span>` : ''}</div></button>`).join(''); }, 250); };
   $('#ac-found', s.el).onclick = (e) => { const b = e.target.closest('[data-acpick]'); if (!b) return; const c = found[+b.dataset.acpick]; $('#ac-n', s.el).value = c.name; $('#ac-p', s.el).value = (c.phones || [])[0] ? fmtPhone(c.phones[0]) : ''; $('#ac-found', s.el).hidden = true; $('#ac-a', s.el).focus(); };
-  $('#acf', s.el).onsubmit = async (ev) => {
-    ev.preventDefault(); if (busy) return; // לחיצה כפולה — שורה אחת
-    const v = (id) => $('#' + id, s.el).value.trim(), body = { c: sel.value, n: v('ac-n'), a: v('ac-a'), p: v('ac-p'), t: v('ac-t'), nt: v('ac-nt'), opId };
+  $('#acf', s.el).onsubmit = (ev) => { ev.preventDefault(); send(); };
+  // לקוח שכבר בגבייה של היום: איחוד / גבייה נפרדת / העברה לגובה הזה / ביטול (השרת לא מוסיף בלי בחירה)
+  $('#ac-err', s.el).onclick = (ev) => { const t = ev.target.closest('[data-acdup]'); if (!t || t.disabled) return; const [m, k] = t.dataset.acdup.split('|'); if (m === 'x') { $('#ac-err', s.el).innerHTML = ''; return; } send({ dup: m, ...(k ? { key: k } : {}) }); };
+  const send = async (extra = {}) => {
+    if (busy) return; // לחיצה כפולה — שורה אחת
+    const v = (id) => $('#' + id, s.el).value.trim(), body = { c: sel.value, n: v('ac-n'), a: v('ac-a'), p: v('ac-p'), t: v('ac-t'), nt: v('ac-nt'), opId, ...extra };
     const err = !body.c ? 'בחר גובה' : !body.n ? 'כתוב את שם הלקוח' : !(num(body.a) > 0) ? 'כתוב סכום מתוכנן לאיסוף' : '';
     if (err) { $('#ac-err', s.el).innerHTML = `<div class="note err" role="alert">${esc(err)}</div>`; return; }
     busy = true; const b = $('#ac-ok', s.el); b.disabled = true; b.textContent = 'שומר…'; SaveCtl.saving();
@@ -681,7 +684,10 @@ function addClientSheet(ctx) {
       if (!(ctx.a.entries || []).some(x => x._k === r.entry._k)) ctx.a.entries = (ctx.a.entries || []).concat([r.entry]);
       if (r.version > ctx.a._version) ctx.a._version = r.version;
       s.close(); redraw(ctx); SaveCtl.saved(); toast(`${r.entry.n} נוסף לאיסוף של ${r.entry.c} ✓`);
-    } catch (x) { busy = false; b.disabled = false; b.textContent = 'הוסף לאיסוף היומי'; SaveCtl.failed(); $('#ac-err', s.el).innerHTML = `<div class="note err" role="alert">לא נשמר — ${esc(x.network ? 'אין קליטה. לחץ שוב — לא יירשם פעמיים.' : x.message)}</div>`; }
+    } catch (x) { busy = false; b.disabled = false; b.textContent = 'הוסף לאיסוף היומי';
+      if (x.status === 409 && Array.isArray(x.dup)) { SaveCtl.saved(); const A = num(body.a);
+        $('#ac-err', s.el).innerHTML = `<div class="note warn" role="alert"><b>${esc(body.n)} כבר בגבייה של היום</b>${x.dup.map(e => `<div style="margin-top:6px">אצל <b>${esc(e.c || 'ללא גובה')}</b> · ${money(e.a)}${e.got > 0 ? ' · נאסף ' + money(e.got) : ' · טרם נאסף'}<div class="row" style="margin-top:4px"><button type="button" class="btn sm" data-acdup="merge|${esc(e._k)}">איחוד (${esc(fmt(r2(e.a + A)))} ₪)</button><button type="button" class="btn ghost sm" data-acdup="move|${esc(e._k)}"${e.got > 0 || collKey(e.c) === collKey(body.c) ? ' disabled' : ''}>העברה ל${esc(body.c)}</button></div></div>`).join('')}<div class="row" style="margin-top:8px"><button type="button" class="btn ghost sm" data-acdup="separate">גבייה נפרדת</button><button type="button" class="btn ghost sm" data-acdup="x">ביטול</button></div></div>`; return; }
+      SaveCtl.failed(); $('#ac-err', s.el).innerHTML = `<div class="note err" role="alert">לא נשמר — ${esc(x.network ? 'אין קליטה. לחץ שוב — לא יירשם פעמיים.' : x.message)}</div>`; }
   };
   setTimeout(() => { const i = $(ctx.coll ? '#ac-q' : '#ac-c', s.el); if (i) i.focus(); }, 50);
 }

@@ -1,10 +1,11 @@
 // דף הגבייה של הגובה (נפתח מה-PDF או מהודעת הוואטסאפ): הרשימה שלו לתאריך, ממוינת לפי שעה.
 // סימון ״נאסף״ / ביטול, תיקון סכום ושעה — כל פעולה נשמרת מיד לפי המזהה של הלקוח (לא לפי המקום ברשימה).
 // בלי חיבור: הפעולה נשמרת בטלפון (״ממתינה לסנכרון״) ונשלחת שוב כשהחיבור חוזר, עם אותו מזהה פעולה — לא נרשמת פעמיים.
-import { normTime, timeMin, r2, num, normStatus, cleanColl, collKey } from './calc.js';
+import { normTime, timeMin, r2, num, normStatus, cleanColl, collKey, CHANGE, NOC_SP } from './calc.js';
 import { settleHTML, settleSumHTML, settleCss } from './settle.js';
 import { dayCalc, dayOf } from './day-calc.js';
 import { mnFor } from './mnotes-lib.js';
+import { addOpen } from './coll-add.js';
 import { mnBlockHTML, mnAddBtnHTML, mnOpen, mnLoad, mnAck, mnConfirmDelete } from './mnotes-ui.js';
 
 // קישור ליום מסוים (#token — מה-PDF / הוואטסאפ) או קישור קבוע ״הגבייה שלי״ (?k=token — הסמל במסך הבית, נפתח תמיד להיום)
@@ -146,7 +147,7 @@ function rowHTML(e) {
   return `<div class="cp-row${got ? ' got' : ''}${part ? ' part' : ''}${over ? ' over' : ''}" data-k="${esc(e._k)}">
     <button type="button" class="cp-ck${lk ? ' lock' : ''}" role="checkbox" aria-checked="${got}" ${lk ? 'aria-disabled="true" ' : ''}data-ck="${esc(e._k)}" aria-label="${lk ? 'נבדק במשרד —' : got ? 'בטל סימון ״נאסף״ של' : 'סמן ״נאסף״ —'} ${esc(e.n)}"></button>
     <button type="button" class="cp-t${e.t ? '' : ' none'}" data-et="${esc(e._k)}" aria-label="שעה של ${esc(e.n)}">${e.t ? esc(e.t) : 'שעה'}</button>
-    <div class="cp-n"><b>${esc(e.n)}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</b>${e.p ? `<a href="tel:${esc(e.p)}">${esc(e.p)}</a>` : ''}<span class="stl-tag ${got ? (part ? 'part' : over ? 'over' : 'got') : 'wait'}">${got ? (part ? 'שולם חלקית' : over ? 'נגבה יותר' : 'נאסף') : 'ממתין'}</span></div>
+    <div class="cp-n"><b>${esc(e.n)}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</b>${e.p ? `<a href="tel:${esc(e.p)}">${esc(e.p)}</a>` : ''}${e.addr ? `<span class="cp-addr">📍 ${esc(e.addr)}</span>` : ''}<span class="stl-tag ${got ? (part ? 'part' : over ? 'over' : 'got') : 'wait'}">${got ? (part ? 'שולם חלקית' : over ? 'נגבה יותר' : 'נאסף') : 'ממתין'}</span></div>
     <button type="button" class="cp-a" data-ea="${esc(e._k)}" aria-label="${ALL ? 'תיקון הסכום הצפוי או הנגבה של' : 'בקשה לשינוי הסכום של'} ${esc(e.n)}">${fmt(e.a)} ₪</button>
     ${part ? `<div class="cp-pl">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | נותר לגבייה ${fmt(r2(num(e.a) - num(e.ga)))} ₪</div>` : ''}
     ${over ? `<div class="cp-pl cp-over">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | שולם מעבר למתוכנן ${fmt(r2(num(e.ga) - num(e.a)))} ₪</div>` : ''}
@@ -238,6 +239,7 @@ async function mevSeen(id) {
 function groups() {
   const G = new Map(); const g = (c) => { const k = collKey(c) || '~'; if (!G.has(k)) G.set(k, { c: c || NOC, es: [], x: [] }); return G.get(k); };
   sorted().filter(e => !e.sp).forEach(e => g(cleanColl(e.c)).es.push(e)); S.x.forEach(x => g(cleanColl(x.c)).x.push(x));
+  if (S.owner) collList().filter(c => c !== CHANGE && c !== NOC_SP && c !== NOC).forEach(c => g(c)); // כל גובה פעיל מקבל כרטיסייה (וכפתור ״הוסף לקוח״) — גם בלי לקוחות היום
   return [...G.values()].map(B => { const exp = r2(B.es.reduce((s, e) => s + num(e.a), 0)), got = r2(B.es.reduce((s, e) => s + gotOf(e), 0)), xp = r2(B.x.reduce((s, x) => s + num(x.a), 0));
     return { ...B, exp, got, xp, net: r2(got - xp), left: r2(B.es.reduce((s, e) => s + Math.max(0, num(e.a) - gotOf(e)), 0)), nGot: B.es.filter(e => e.s === GOT).length };
   }).sort((p, q) => (p.c === NOC) - (q.c === NOC) || p.c.localeCompare(q.c, 'he'));
@@ -361,10 +363,10 @@ function renderAll() {
     ${searchHTML()}
     ${homeHTML()}
     ${S.stale ? `<div class="note err cp-stale" role="alert">אין חיבור לעדכון דף הגבייה. הדף המוצג הוא של ${esc(dmy(S.date))} — אי אפשר לרשום עליו. נסה שוב כשיש קליטה.</div>` : ''}
-    <div class="cp-share"><a class="btn wa" href="${esc(wa)}" target="_blank" rel="noopener" data-allwa>שתף קישור בוואטסאפ</a><button type="button" class="btn ghost" data-allpdf>PDF מעודכן</button><button type="button" class="btn ghost" data-addopen aria-expanded="${!!S.add}">＋ הוסף לקוח להיום</button></div><div id="cp-pdfbox"></div>${addHTML()}
+    <div class="cp-share"><a class="btn wa" href="${esc(wa)}" target="_blank" rel="noopener" data-allwa>שתף קישור בוואטסאפ</a><button type="button" class="btn ghost" data-allpdf>PDF מעודכן</button>${S.owner ? '<button type="button" class="btn ghost" data-addopen>＋ הוסף לקוח להיום</button>' : ''}</div><div id="cp-pdfbox"></div>${addHTML()}
     <div class="cp-sum"><div><span>סה״כ לגבייה</span><b id="cp-s-exp">${fmt(T.exp)} ₪</b></div><div class="g"><span>נאסף</span><b id="cp-s-got">${fmt(T.got)} ₪</b></div><div><span>נשאר</span><b id="cp-s-left">${fmt(T.left)} ₪</b></div></div>
     <div class="cp-sum cp-sum2"><div><span>סה״כ הוצאות</span><b id="cp-s-xp">${fmt(T.xp)} ₪</b></div><div class="g"><span>נטו למסירה</span><b id="cp-s-net">${fmt(T.net)} ₪</b></div></div>
-    <div id="cp-groups" ${srch ? 'hidden' : ''}>${groups().map(B => `<section class="cp-blk" data-c="${esc(B.c)}"><div class="cp-bh"><h2>${esc(B.c)}</h2><span>${B.es.length} לקוחות · נאסף ${fmt(B.got)} ₪ מתוך ${fmt(B.exp)} ₪ · נשאר ${fmt(B.left)} ₪</span></div>
+    <div id="cp-groups" ${srch ? 'hidden' : ''}>${groups().map(B => `<section class="cp-blk" data-c="${esc(B.c)}"><div class="cp-bh"><h2>${esc(B.c)}</h2><span>${B.es.length} לקוחות · נאסף ${fmt(B.got)} ₪ מתוך ${fmt(B.exp)} ₪ · נשאר ${fmt(B.left)} ₪</span></div>${S.owner && B.c !== NOC ? `<button type="button" class="btn cp-addc" data-addc="${esc(B.c)}">➕ הוסף לקוח ל${esc(B.c)}</button>` : ''}
       <div class="cp-list">${B.es.map(rowHTML).join('') || '<div class="small muted">אין גביות</div>'}</div>${xpHTML(null, B)}${stlBox(B.c)}</section>`).join('') || '<div class="empty cp-empty">אין עדיין גביות ברשימה של היום</div>'}${spSecHTML(S.es, true)}${stlSum()}</div>
     <p class="cp-sep">לחיצה על התיבה מסמנת ״נאסף״ (לחיצה נוספת מבטלת). לחיצה על השעה — תיקון השעה. לחיצה על הסכום — תיקון הסכום הצפוי או הסכום שנגבה בפועל. כל עריכה נשמרת מיד ומופיעה אצל הגובה.</p>${mvHTML()}`;
   window.scrollTo(0, y);
@@ -591,7 +593,7 @@ async function loadAll(silent) {
   S.state = 'on'; S.c = 'איסוף כללי'; S.date = a.date;
   try { S.mn = await mnLoad(S.date); } catch { S.mn = S.mn || []; }
   // כפתורי מנהל (״העבר לגובה אחר״) — רק למנהל מחובר; השרת בודק שוב בכל פעולה
-  if (S.mgr === undefined) { S.mgr = false; fetch('/api/me', { cache: 'no-store', credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(j => { S.mgr = !!(j && j.can && j.can.finance); if (S.mgr) render(); }).catch(() => { S.mgr = undefined; }); }
+  if (S.mgr === undefined) { S.mgr = false; fetch('/api/me', { cache: 'no-store', credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(j => { S.mgr = !!(j && j.can && j.can.finance); S.owner = !!(j && j.can && j.can.addEntry); if (S.mgr) render(); }).catch(() => { S.mgr = undefined; }); }
   if (!S.colls.length) fetch('/api/collectors', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : []).then(L => { if (Array.isArray(L) && L.length) { S.colls = L.map(cleanColl).filter(Boolean); if (S.add || S.edit) render(); } }).catch(() => {});
   S.es = (a.entries || []).filter(e => e && (e.n || num(e.a))).map(e => ({ ...e, c: cleanColl(e.c), t: normTime(e.t) || '', s: normStatus(e.s) || '' }));
   S.x = (a.expenses || []).filter(x => x && (x.n || num(x.a))).map(x => ({ _k: x._k, n: x.n || '', a: r2(num(x.a)), t: x.t || '', c: cleanColl(x.c) }));
@@ -665,7 +667,8 @@ document.addEventListener('click', (ev) => {
   const dc = ev.target.closest('[data-dec]'); if (dc) { const ok = !!dc.dataset.ok; dc.disabled = true; fetch('/api/cev/' + dc.dataset.dec + '/decide', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approve: ok, opId: uid() }) }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) status('err', j.error || 'לא בוצע'); else status('ok', j.deleted ? 'המחיקה אושרה ✓' : j.status === 'rejected' ? 'הבקשה נדחתה' : 'אושר ✓'); load(true); }).catch(() => { dc.disabled = false; status('wait', 'אין חיבור — נסה שוב'); }); return; }
   const ef = ev.target.closest('[data-efull]'); if (ef) { S.hist = null; S.edit = { key: ef.dataset.efull, f: 'full', err: '' }; return render(); }
   const edd = ev.target.closest('[data-edd]'); if (edd) { const e = ent(edd.dataset.edd); if (!e || gotOf(e) > 0) return; S.hist = null; S.edit = { key: e._k, f: 'dd', err: '' }; return render(); }
-  if (ev.target.closest('[data-addopen]')) { S.add = S.add ? null : { n: '', a: '', t: '', p: '', c: '', err: '' }; render(); if (S.add) { const i = $('#cp-ad-n'); if (i) i.focus(); } return; }
+  const ac = ev.target.closest('[data-addopen],[data-addc]');
+  if (ac) { if (!S.owner) return; addOpen({ work: WID, date: S.date, c: ac.dataset.addc || '', colls: collList(), dmy, onAdded: () => load(true) }); return; }
   if (ev.target.closest('[data-addno]')) { S.add = null; return render(); }
   if (ev.target.closest('[data-addok]')) { ev.preventDefault(); return addCommit(); }
   if (ev.target.closest('[data-allpdf]')) { allPdf(ev.target.closest('[data-allpdf]')); return; }

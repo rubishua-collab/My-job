@@ -44,7 +44,7 @@ r.post('/api/login', async (req, res, { body }) => {
   send(res, 200, { user: s.user }, { 'Set-Cookie': [`sid=${s.token}; HttpOnly; Path=/; Max-Age=${s.maxAge}; SameSite=Lax${SECURE ? '; Secure' : ''}`, ...cookies] });
 });
 r.post('/api/logout', (req, res, { token }) => { logout(token); send(res, 200, { ok: true }, { 'Set-Cookie': 'sid=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax' }); });
-r.get('/api/me', (req, res, { user }) => ({ user, can: { finance: can.finance(user), sensitive: can.sensitive(user), users: can.users(user), restore: can.restore(user), send: can.send(user), waConfig: can.waConfig(user) } }));
+r.get('/api/me', (req, res, { user }) => ({ user, can: { finance: can.finance(user), sensitive: can.sensitive(user), users: can.users(user), restore: can.restore(user), send: can.send(user), waConfig: can.waConfig(user), addEntry: can.addEntry(user) } }));
 
 // ---- חשבונות ----
 r.get('/api/accounts', (req, res, { user, q }) => listAccounts(user, q.get('kind')));
