@@ -350,4 +350,5 @@ node --no-warnings test/ui-expenses.mjs /tmp/shots4  # הוצאות בתוך מ�
 node --no-warnings test/ui-activation.mjs /tmp/shots6 # מייל ההזמנה, קישור, הדבקת קוד, ״קיבלתי הזמנה״, הזמנה בוואטסאפ, בחירת ערוץ, אישור מנהל, מסך ההזמנות (אייפון ומחשב)
 node --no-warnings test/ui-capital.mjs /tmp/shots5   # החזר השקעה, נעילה, העברת כסף, התחשבנות שותפים ודוח (אייפון ומחשב)
 node --no-warnings test/ui-routing.mjs /tmp/shots7   # ניתוב תקבול, הצעת שותף, אישור/שינוי/דחייה, העברה, ביטול, חשבון שותף וקבלה פנימית (אייפון)
+node --no-warnings test/ui-supplier.mjs /tmp/shots8  # רכישת מלאי: שם ספק שהוקלד, נגיעה בהצעה באייפון, ספק חדש, שתי התאמות, לחיצה כפולה
 ```

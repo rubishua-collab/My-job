@@ -1,5 +1,5 @@
 // טפסי הפעולות: מכירה, קבלת תשלום, השקעה, הוצאה, רכישת מלאי, העברה לקופה, תשלום לשותף, תיקונים וביטולים.
-import { api, h, raw, $, $$, sheet, toast, field, bindSubmit, partnerOptions, fileField, uploadFrom, S, ils, ilsT, dmy, todayIL, addDays, addMonths, daysBetween, toAg, pname, STATUS, get, confirmAction } from './core.js';
+import { api, h, raw, $, $$, sheet, toast, field, bindSubmit, partnerOptions, fileField, uploadFrom, S, ils, ilsT, dmy, todayIL, addDays, addMonths, daysBetween, toAg, pname, STATUS, get, confirmAction, supervised } from './core.js';
 import { expenseForm as expenseSheet, profitBlock, srcLabel, chargeOf, amountOf } from './expenses.js';
 
 const dateIn = (id, v = todayIL()) => raw(`<input id="${id}" type="date" value="${v}">`);
@@ -221,38 +221,75 @@ export function investmentForm({ onDone, edit } = {}) {
 export { expenseSheet as expenseForm };
 
 // ---------- בחירת ספק: חיפוש לפי שם או טלפון, הוספה מהירה מתוך הטופס ----------
+// הרשימה לא נבנית מחדש כשהתוצאות לא השתנו, והלחיצה נתפסת ברמת המכל: באייפון המקלדת שולחת
+// אירוע הקלדה כשהשדה מאבד פוקוס, ובנייה מחדש של הרשימה באותו רגע ״בלעה״ את הלחיצה על ההצעה.
+export const supName = (x) => String(x ?? '').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
 export function supplierPicker(R, el, { initial = null, onPick } = {}) {
-  let sel = initial, key = null;
+  let sel = initial, key = null, rows = [], seq = 0, shown = '', t;
+  el.innerHTML = '<div data-body></div><div data-err></div>';
+  const body = $('[data-body]', el), errEl = $('[data-err]', el);
+  const q = () => $('[data-q]', body), list = () => $('[data-l]', body);
+  const setErr = (msg) => {
+    errEl.innerHTML = msg ? h`<div class="err-box small sup-err" role="alert">${msg}</div>`.s : '';
+    if (msg) (el.closest('.f') || el).scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
+  const pick = (x) => { if (!x) return; sel = x; setErr(''); draw(); };
   const draw = () => {
     if (sel) {
-      el.innerHTML = h`<div class="picked"><span>🏷️ <b>${sel.name}</b>${sel.phone ? h` <span class="tiny muted num">${sel.phone}</span>` : ''}</span><button type="button" class="btn ghost sm" data-chg>החלפה</button></div>`.s;
-      $('[data-chg]', el).onclick = () => { sel = null; draw(); $('input', el)?.focus(); };
+      body.innerHTML = h`<div class="picked"><span>🏷️ <b>${sel.name}</b>${sel.isNew ? h` <span class="tiny warn">ספק חדש: יתווסף בשמירה</span>` : ''}${sel.phone ? h` <span class="tiny muted num">${sel.phone}</span>` : ''}</span><button type="button" class="btn ghost sm" data-chg>החלפה</button></div>`.s;
       onPick && onPick(sel);
       return;
     }
-    el.innerHTML = h`<input data-q placeholder="חיפוש ספק לפי שם או טלפון" autocomplete="off"><div class="pick-list" data-l></div>`.s;
-    const q = $('[data-q]', el), list = $('[data-l]', el);
-    let t;
-    const load = async () => {
-      const v = q.value.trim();
-      const rows = (await get('/api/suppliers?q=' + encodeURIComponent(v))).slice(0, 6);
-      const exact = rows.some(x => x.name === v);
-      list.innerHTML = h`${rows.map(x => h`<button type="button" data-id="${x.id}"><b>${x.name}</b>${x.phone ? h` <span class="tiny muted num">${x.phone}</span>` : ''}${x.balance ? h` <span class="tiny warn">יתרה ${ilsT(x.balance)}</span>` : ''}</button>`)}
-        ${v && !exact ? h`<button type="button" class="add" data-add>＋ הוספת ספק חדש: <b>${v}</b></button>` : ''}
-        ${!rows.length && !v ? h`<div class="tiny muted" style="padding:6px">אין עדיין ספקים. הקלד שם כדי להוסיף.</div>` : ''}`.s;
-      $$('[data-id]', list).forEach(b => b.onclick = () => { sel = rows.find(x => x.id === Number(b.dataset.id)); draw(); });
-      const add = $('[data-add]', list);
-      if (add) add.onclick = async () => {
-        add.disabled = true; key = key || newKeyLocal();
-        try { sel = await api('POST', '/api/suppliers', { name: v }, { idem: key }); key = null; toast(`הספק ${sel.name} נוסף`); draw(); }
-        catch (e) { add.disabled = false; toast(e.message, true); }
-      };
-    };
-    q.oninput = () => { clearTimeout(t); t = setTimeout(load, 150); };
+    body.innerHTML = h`<input data-q placeholder="חיפוש ספק לפי שם או טלפון" autocomplete="off" autocorrect="off" spellcheck="false"><div class="pick-list" data-l></div>`.s;
+    shown = '';
+    q().oninput = () => { clearTimeout(t); t = setTimeout(load, 150); };
     load();
   };
+  const load = async () => {
+    if (sel || !q()) return;
+    const my = ++seq, v = supName(q().value);
+    const all = await get('/api/suppliers?q=' + encodeURIComponent(v));
+    if (my !== seq || sel || !list()) return;
+    rows = all.slice(0, 6);
+    const exact = all.filter(x => supName(x.name) === v);
+    for (const x of exact) if (!rows.includes(x)) rows.push(x);
+    const html = h`${rows.map(x => h`<button type="button" data-id="${x.id}"><b>${x.name}</b>${x.phone ? h` <span class="tiny muted num">${x.phone}</span>` : ''}${x.balance ? h` <span class="tiny warn">יתרה ${ilsT(x.balance)}</span>` : ''}</button>`)}
+      ${v && !exact.length ? h`<button type="button" class="add" data-add="${v}">＋ הוסף ספק בשם „${v}”</button>` : ''}
+      ${!rows.length && !v ? h`<div class="tiny muted" style="padding:6px">אין עדיין ספקים. הקלד שם כדי להוסיף.</div>` : ''}`.s;
+    if (html !== shown) { list().innerHTML = html; shown = html; }
+  };
+  const add = async (b, name) => {
+    if (b.disabled) return;
+    // שותף בפיקוח: הספק יתווסף יחד עם הרכישה, בבקשה אחת שממתינה לאישור
+    if (supervised()) return pick({ id: null, name, isNew: true });
+    b.disabled = true; key = key || newKeyLocal();
+    try { const x = await api('POST', '/api/suppliers', { name }, { idem: key }); key = null; toast(`הספק ${x.name} נוסף`); pick(x); }
+    catch (e) { b.disabled = false; if (e.message) toast(e.message, true); }
+  };
+  body.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || !body.contains(b)) return;
+    e.preventDefault();
+    if (b.hasAttribute('data-chg')) { const old = sel; sel = null; draw(); if (old && q()) { q().value = old.name; load(); } q()?.focus(); }
+    else if (b.dataset.id) pick(rows.find(x => x.id === Number(b.dataset.id)));
+    else if (b.hasAttribute('data-add')) add(b, b.dataset.add);
+  });
   draw();
-  return { get: () => sel };
+  return {
+    get: () => sel,
+    // לפני שמירה: אם לא נבחר ספק אבל השם שהוקלד תואם בדיוק לספק אחד — בוחרים אותו
+    async resolve({ required = true } = {}) {
+      if (sel) return sel;
+      clearTimeout(t);
+      const v = supName(q()?.value);
+      if (!v) { if (required) setErr('יש לבחור ממי נרכש המלאי: הקלד שם ספק ובחר אותו מהרשימה.'); return null; }
+      const exact = (await get('/api/suppliers?q=' + encodeURIComponent(v))).filter(x => supName(x.name) === v);
+      if (exact.length === 1) { pick(exact[0]); return sel; }
+      await load();
+      setErr(exact.length > 1 ? `יש ${exact.length} ספקים בשם „${v}”. בחר את הספק הנכון מהרשימה.`
+        : `אין עדיין ספק בשם „${v}”. לחץ על „הוסף ספק בשם ${v}” או בחר ספק קיים מהרשימה.`);
+      return null;
+    },
+  };
 }
 const newKeyLocal = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random());
 
@@ -290,7 +327,7 @@ export async function purchaseForm({ onDone, productId } = {}) {
   const [products, locs] = await Promise.all([get('/api/products'), get('/api/locations')]);
   const me = myPid();
   const s = sheet('רכישת מלאי', h`
-    <label class="f req"><span>ממי נרכש המלאי? *</span><div id="sup"></div></label>
+    <div class="f req"><span>ממי נרכש המלאי? *</span><div id="sup"></div></div>
     <div class="grid2">${field('מוצר', raw(`<select id="pr">${products.map(p => `<option value="${p.id}" ${Number(productId) === p.id ? 'selected' : ''}>${p.name.replace(/</g, '')}</option>`).join('')}</select>`))}${field('תאריך', dateIn('dt'))}
     ${field('כמות יחידות', raw('<input id="qt" inputmode="numeric" placeholder="0">'))}${field('מחיר ליחידה', money('uc'))}
     ${field('עלויות נלוות (משלוח, מכס…)', money('ex'))}${field('מחיר מכירה מתוכנן', money('pp', products[0] ? products[0].plannedPrice / 100 : ''))}</div>
@@ -344,9 +381,9 @@ export async function purchaseForm({ onDone, productId } = {}) {
   $('#addf', R).onclick = () => { fund.push({ source: 'partner', partnerId: v(R, 'by'), amount: Math.max(0, total() - fund.reduce((a, f) => a + toAg(f.amount), 0)) / 100 || '' }); drawFund(); };
   drawFund();
   bindSubmit(R, '#sv', async (key) => {
-    const sp = sup.get(); if (!sp) throw new Error('יש לבחור ממי נרכש המלאי (או להוסיף ספק חדש)');
+    const sp = await sup.resolve(); if (!sp) throw Object.assign(new Error(''), { silent: true }); // ההסבר מוצג ליד שדה הספק
     const attachment = await uploadFrom(R, 'att');
-    const out = await api('POST', '/api/purchases', { supplierId: sp.id, productId: v(R, 'pr'), date: v(R, 'dt'), qty: v(R, 'qt'), unitCost: v(R, 'uc'), extraCost: v(R, 'ex'), plannedPrice: v(R, 'pp'),
+    const out = await api('POST', '/api/purchases', { supplierId: sp.id || undefined, newSupplier: sp.id ? undefined : { name: sp.name }, productId: v(R, 'pr'), date: v(R, 'dt'), qty: v(R, 'qt'), unitCost: v(R, 'uc'), extraCost: v(R, 'ex'), plannedPrice: v(R, 'pp'),
       buyerId: v(R, 'by'), locationId: v(R, 'lc'), docNo: v(R, 'dn'), note: v(R, 'nt'), attachment, funding: fund.map(f => ({ ...f, amount: f.amount })),
       supplierDueDate: fund.some(f => f.source === 'supplier') ? v(R, 'dd') : undefined, cycle, cycleName: cycle === 'new' ? v(R, 'cnm') : undefined }, { idem: key });
     s.close(true); toast(`רכישה ${out.id} נשמרה והמלאי עודכן`); onDone ? onDone(out) : (location.hash = '#/purchase/' + out.id);
@@ -357,7 +394,7 @@ export async function purchaseForm({ onDone, productId } = {}) {
 export function purchaseDetailsForm(pu, onDone) {
   const s = sheet(`רכישה ${pu.id} · תיקון פרטים`, h`
     <p class="small muted">תיקון פרטים לא יוצר קליטת מלאי או חיוב נוסף. לשינוי כמות או מחיר יש לבטל את הרכישה ולרשום אותה מחדש.</p>
-    <label class="f"><span>ממי נרכש המלאי</span><div id="sup"></div></label>
+    <div class="f"><span>ממי נרכש המלאי</span><div id="sup"></div></div>
     <div class="grid2">${field('מי ביצע את הרכישה', raw(`<select id="by">${partnerOptions(pu.buyer_id || myPid()).join('')}</select>`))}${field('מספר אסמכתה', raw(`<input id="dn" value="${(pu.doc_no || '').replace(/"/g, '&quot;')}">`))}</div>
     ${field('הערה', raw(`<input id="nt" value="${(pu.note || '').replace(/"/g, '&quot;')}">`))}
     ${pu.supplier_due ? field('עד מתי לשלם לספק', dateIn('dd', pu.supplier_due_date || addDays(pu.date, 30))) : ''}
@@ -369,7 +406,9 @@ export function purchaseDetailsForm(pu, onDone) {
     const attachment = await uploadFrom(R, 'att');
     const b = { buyerId: v(R, 'by'), docNo: v(R, 'dn'), note: v(R, 'nt') };
     if (pu.supplier_due) b.supplierDueDate = v(R, 'dd');
-    if (sup.get()) b.supplierId = sup.get().id;
+    const sp = await sup.resolve({ required: false });
+    if (!sp && supName($('#sup [data-q]', R)?.value)) throw Object.assign(new Error(''), { silent: true });
+    if (sp?.id) b.supplierId = sp.id;
     if (attachment) b.attachment = attachment;
     await api('POST', `/api/purchases/${pu.id}/details`, b, { idem: key }); s.close(true); toast('הפרטים עודכנו'); onDone();
   });

@@ -208,7 +208,7 @@ export function bindSubmit(root, btnSel, fn) {
     try { await fn(key); }
     catch (e) {
       if (e instanceof PendingSignal) { const bg = root.closest('.sheet-bg'); if (bg) { bg.remove(); if (!document.querySelector('.sheet-bg')) document.body.style.overflow = ''; } return; }
-      box.innerHTML = h`<div class="err-box">${e.message}</div>`.s;
+      if (!e.silent) box.innerHTML = h`<div class="err-box">${e.message}</div>`.s;
     }
     finally { S.draftNext = false; btn.disabled = false; btn.textContent = label; }
   };

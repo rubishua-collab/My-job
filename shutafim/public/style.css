@@ -76,8 +76,8 @@ nav.tabs a.on { color: var(--brand); }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row > .grow { flex: 1; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-label.f { display: block; margin-bottom: 10px; }
-label.f > span { display: block; font-size: .82rem; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+label.f, div.f { display: block; margin-bottom: 10px; }
+label.f > span, div.f > span { display: block; font-size: .82rem; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
 input, select, textarea { width: 100%; font: inherit; padding: 10px 11px; border: 1px solid #d6d1c6; border-radius: 10px; background: #fff; color: var(--ink); }
 input[type=number], input[inputmode=decimal], input[inputmode=numeric], input[type=tel], input.ltr { direction: ltr; text-align: right; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand-2); outline-offset: -1px; }
@@ -141,7 +141,7 @@ ol.steps-ios { padding-inline-start: 20px; margin: 6px 0; } ol.steps-ios li { ma
 @media (min-width: 700px) { .tiles { grid-template-columns: repeat(4, minmax(0,1fr)); } .tile.hero { grid-column: span 2; } }
 
 /* ---------- רכישות, ספקים ומלאי לפי מיקום ---------- */
-label.f.req > span { color: var(--ink); }
+label.f.req > span, div.f.req > span { color: var(--ink); }
 .picked { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--brand-soft); border: 1px solid #cfe3d5; border-radius: 10px; padding: 8px 10px; }
 .pick-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .pick-list button { text-align: start; font: inherit; background: #faf9f6; border: 1px solid var(--line); border-radius: 10px; padding: 10px 11px; color: var(--ink); cursor: pointer; min-height: 44px; }
@@ -294,3 +294,5 @@ input.otp { unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
 .it-card { cursor: pointer; }
 .ord { padding-inline-start: 20px; margin: 6px 0; } .ord li { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
 .card.internal { border-inline-start: 4px solid var(--brand); }
+
+.sup-err { margin-top: 6px; }
