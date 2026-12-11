@@ -35,8 +35,14 @@ const GB = 'גבסו', OS = 'אושר', TXT = 'להתקשר אליי לפני ה
   await o.goto(URL + '/coll.html?k=' + encodeURIComponent(TO)); await o.waitForSelector('.cp-row[data-k="k2"]');
   await m.goto(URL + '/coll.html?all=' + encodeURIComponent(W)); await m.waitForSelector('.cp-row[data-k="k1"] [data-mnadd]');
   const box = (p, k) => p.locator(`.cp-row[data-k="${k}"] .mn-box`);
-  const style = (p, k) => box(p, k).first().locator('.mn-t').evaluate(el => { const s = getComputedStyle(el), bx = getComputedStyle(el.closest('.mn-box')), row = el.closest('.cp-row'); let op = 1; for (let x = el; x; x = x.parentElement) op *= +getComputedStyle(x).opacity; return { color: s.color, w: s.fontWeight, fs: parseFloat(s.fontSize), deco: s.textDecorationLine, ws: s.whiteSpace, bg: bx.backgroundColor, border: bx.borderTopColor, radius: parseFloat(bx.borderTopLeftRadius), dir: s.direction, op, text: el.textContent }; });
-  const red = (S) => { assert.strictEqual(S.color, 'rgb(255, 0, 0)'); assert.strictEqual(S.w, '800'); assert.ok(S.fs >= 17, 'גודל ' + S.fs); assert.strictEqual(S.deco, 'none'); assert.strictEqual(S.border, 'rgb(255, 0, 0)'); assert.ok(S.radius >= 8); assert.strictEqual(S.dir, 'rtl'); assert.strictEqual(S.op, 1, 'בלי עמעום'); assert.strictEqual(S.ws, 'pre-wrap'); };
+  const style = async (p, k) => { for (let i = 0; ; i++) { const S = await style1(p, k).catch(() => null); if ((S && S.color) || i > 15) return S; await p.waitForTimeout(200); } };
+  const style1 = (p, k) => box(p, k).first().locator('.mn-t').evaluate(el => { const s = getComputedStyle(el), bx = getComputedStyle(el.closest('.mn-box')), row = el.closest('.cp-row'); let op = 1; for (let x = el; x; x = x.parentElement) op *= +getComputedStyle(x).opacity; return { color: s.color, w: s.fontWeight, fs: parseFloat(s.fontSize), deco: s.textDecorationLine, ws: s.whiteSpace, bg: bx.backgroundColor, border: bx.borderTopColor, radius: parseFloat(bx.borderTopLeftRadius), dir: s.direction, op, text: el.textContent }; });
+  const red = (S) => { assert.strictEqual(S.color, 'rgb(255, 0, 0)'); assert.strictEqual(S.w, '800'); assert.strictEqual(S.fs, 14, 'גודל כמו שורת ההערה ' + S.fs); assert.strictEqual(S.deco, 'none'); assert.strictEqual(S.bg, 'rgba(0, 0, 0, 0)', 'בלי רקע ורוד'); assert.notStrictEqual(S.border, 'rgb(255, 0, 0)', 'בלי מסגרת'); assert.strictEqual(S.dir, 'rtl'); assert.strictEqual(S.op, 1, 'בלי עמעום'); assert.strictEqual(S.ws, 'pre-wrap'); };
+  // פעולות ההערה — בלחיצה על השורה (חלון קטן)
+  const dlg = async (p, sel) => { for (let i = 0; i < 20 && !(await p.$('.mn-dlg')); i++) { await p.locator(sel).first().evaluate(el => el.click()).catch(() => {}); await p.waitForSelector('.mn-dlg', { timeout: 700 }).catch(() => {}); } await p.waitForSelector('.mn-dlg'); return p.innerText('.mn-dlg'); }; // הדף מתעדכן חי — לחיצה על שורה שהוחלפה באותו רגע חוזרת
+  const shut = async (p) => { await p.click('#mn-cl'); await p.waitForSelector('.mn-dlg', { state: 'detached' }); };
+  const act = async (p, sel, btn) => { await dlg(p, sel); await p.click('.mn-dlg ' + btn); };
+  const info = async (p, sel) => { const t = await dlg(p, sel); await shut(p); return t; };
   let N1;
 
   await step('בלי הערה — אין שטח ריק; ״📝 הוסף הערה״ ליד ״ערוך גבייה״, ״היסטוריה״ ו״העבר לגובה אחר״ (מנהל בלבד)', async () => {
@@ -51,23 +57,23 @@ const GB = 'גבסו', OS = 'אושר', TXT = 'להתקשר אליי לפני ה
     await m.click('#mn-save'); assert.match(await m.innerText('#mn-err'), /כתוב את ההערה/); // ריק — לא נשמר
     await m.fill('#mn-in', TXT + '\nשורה שנייה של ההערה'); await m.click('#mn-save'); await m.waitForSelector('.mn-dlg', { state: 'detached' });
     await box(m, 'k1').waitFor(); const S = await style(m, 'k1'); red(S); assert.strictEqual(S.text, TXT + '\nשורה שנייה של ההערה', 'כל הטקסט, כולל שורה שנייה');
-    assert.match(await box(m, 'k1').innerText(), /⚠️\s*הערת מנהל/); assert.match(await box(m, 'k1').innerText(), /ממתין לקריאה של גבסו/);
+    assert.ok(!/⚠️|הערת מנהל/.test(await box(m, 'k1').innerText()), 'בלי סמל וכותרת'); assert.match(await info(m, '.cp-row[data-k="k1"] .mn-box'), /ממתין לקריאה של גבסו/);
     await m.waitForTimeout(600); const y1 = await m.evaluate(() => window.scrollY); assert.ok(y0 > 100 && Math.abs(y1 - y0) < 40, `לא חזר לראש הדף (${y0} → ${y1})`);
     // מתחת לפרטי הלקוח ומעל כפתורי הפעולות
-    const pos = await m.locator('.cp-row[data-k="k1"]').evaluate(r => { const n = r.querySelector('.cp-n').getBoundingClientRect().top, x = r.querySelector('.mn-box').getBoundingClientRect(), a = r.querySelector('.cp-acts').getBoundingClientRect().top; return [n < x.top, x.bottom <= a + 1]; }); assert.deepStrictEqual(pos, [true, true]);
+    const pos = await m.locator('.cp-row[data-k="k1"]').evaluate(r => { const n = r.querySelector('.cp-n b').getBoundingClientRect(), x = r.querySelector('.mn-box').getBoundingClientRect(), ph = r.querySelector('.cp-n a').getBoundingClientRect().top; return [Math.abs(x.top - n.bottom) < 6, x.bottom <= ph + 1, Math.abs(x.right - n.right) < 2]; }); assert.deepStrictEqual(pos, [true, true, true], 'מתחת לשם, מעל הטלפון, מיושר לימין');
     N1 = (await api('GET', '/api/mnotes?date=' + DATE)).notes[0]; assert.strictEqual(N1.rk, 'k1'); assert.strictEqual(N1.dur, 'today'); assert.strictEqual(N1.ph, '972521234567');
     await m.locator('.cp-row[data-k="k1"]').screenshot({ path: path.join(SHOTS, 'manager-row.png') });
   });
   await step('סנכרון: מופיע מיד בדף של גבסו בלי רענון (אדום בוהק) — ולא אצל אושר', async () => {
     await box(g, 'k1').waitFor({ timeout: 8000 }); red(await style(g, 'k1'));
-    assert.ok(await g.locator('.cp-row[data-k="k1"] [data-mnack]').isVisible(), 'כפתור ״קראתי והבנתי״');
+    assert.match(await box(g, 'k1').innerText(), /לחץ לאישור קריאה/);
     await o.waitForTimeout(800); assert.strictEqual(await o.locator('.mn-box').count(), 0, 'אושר לא רואה');
     await g.locator('.cp-row[data-k="k1"]').screenshot({ path: path.join(SHOTS, 'collector-row.png') });
   });
   await step('״✓ קראתי והבנתי״ אצל הגובה → אצל המנהל מיד: מי קרא ומתי; ההערה נשארת גלויה', async () => {
-    await g.click('.cp-row[data-k="k1"] [data-mnack]'); await g.waitForSelector('.cp-row[data-k="k1"] .mn-ok');
-    assert.match(await box(g, 'k1').innerText(), /קראת ואישרת/); assert.ok(await box(g, 'k1').isVisible());
-    await m.waitForFunction(() => /נקרא ע״י גבסו/.test(document.querySelector('.cp-row[data-k="k1"] .mn-box')?.innerText || ''), null, { timeout: 8000 });
+    await act(g, '.cp-row[data-k="k1"] .mn-box', '[data-mnack]'); await g.waitForSelector('.cp-row[data-k="k1"] .mn-mk.ok');
+    assert.match(await info(g, '.cp-row[data-k="k1"] .mn-box'), /קראת ואישרת/); assert.ok(await box(g, 'k1').isVisible());
+    await m.waitForSelector('.cp-row[data-k="k1"] .mn-mk.ok', { timeout: 8000 }); assert.match(await info(m, '.cp-row[data-k="k1"] .mn-box'), /נקרא ע״י גבסו/);
     const n = (await api('GET', '/api/mnotes?date=' + DATE)).notes[0]; assert.ok(n.acks['גבסו'] && n.acks['גבסו'].at > 0);
   });
   await step('״נאסף״, שינוי שעה וגבייה חלקית — ההערה נשארת, בלי קו ובלי עמעום, והסכומים לא השתנו בגלל ההערה', async () => {
@@ -79,11 +85,11 @@ const GB = 'גבסו', OS = 'אושר', TXT = 'להתקשר אליי לפני ה
     assert.deepStrictEqual([e.a, e.ga, e.s], [9100, 5000, 'נאסף']); assert.ok(!JSON.stringify(a).includes(TXT), 'ההערה לא נשמרת בתוך רשימת הגבייה');
   });
   await step('עריכה של המנהל → הטקסט החדש אצל הגובה מיד, ואישור הקריאה מתאפס (״קראתי והבנתי״ שוב)', async () => {
-    await m.click('.cp-row[data-k="k1"] [data-mnedit]'); await m.waitForSelector('.mn-dlg'); assert.strictEqual(await m.inputValue('#mn-in'), TXT + '\nשורה שנייה של ההערה');
+    await act(m, '.cp-row[data-k="k1"] .mn-box', '[data-mnedit]'); await m.waitForSelector('#mn-in'); assert.strictEqual(await m.inputValue('#mn-in'), TXT + '\nשורה שנייה של ההערה');
     await m.fill('#mn-in', TXT + ' (עודכן)'); await m.click('#mn-save'); await m.waitForSelector('.mn-dlg', { state: 'detached' });
-    await m.waitForFunction(() => /ממתין לקריאה/.test(document.querySelector('.cp-row[data-k="k1"] .mn-box')?.innerText || ''));
+    await m.waitForFunction(() => /\(עודכן\)/.test(document.querySelector('.cp-row[data-k="k1"] .mn-t')?.textContent || '') && !document.querySelector('.cp-row[data-k="k1"] .mn-mk.ok')); assert.match(await info(m, '.cp-row[data-k="k1"] .mn-box'), /ממתין לקריאה/);
     await g.waitForFunction(() => /\(עודכן\)/.test(document.querySelector('.cp-row[data-k="k1"] .mn-t')?.textContent || ''), null, { timeout: 8000 });
-    assert.ok(await g.locator('.cp-row[data-k="k1"] [data-mnack]').isVisible(), 'נדרש אישור מחדש');
+    await g.waitForFunction(() => /לחץ לאישור קריאה/.test(document.querySelector('.cp-row[data-k="k1"] .mn-box')?.innerText || ''), null, { timeout: 8000 }); assert.strictEqual(await g.locator('.cp-row[data-k="k1"] .mn-box').count(), 1, 'פעם אחת');
   });
   await step('הרשאות בשרת: בלי כניסה / מקישור גובה אי אפשר לכתוב, לערוך, למחוק או לראות את כל ההערות; אישור רק להערה של לקוח שלו', async () => {
     const anon = await b.newContext();
@@ -99,8 +105,8 @@ const GB = 'גבסו', OS = 'אושר', TXT = 'להתקשר אליי לפני ה
     await put(W, d => { d.entries.find(x => x._k === 'k1').c = OS; });
     await o.waitForSelector('.cp-row[data-k="k1"] .mn-box', { timeout: 8000 }); red(await style(o, 'k1'));
     await g.waitForSelector('.cp-row[data-k="k1"]', { state: 'detached', timeout: 8000 }); assert.ok(!(await g.content()).includes('עודכן'));
-    assert.match(await box(m, 'k1').innerText(), /ממתין לקריאה של אושר/);
-    await o.click('.cp-row[data-k="k1"] [data-mnack]'); await m.waitForFunction(() => /נקרא ע״י אושר/.test(document.querySelector('.cp-row[data-k="k1"] .mn-box')?.innerText || ''), null, { timeout: 8000 });
+    await m.waitForFunction(() => document.querySelector('.cp-row[data-k="k1"] .mn-box')?.dataset.mnc === 'אושר', null, { timeout: 8000 }); assert.match(await info(m, '.cp-row[data-k="k1"] .mn-box'), /ממתין לקריאה של אושר/);
+    await act(o, '.cp-row[data-k="k1"] .mn-box', '[data-mnack]'); await m.waitForSelector('.cp-row[data-k="k1"] .mn-mk.ok', { timeout: 8000 }); assert.match(await info(m, '.cp-row[data-k="k1"] .mn-box'), /נקרא ע״י אושר/);
   });
   await step('משך: ״קבועה״ (לפי הלקוח — מופיעה גם מחר), ״עד תאריך״, ו״להיום בלבד״ לא מופיעה מחר', async () => {
     await m.click('.cp-row[data-k="k2"] [data-mnadd]'); await m.waitForSelector('.mn-dlg'); await m.fill('#mn-in', 'הערה קבועה ללקוח'); await m.check('input[name=mn-dur][value=perm]'); await m.click('#mn-save'); await m.waitForSelector('.mn-dlg', { state: 'detached' });
@@ -113,7 +119,7 @@ const GB = 'גבסו', OS = 'אושר', TXT = 'להתקשר אליי לפני ה
     const W2 = (await api('POST', '/api/accounts', { kind: 'work', date: TOM, opId: 'mk2' })).id;
     await put(W2, d => { d.entries = [{ _k: 'z1', n: 'לקוח דמה של אושר', p: '052-765-4321', a: 500, t: '10:00', c: GB, s: '' }]; d.expenses = []; });
     const p2 = await mctx.newPage(); await p2.goto(URL + '/coll.html?all=' + encodeURIComponent(W2)); await p2.waitForSelector('.cp-row[data-k="z1"] .mn-box');
-    assert.match(await p2.innerText('.cp-row[data-k="z1"] .mn-box'), /הערת מנהל\s*קבועה\s*הערה קבועה ללקוח/); await p2.close();
+    assert.match(await p2.innerText('.cp-row[data-k="z1"] .mn-box'), /הערה קבועה ללקוח/); assert.match(await info(p2, '.cp-row[data-k="z1"] .mn-box'), /הערת מנהל\s*קבועה/); await p2.close();
   });
   await step('גבייה מיוחדת: הערה על שורה מיוחדת — אצל המנהל ואצל הגובה', async () => {
     await m.locator('.cp-row[data-k="k3"] [data-mnadd]').click(); await m.waitForSelector('.mn-dlg'); await m.fill('#mn-in', 'גבייה מיוחדת — לבקש קבלה'); await m.click('#mn-save'); await m.waitForSelector('.mn-dlg', { state: 'detached' });
@@ -128,14 +134,16 @@ const GB = 'גבסו', OS = 'אושר', TXT = 'להתקשר אליי לפני ה
   });
   await step('מחיקה של המנהל → נעלמת מיד אצל המנהל ואצל הגובה', async () => {
     const before = await box(m, 'k1').count(); assert.strictEqual(before, 1);
-    await m.click('.cp-row[data-k="k1"] [data-mndel]');
+    await act(m, '.cp-row[data-k="k1"] .mn-box', '[data-mndel]');
     await m.waitForSelector('.cp-row[data-k="k1"] .mn-box', { state: 'detached', timeout: 8000 });
     await o.waitForSelector('.cp-row[data-k="k1"] .mn-box', { state: 'detached', timeout: 8000 });
     assert.ok(!(await api('GET', '/api/mnotes?date=' + DATE)).notes.some(n => n.id === N1.id));
   });
   await step('מסך ״איסוף יום״ בתוכנה (מנהל): ההערות באדום, כפתור ״📝 הוסף הערה״, הוספה מתעדכנת מיד', async () => {
     await m.goto(URL + '/#/acc/' + W); await m.waitForSelector('[data-row="k2"] .mn-box');
-    const S = await m.locator('[data-row="k2"] .mn-t').evaluate(el => { const s = getComputedStyle(el); return [s.color, s.fontWeight, parseFloat(s.fontSize)]; }); assert.deepStrictEqual(S.slice(0, 2), ['rgb(255, 0, 0)', '800']); assert.ok(S[2] >= 17);
+    const S = await m.locator('[data-row="k2"] .mn-t').evaluate(el => { const s = getComputedStyle(el); return [s.color, s.fontWeight, parseFloat(s.fontSize)]; }); assert.deepStrictEqual(S.slice(0, 2), ['rgb(255, 0, 0)', '800']); assert.strictEqual(S[2], 14);
+    assert.strictEqual(await m.locator('[data-row="k2"] .mnwrap').evaluate(el => getComputedStyle(el).gridColumnStart), '2', 'באותה עמודה כמו ״✎״');
+    assert.match(await info(m, '[data-row="k2"] .mn-box'), /עריכה[\s\S]*מחיקה/);
     await m.click('[data-row="k4"] [data-mnadd]'); await m.waitForSelector('.mn-dlg'); await m.fill('#mn-in', 'מהמסך בתוכנה'); await m.click('#mn-save');
     await m.waitForFunction(() => /מהמסך בתוכנה/.test(document.querySelector('[data-row="k4"]')?.innerText || ''), null, { timeout: 8000 });
     await g.waitForFunction(() => /מהמסך בתוכנה/.test(document.querySelector('.cp-row[data-k="k4"]')?.innerText || ''), null, { timeout: 8000 });

@@ -7,7 +7,7 @@ import { dayCalc, dayOf } from './day-calc.js';
 import { mnFor } from './mnotes-lib.js';
 import { addOpen } from './coll-add.js';
 import { cfgLoad, cfgPost, cfgCss, manageOpen, removeOpen, moveAllOpen } from './coll-cfg-ui.js';
-import { mnBlockHTML, mnAddBtnHTML, mnOpen, mnLoad, mnAck, mnConfirmDelete } from './mnotes-ui.js';
+import { mnBlockHTML, mnAddBtnHTML, mnOpen, mnLoad, mnAck, mnConfirmDelete, mnActOpen } from './mnotes-ui.js';
 
 // קישור ליום מסוים (#token — מה-PDF / הוואטסאפ) או קישור קבוע ״הגבייה שלי״ (?k=token — הסמל במסך הבית, נפתח תמיד להיום)
 const QS = new URLSearchParams(location.search);
@@ -148,13 +148,12 @@ function rowHTML(e) {
   return `<div class="cp-row${got ? ' got' : ''}${part ? ' part' : ''}${over ? ' over' : ''}" data-k="${esc(e._k)}">
     <button type="button" class="cp-ck${lk ? ' lock' : ''}" role="checkbox" aria-checked="${got}" ${lk ? 'aria-disabled="true" ' : ''}data-ck="${esc(e._k)}" aria-label="${lk ? 'נבדק במשרד —' : got ? 'בטל סימון ״נאסף״ של' : 'סמן ״נאסף״ —'} ${esc(e.n)}"></button>
     <button type="button" class="cp-t${e.t ? '' : ' none'}" data-et="${esc(e._k)}" aria-label="שעה של ${esc(e.n)}">${e.t ? esc(e.t) : 'שעה'}</button>
-    <div class="cp-n"><b>${esc(e.n)}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</b>${e.p ? `<a href="tel:${esc(e.p)}">${esc(e.p)}</a>` : ''}${e.addr ? `<span class="cp-addr">📍 ${esc(e.addr)}</span>` : ''}<span class="stl-tag ${got ? (part ? 'part' : over ? 'over' : 'got') : 'wait'}">${got ? (part ? 'שולם חלקית' : over ? 'נגבה יותר' : 'נאסף') : 'ממתין'}</span></div>
+    <div class="cp-n"><b>${esc(e.n)}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</b>${mnRow(e)}${e.p ? `<a href="tel:${esc(e.p)}">${esc(e.p)}</a>` : ''}${e.addr ? `<span class="cp-addr">📍 ${esc(e.addr)}</span>` : ''}<span class="stl-tag ${got ? (part ? 'part' : over ? 'over' : 'got') : 'wait'}">${got ? (part ? 'שולם חלקית' : over ? 'נגבה יותר' : 'נאסף') : 'ממתין'}</span></div>
     <button type="button" class="cp-a" data-ea="${esc(e._k)}" aria-label="${ALL ? 'תיקון הסכום הצפוי או הנגבה של' : 'בקשה לשינוי הסכום של'} ${esc(e.n)}">${fmt(e.a)} ₪</button>
     ${part ? `<div class="cp-pl">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | נותר לגבייה ${fmt(r2(num(e.a) - num(e.ga)))} ₪</div>` : ''}
     ${over ? `<div class="cp-pl cp-over">מתוכנן ${fmt(e.a)} ₪ | נגבה בפועל ${fmt(e.ga)} ₪ | שולם מעבר למתוכנן ${fmt(r2(num(e.ga) - num(e.a)))} ₪</div>` : ''}
     ${lk ? `<div class="cp-pl cp-chk" role="status">✓ נבדק במשרד — לביטול או להקטנת הסכום: ״החשבון בינינו״ ← ״בקש תיקון״</div>` : ''}
     ${e.cn ? `<div class="cp-cn" data-cn="${esc(e._k)}">📝 הערה מהמנהל: ${esc(e.cn)}</div>` : ''}
-    ${mnRow(e)}
     ${e.dreq ? `<div class="cp-pl cp-req" role="status">ממתין לאישור מחיקה — השורה נשארת ברשימה עד החלטת המנהל</div>` : ''}
     ${!e.dreq && e.drej ? `<div class="cp-pl cp-rej" role="status">בקשת המחיקה נדחתה — השורה נשארת פעילה</div>` : ''}
     ${e.areq && !ALL ? `<div class="cp-pl cp-req">בקשה לשינוי סכום ל-${fmt(e.areq.a)} ₪ ממתינה לאישור המשרד</div>` : ''}
@@ -360,15 +359,19 @@ async function mvOk() {
 document.addEventListener('change', (ev) => { if (ev.target.id === 'cp-mv-c' && S.mv) { S.mv.c = ev.target.value; S.mv.err = ''; render(); } });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && S.mv && !S.mv.busy) { S.mv = null; render(); } });
 document.addEventListener('click', (ev) => {
-  const t = ev.target.closest && ev.target.closest('[data-mnadd],[data-mnedit],[data-mndel],[data-mnack]'); if (!t) return;
+  const t = ev.target.closest && ev.target.closest('[data-mnadd],[data-mnline]'); if (!t) return;
   if (t.dataset.mnadd) { const e = ent(t.dataset.mnadd); if (e) mnOpen({ row: e, date: S.date, work: WID, onDone: mnReload }); return; }
-  if (t.dataset.mnedit) { const n = S.mn.find(x => x.id === t.dataset.mnedit); if (n) mnOpen({ note: n, row: ent(t.dataset.mnrk), date: S.date, onDone: mnReload }); return; }
-  if (t.dataset.mndel) { const n = S.mn.find(x => x.id === t.dataset.mndel); if (n) mnConfirmDelete(n, mnReload); return; }
-  if (t.dataset.mnack) { // ״קראתי והבנתי״ של הגובה — מוצג מיד, נשמר בשרת; בלי חיבור — חוזר לכפתור עם הודעה
-    const id = t.dataset.mnack, ver = +t.dataset.mnver || 1, rows = S.es.filter(x => (x.mn || []).some(n => n.id === id));
-    rows.forEach(x => x.mn.forEach(n => { if (n.id === id) n.ack = { at: Date.now() }; })); render();
-    mnAck(tok, id, ver).then(() => load(true)).catch(err => { rows.forEach(x => x.mn.forEach(n => { if (n.id === id) n.ack = null; })); render(); status('err', err.message || 'האישור לא נשמר — נסה שוב'); });
-  }
+  const id = t.dataset.mnline, mode = t.dataset.mnmode;
+  const n = ALL ? S.mn.find(x => x.id === id) : ((S.es.find(x => (x.mn || []).some(m => m.id === id)) || {}).mn || []).find(m => m.id === id);
+  if (!n) return;
+  mnActOpen(n, { mode, c: t.dataset.mnc, on: {
+    edit: (nn) => mnOpen({ note: nn, row: ent(t.dataset.mnrk), date: S.date, onDone: mnReload }),
+    del: (nn) => mnConfirmDelete(nn, mnReload),
+    ack: (nn, ver) => { // ״קראתי והבנתי״ של הגובה — מוצג מיד, נשמר בשרת; בלי חיבור — חוזר למצב הקודם עם הודעה
+      const rows = S.es.filter(x => (x.mn || []).some(m => m.id === id));
+      rows.forEach(x => x.mn.forEach(m => { if (m.id === id) m.ack = { at: Date.now() }; })); render();
+      mnAck(tok, id, ver).then(() => load(true)).catch(err => { rows.forEach(x => x.mn.forEach(m => { if (m.id === id) m.ack = null; })); render(); status('err', err.message || 'האישור לא נשמר — נסה שוב'); });
+    } } });
 });
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest && ev.target.closest('[data-emv]'); if (b) { mvOpen(b.dataset.emv); return; }

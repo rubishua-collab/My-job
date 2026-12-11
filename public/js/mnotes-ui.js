@@ -1,5 +1,5 @@
 // ״הערות מנהל״ — התצוגה והחלון: משותף לדף הגבייה של המנהל (איסוף כללי), למסך ״איסוף יום״ ולדף הגבייה של הגובה.
-// ההערה מוצגת מתחת לפרטי הלקוח ומעל כפתורי הפעולות: אדום בוהק, מודגש, מלוא הטקסט — גם אחרי ״נאסף״ (בלי קו ובלי עמעום).
+// ההערה מוצגת כשורה קומפקטית מתחת לשם הלקוח: אדום בוהק, מודגש, מלוא הטקסט (גולש לשורה נוספת לפי הצורך) — גם אחרי ״נאסף״.
 import { MN_DUR, mnCheck } from './mnotes-lib.js';
 import { collKey, cleanColl } from './calc.js';
 
@@ -9,12 +9,15 @@ const whenIL = (t) => { try { return new Date(t).toLocaleString('he-IL', { timeZ
 export const todayIL = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
 
 const CSS = `
-.mn-box{position:relative;z-index:1;grid-column:1/-1;margin:8px 0 4px;padding:10px 12px;background:#FFF1F1;border:2px solid #FF0000;border-radius:12px;direction:rtl;text-align:right;opacity:1!important;text-decoration:none!important;filter:none!important}
-.mn-box+.mn-box{margin-top:6px}
-.mn-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:#B00000;font-size:14px;font-weight:800;margin-bottom:4px}
-.mn-h .mn-dur{font-weight:600;color:#7a1f1f;font-size:12.5px;background:#ffe0e0;border-radius:999px;padding:1px 8px}
-.mn-t{color:#FF0000;font-weight:800;font-size:18px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;text-decoration:none!important}
-.mn-ic{font-size:18px;line-height:1}
+.mn-box{grid-column:2/-1;display:block;margin:2px 0;padding:3px 8px;border-inline-start:3px solid transparent;border-radius:6px;direction:rtl;text-align:right;font-size:14px;line-height:1.4;cursor:pointer;background:none;opacity:1!important;text-decoration:none!important;filter:none!important;-webkit-tap-highlight-color:transparent}
+.mn-box:hover,.mn-box:focus-visible{background:#fff4f4;outline:none}
+.mn-box+.mn-box{margin-top:0}
+.cp-n .mn-box{padding:1px 0;border:0;margin:2px 0 1px}
+.wnotes .mn-box{margin:0}
+.mn-t{color:#FF0000;font-weight:800;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;text-decoration:none!important}
+.mn-mk{font-size:12px;font-weight:700;margin-inline-start:6px;white-space:nowrap}.mn-mk.ok{color:#1e7a3c}.mn-mk.wait{color:#9a5b00}
+.mn-dlg .mn-big{color:#FF0000;font-weight:800;font-size:18px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 4px}
+.mn-dur{font-weight:600;color:#7a1f1f;font-size:12.5px;background:#ffe0e0;border-radius:999px;padding:1px 8px}
 .mn-f{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:13px;color:#5b1a1a}
 .mn-f .mn-ok{color:#1e7a3c;font-weight:700}.mn-f .mn-wait{color:#9a5b00;font-weight:700}
 .mn-btn{font:inherit;font-size:13.5px;font-weight:700;border:1.5px solid #c40000;background:#fff;color:#a00000;border-radius:10px;padding:6px 12px;min-height:36px;cursor:pointer}
@@ -48,15 +51,43 @@ function ackLine(n, c) {
   const others = A.filter(([kk]) => kk !== ck).map(([, a]) => `${esc(a.c)} ${esc(whenIL(a.at))}`);
   return (cur ? `<span class="mn-ok">✓ נקרא ע״י ${esc(cur[1].c)} · ${esc(whenIL(cur[1].at))}</span>` : `<span class="mn-wait">⏳ ממתין לקריאה${c ? ' של ' + esc(c) : ''}</span>`) + (others.length ? `<span>נקרא גם ע״י ${others.join(', ')}</span>` : '');
 }
-// הערות של שורה: mode 'mgr' (עריכה, מחיקה, מצב קריאה) / 'coll' (״קראתי והבנתי״) / 'view'
+// הערות של שורה — שורה קומפקטית אדומה ומודגשת מתחת לשם הלקוח (כמו שורת ההערה ״✎״). לחיצה פותחת את הפעולות (mnActOpen):
+// mode 'mgr' (מצב קריאה, עריכה, מחיקה) / 'coll' (״קראתי והבנתי״) / 'view' (קריאה בלבד)
 export function mnBlockHTML(notes, { mode = 'view', c = '', rk = '' } = {}) {
-  if (!notes || !notes.length) return ''; // בלי הערה — בלי שטח ריק
+  notes = (notes || []).filter(n => n && String(n.text || '').trim());
+  if (!notes.length) return ''; // בלי טקסט — בלי שורה
   mnCss();
-  return notes.map(n => `<div class="mn-box" data-mn="${esc(n.id)}" role="note" aria-label="הערת מנהל"><div class="mn-h"><span class="mn-ic" aria-hidden="true">⚠️</span>הערת מנהל<span class="mn-dur">${esc(durTxt(n))}</span></div>
-    <div class="mn-t">${esc(n.text)}</div>
-    ${mode === 'mgr' ? `<div class="mn-f">${ackLine(n, c)}<button type="button" class="mn-btn" data-mnedit="${esc(n.id)}" data-mnrk="${esc(rk)}">עריכה</button><button type="button" class="mn-btn" data-mndel="${esc(n.id)}">מחיקה</button></div>`
-    : mode === 'coll' ? `<div class="mn-f">${n.ack ? `<span class="mn-ok">✓ קראת ואישרת · ${esc(whenIL(n.ack.at))}</span>` : `<button type="button" class="mn-btn mn-ack" data-mnack="${esc(n.id)}" data-mnver="${esc(n.ver || 1)}">✓ קראתי והבנתי</button>`}</div>` : ''}</div>`).join('');
+  const ck = collKey(cleanColl(c));
+  return notes.map(n => {
+    const mk = mode === 'coll' ? (n.ack ? '<span class="mn-mk ok" title="קראת ואישרת">✓</span>' : '<span class="mn-mk wait">· לחץ לאישור קריאה</span>')
+      : mode === 'mgr' && ck && (n.acks || {})[ck] ? `<span class="mn-mk ok" title="נקרא ע״י ${esc(c)}">✓</span>` : '';
+    return `<div class="mn-box" data-mnline="${esc(n.id)}" data-mnmode="${esc(mode)}" data-mnc="${esc(c || '')}" data-mnrk="${esc(rk)}" role="button" tabindex="0" aria-label="הערת מנהל: ${esc(n.text)}"><span class="mn-t">${esc(n.text)}</span>${mk}</div>`;
+  }).join('');
 }
+// חלון הפעולות של הערה (נפתח בלחיצה על השורה). on: { edit, del, ack } — לפי ההרשאה (mode)
+export function mnActOpen(n, { mode = 'view', c = '', on = {} } = {}) {
+  mnCss();
+  const bg = document.createElement('div'); bg.className = 'mn-bg';
+  bg.innerHTML = `<div class="mn-dlg" role="dialog" aria-modal="true" aria-labelledby="mn-at"><h2 id="mn-at">הערת מנהל <span class="mn-dur">${esc(durTxt(n))}</span></h2>${n.n ? `<div class="mn-sub">${esc(n.n)}</div>` : ''}
+    <div class="mn-big">${esc(n.text)}</div>
+    ${mode === 'mgr' ? `<div class="mn-f">${ackLine(n, c)}</div>` : mode === 'coll' && n.ack ? `<div class="mn-f"><span class="mn-ok">✓ קראת ואישרת · ${esc(whenIL(n.ack.at))}</span></div>` : ''}
+    <div class="mn-row">${mode === 'coll' && !n.ack ? `<button type="button" class="mn-save mn-ack" data-mnack="${esc(n.id)}" data-mnver="${esc(n.ver || 1)}">✓ קראתי והבנתי</button>` : ''}${mode === 'mgr' ? `<button type="button" class="mn-save" data-mnedit="${esc(n.id)}">עריכה</button>` : ''}<button type="button" id="mn-cl">סגור</button>${mode === 'mgr' ? `<button type="button" class="mn-del" data-mndel="${esc(n.id)}">מחיקה</button>` : ''}</div></div>`;
+  document.body.appendChild(bg);
+  const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  bg.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (e.target === bg || e.target.id === 'mn-cl') return close();
+    const b = e.target.closest('[data-mnack],[data-mnedit],[data-mndel]'); if (!b) return;
+    close();
+    if (b.dataset.mnack && on.ack) on.ack(n, +b.dataset.mnver || 1); else if (b.dataset.mnedit && on.edit) on.edit(n); else if (b.dataset.mndel && on.del) on.del(n);
+  });
+  setTimeout(() => { const f = bg.querySelector('.mn-row button'); try { f && f.focus({ preventScroll: true }); } catch { /* */ } }, 30);
+  return { close };
+}
+// מקלדת: Enter / רווח על שורת הערה = לחיצה
+if (typeof document !== 'undefined') document.addEventListener('keydown', (e) => { const t = e.target; if ((e.key === 'Enter' || e.key === ' ') && t && t.dataset && t.dataset.mnline) { e.preventDefault(); t.click(); } });
 export const mnAddBtnHTML = (rk, cls = 'btn ghost sm') => `<button type="button" class="${cls} mn-add" data-mnadd="${esc(rk)}">📝 הוסף הערה</button>`;
 
 // ---- שרת ----

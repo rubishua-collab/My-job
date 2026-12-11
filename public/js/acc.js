@@ -4,7 +4,7 @@ import { get, save, uid } from './api.js';
 import { $, $$, esc, fmt, money, dmy, weekday, todayISO, when, toast, openSheet, viewState } from './ui.js';
 import { App, onLive } from './app.js';
 import { mnFor } from './mnotes-lib.js';
-import { mnBlockHTML, mnAddBtnHTML, mnOpen, mnLoad, mnConfirmDelete } from './mnotes-ui.js';
+import { mnBlockHTML, mnAddBtnHTML, mnOpen, mnLoad, mnConfirmDelete, mnActOpen } from './mnotes-ui.js';
 import { calcPLine, ssOk } from './calc.js';
 import { calcMorning, calcCollectors, calcSplit, workGroups, calcWork, wExpList, normName, num, r2, sum, collKey, cleanColl, normStatus, normTime, CHANGE, NOC_SP } from './calc.js';
 import { normPhone, phoneProblem, fmtPhone } from './phone.js';
@@ -520,6 +520,8 @@ function workView(ctx, vis) {
   ${html}${!ctx.filter && !ctx.coll ? allSettle(a) : ''}${App.can.finance ? '<p class="small muted">״נטו למסירה״ = נגבה בפועל פחות ההוצאות של הגובה באותו יום. ״גבייה ברוטו (צפוי)״ ו״נשאר״ — חובות הלקוחות בלבד.</p>' : ''}
   <button class="btn ghost no-print" id="hist">היסטוריית סימונים ותיקונים</button>`;
 }
+// ״הערת מנהל״ — שורה אדומה קומפקטית מתחת לשם / להערה הרגילה (לחיצה = פעולות)
+const mnWrap = (ctx, e) => { const h = mnBlockHTML(mnFor(ctx.mn, e, ctx.a.date), { mode: App.can.finance ? 'mgr' : 'view', c: e.c, rk: e._k }); return h ? `<div class="wnotes mnwrap">${h}</div>` : ''; };
 export function workRow(ctx, e, gname) {
   const s = normStatus(e.s); const mk = ctx.mk && ctx.mk.get(e._k); const busy = mk && mk.st === 'saving';
   const courier = e.by && e.by !== '@' ? `<span>גובה אחראי: <b>${esc(cleanColl(e.c) || gname)}</b> · אסף בפועל: <b>${esc(e.by)}</b></span>` : (e.by === '@' ? `<span>נאסף ע״י הגובה</span>` : '');
@@ -527,6 +529,7 @@ export function workRow(ctx, e, gname) {
     <div class="t">${e.t ? (App.can.finance ? `<button type="button" class="ef num" data-ef="t" data-efk="${esc(e._k)}" aria-label="עריכת השעה ${esc(e.t)} של ${esc(e.n)}">${esc(e.t)}</button> · ` : `<span class="num">${esc(e.t)}</span> · `) : ''}${esc(e.n)} ${s ? `<span class="pill ${s === 'נאסף' ? 'ok' : s === 'לא נאסף' ? 'err' : s === 'לא ענו' ? 'acc' : 'warn'}">${esc(s)}</span>` : ''}${e.h === 'קשה' ? ' <span class="pill err">קשה</span>' : ''}${e.pp ? ` <span class="pill acc">חלק ${esc(e.pp)}</span>` : ''}</div>
     ${e.cn ? `<div class="wnote cnote" data-cn="${esc(e._k)}">הערה לגובה: ${esc(e.cn)}</div>` : ''}
     ${(e._notes || []).length ? `<div class="wnotes">${e._notes.map(t => `<div class="wnote">✎ ${esc(t)}</div>`).join('')}</div>` : ''}
+    ${mnWrap(ctx, e)}
     <div class="a">${App.can.finance ? `<button type="button" class="ef" data-ef="a" data-efk="${esc(e._k)}" aria-label="עריכת הסכום של ${esc(e.n)}">${money(num(e.a))}</button>` : money(num(e.a))}${s === 'נאסף' && e.ga != null && e.ga !== '' && !e.pay ? `<div class="small muted">נגבה ${money(e.ga)}</div>` : ''}</div>
     ${s === 'נאסף' && e.ga != null && e.ga !== '' && !e.pay && num(e.ga) < num(e.a) ? `<div class="dgline galine"><span>מתוכנן ${money(num(e.a))}</span><span>| נגבה בפועל ${money(num(e.ga))}</span><span>| נותר לגבייה ${money(r2(num(e.a) - num(e.ga)))}</span><span class="pill warn">נגבה חלקית</span></div>` : ''}
     ${s === 'נאסף' && e.ga != null && e.ga !== '' && !e.pay && num(e.ga) > num(e.a) ? `<div class="dgline galine ovline"><span>מתוכנן ${money(num(e.a))}</span><span>| נגבה בפועל ${money(num(e.ga))}</span><span>| שולם מעבר למתוכנן ${money(r2(num(e.ga) - num(e.a)))}</span><span class="pill ok">נגבה יותר</span></div>` : ''}
@@ -534,7 +537,6 @@ export function workRow(ctx, e, gname) {
     ${dgLine(ctx, e)}
     ${ctx.part && ctx.part.key === e._k ? partPanel(ctx, e) : ''}
     <div class="m">${courier}${e.p ? `<a href="tel:${esc(e.p)}">${esc(fmtPhone(e.p))}</a>` : '<span class="neg">אין טלפון</span>'}${e.pmt ? `<span>${esc(e.pmt)}</span>` : ''}${e.addr ? `<span>📍 ${esc(e.addr)}</span>` : ''}${e.mk ? `<span>סומן ע״י ${esc(e.mk.u)} ${when(e.mk.at)}</span>` : ''}</div>
-    ${mnBlockHTML(mnFor(ctx.mn, e, ctx.a.date), { mode: App.can.finance ? 'mgr' : 'view', c: e.c, rk: e._k })}
     <div class="st no-print"${busy ? ' aria-busy="true"' : ''}>${['נאסף', 'לא נאסף', 'לעבור', 'לא ענו'].map(x => `<button data-s="${x}" aria-pressed="${s === x}" data-mark="${esc(e._k)}|${s === x ? '' : x}"${busy ? ' disabled' : ''}>${x}</button>`).join('')}</div>
     ${busy ? `<div class="mkst no-print" role="status">⏳ שומר ${mk.s ? '״' + esc(mk.s) + '״' : 'ביטול סימון'}…</div>` : ''}
     ${mk && mk.st === 'err' ? `<div class="mkerr note err no-print" role="alert"><b>${mk.s ? '״' + esc(mk.s) + '״' : 'ביטול הסימון'} לא נשמר.</b> ${esc(mk.msg)}<div class="row" style="margin-top:6px"><button class="btn sm" data-mkretry="${esc(e._k)}">נסה שוב</button><button class="btn ghost sm" data-mkx="${esc(e._k)}">סגור</button></div></div>` : ''}
@@ -695,12 +697,14 @@ function addClientSheet(ctx) {
 let MN_CTX = null;
 async function mnRefresh(ctx) { try { const L = await mnLoad(ctx.a.date); if (ctx.nav !== App.nav) return; ctx.mn = L; } catch { return; } if (document.querySelector('#sheet:not([hidden])') || document.querySelector('.mn-bg')) return; redraw(ctx); }
 document.addEventListener('click', (ev) => {
-  const t = ev.target.closest && ev.target.closest('[data-mnadd],[data-mnedit],[data-mndel]'); const ctx = MN_CTX; if (!t || !ctx || !ctx.view.contains(t)) return;
+  const t = ev.target.closest && ev.target.closest('[data-mnadd],[data-mnline]'); const ctx = MN_CTX; if (!t || !ctx || !ctx.view.contains(t)) return;
   ev.preventDefault(); ev.stopPropagation();
   const row = (k) => (ctx.a.entries || []).find(x => x && x._k === k);
   if (t.dataset.mnadd) { const e = row(t.dataset.mnadd); if (e) mnOpen({ row: e, date: ctx.a.date, work: ctx.id, onDone: () => mnRefresh(ctx) }); return; }
-  if (t.dataset.mnedit) { const n = (ctx.mn || []).find(x => x.id === t.dataset.mnedit); if (n) mnOpen({ note: n, row: row(t.dataset.mnrk), date: ctx.a.date, onDone: () => mnRefresh(ctx) }); return; }
-  if (t.dataset.mndel) { const n = (ctx.mn || []).find(x => x.id === t.dataset.mndel); if (n) mnConfirmDelete(n, () => mnRefresh(ctx)); }
+  const n = (ctx.mn || []).find(x => x.id === t.dataset.mnline); if (!n) return;
+  mnActOpen(n, { mode: t.dataset.mnmode, c: t.dataset.mnc, on: {
+    edit: (nn) => mnOpen({ note: nn, row: row(t.dataset.mnrk), date: ctx.a.date, onDone: () => mnRefresh(ctx) }),
+    del: (nn) => mnConfirmDelete(nn, () => mnRefresh(ctx)) } });
 }, true);
 function redraw(ctx) {
   const A = anchorCapture(ctx); draw(ctx); anchorApply(ctx, A);
