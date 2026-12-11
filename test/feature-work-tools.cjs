@@ -1,6 +1,6 @@
 // בדיקת יכולת work-tools: טקסט/PDF לכל גובה, הוצאה מהירה, עמלת שליח מקושרת, העברה לחשבון גובים,
 // כלי עורך (מילוי טלפונים, כפילויות, טקסט, צילום), מאגר לקוחות והקמת לקוח מתוך פיצול.
-// הרצה: BACKUP=path/to/backup.json node test/feature-work-tools.cjs   (פורט 8303)
+// הרצה: node test/feature-work-tools.cjs  (נתונים בדויים בלבד; BACKUP= רשות)   (פורט 8303)
 const { chromium, devices } = require('playwright');
 const { spawn } = require('child_process');
 const fs = require('fs'), path = require('path'), os = require('os');
@@ -46,6 +46,12 @@ const clean = (d) => { const x = { ...d }; ['_version', '_updatedAt', '_updatedB
     ];
     a.expenses = [{ n: 'דלק', a: 120, c: 'בן' }];
   });
+
+  // לקוחות בדויים במאגר (לא תלוי בגיבוי אמיתי)
+  for (const [i, [name, phone, coll]] of [['שימי בדיקתי', '050-0000099', 'טל'], ['רוני בדיקתי', '050-0000098', 'בן'], ['דנה בדיקתית', '050-0000097', 'טל'], ['יוסי בדיקתי', '', 'בן']].entries()) {
+    const r = await api('POST', '/api/docs/clients', { id: 'Ctest' + i, data: { name, phone, phones: phone ? [{ ok: true, local: phone.replace(/-/g, '') }] : [], coll, hard: '', note: '', created: '2026-11-01T08:00:00.000Z', src: 'בדיקה' }, opId: 'wt-cl' + i });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.json));
+  }
 
   await step('לוח ״PDF או העתקה לכל גובה״: הטקסט של גובה אחד זהה לנוסח המקורי', async () => {
     await d.goto(URL + '/#/acc/' + wid); await d.waitForSelector('#wt-per-panel');
@@ -135,15 +141,15 @@ const clean = (d) => { const x = { ...d }; ['_version', '_updatedAt', '_updatedB
   await step('מאגר לקוחות: רשימה, אזהרת טלפון כפול, אישור ״לקוח אחר״ ושמירה', async () => {
     await d.goto(URL + '/#/more'); await d.click('a:has-text("מאגר לקוחות")'); await d.waitForSelector('#dbres .li');
     const n0 = await d.locator('#dbres .li').count(); assert.ok(n0 >= 4, 'כרטיסים: ' + n0);
-    await d.click('#dbnew'); await d.fill('#nc-name', 'לקוח לוי חדש'); await d.fill('#nc-ph', '054-4330387'); await d.waitForTimeout(400);
+    await d.click('#dbnew'); await d.fill('#nc-name', 'לקוח לוי חדש'); await d.fill('#nc-ph', '050-0000099'); await d.waitForTimeout(400);
     assert.ok(/כבר יש לקוח עם מספר הטלפון הזה/.test(await d.locator('#nc-dups').innerText()));
     await d.click('#nc-save'); assert.ok(/סמן ״זה לקוח אחר״/.test(await d.locator('#nc-msg').innerText()));
     await d.fill('#nc-ph', '12'); await d.waitForTimeout(300); assert.ok(/לא תקין/.test(await d.locator('#nc-ph-msg').innerText()));
-    await d.fill('#nc-ph', '054-4330387'); await d.waitForTimeout(300); await d.check('#nc-ack'); await d.fill('#nc-coll', 'טל'); await d.selectOption('#nc-hard', 'לא קשה');
+    await d.fill('#nc-ph', '050-0000099'); await d.waitForTimeout(300); await d.check('#nc-ack'); await d.fill('#nc-coll', 'טל'); await d.selectOption('#nc-hard', 'לא קשה');
     await shot('wt-02-new-client');
     await d.click('#nc-save'); await d.waitForTimeout(800);
     const L = (await api('GET', '/api/docs/clients')).json; const c = L.find(x => x.name === 'לקוח לוי חדש');
-    assert.ok(c && c.phone === '054-4330387' && c.coll === 'טל' && c.hard === 'לא קשה' && c.created && /^C/.test(c.id), JSON.stringify(c)); newClientId = c.id;
+    assert.ok(c && c.phone === '050-0000099' && c.coll === 'טל' && c.hard === 'לא קשה' && c.created && /^C/.test(c.id), JSON.stringify(c)); newClientId = c.id;
     assert.strictEqual(await d.locator('#dbres .li').count(), n0 + 1);
   });
   await step('מאגר לקוחות: עריכת כרטיס (בלי התרעה על עצמו)', async () => {
@@ -163,7 +169,7 @@ const clean = (d) => { const x = { ...d }; ['_version', '_updatedAt', '_updatedB
     a = await acc(sp); assert.strictEqual(a.records.length, 3); const r = a.records.find(x => x.n === 'לקוח חדש לגמרי'); assert.ok(r && r.a === 0 && r.fn === 'לקוח' && r.cnt === 1, JSON.stringify(r));
     const L = (await api('GET', '/api/docs/clients')).json; assert.strictEqual(L.filter(x => x.name === 'לקוח חדש לגמרי').length, 1, 'לחיצה כפולה לא יוצרת כפילות');
     await d.click('button:has-text("הקמת לקוח חדש")'); await d.fill('#ncq', 'שימי'); await d.waitForSelector('[data-nc-add]'); await d.click('[data-nc-add]'); await d.waitForTimeout(1200);
-    a = await acc(sp); assert.ok(a.records.some(x => x.n === 'שימי דוידוב' && x.ph === '054-4330387'));
+    a = await acc(sp); assert.ok(a.records.some(x => x.n === 'שימי בדיקתי' && x.ph === '050-0000099'));
   });
   await step('הרשאות: גובה לא מקבל את ספר הטלפונים', async () => {
     await api('POST', '/api/users', { username: 'tal', password: 'Tal-pass-123', role: 'collector', name: 'טל', collector_name: 'טל' });
