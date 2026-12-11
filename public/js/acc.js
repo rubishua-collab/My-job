@@ -99,7 +99,7 @@ export async function renderAccount(view, [id], q) {
   ctx.mn = []; MN_CTX = ctx;
   if (a.kind === 'work' && App.can.finance) { try { ctx.mn = await mnLoad(a.date); } catch { ctx.mn = []; } if (App.nav !== my) return; }
   draw(ctx);
-  const hl = q.get('hl'); if (hl) { const el = view.querySelector(`[data-key="${CSS.escape(hl)}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.style.outline = '3px solid var(--gold)'; } }
+  const hl = q.get('hl'); if (hl) { const el = view.querySelector(`[data-key="${CSS.escape(hl)}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.style.outline = '3px solid var(--gold)'; holdAnchor(ctx, { key: hl, top: el.getBoundingClientRect().top, next: [], prev: [] }); } } // ״לשורה״: השורה נשארת במרכז גם אחרי שהכרטיסים שמעליה נטענים
   // חזרה למסך (פתיחה מחדש / אחרי מזעור / אחרי ניתוק): טוענים מהשרת את הנתונים העדכניים — הכרטיסים ״צפוי״, ״נגבה״ ו״נשאר״ מתעדכנים
   const catchUp = () => {
     if (ctx.nav !== App.nav) { document.removeEventListener('visibilitychange', catchUp); window.removeEventListener('live-state', catchUp); window.removeEventListener('online', catchUp); return; }
@@ -763,6 +763,10 @@ document.addEventListener('click', (ev) => {
 }, true);
 function redraw(ctx) {
   const A = anchorCapture(ctx); draw(ctx); anchorApply(ctx, A);
+  holdAnchor(ctx, A);
+}
+// שומר שורה באותו מקום במסך ~4 שניות, גם כשכרטיסים מעליה (״עדכוני גובים״ וכו׳) נטענים ומשנים גובה
+function holdAnchor(ctx, A) {
   HOLD = A ? { ctx, A, until: Date.now() + 4000, n: 0 } : null;
   if (!ctx.ro && window.ResizeObserver) ctx.ro = new ResizeObserver(() => {
     const H = HOLD; if (!H || H.ctx !== ctx || Date.now() > H.until) return;

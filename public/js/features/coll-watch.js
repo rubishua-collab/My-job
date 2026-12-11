@@ -104,12 +104,20 @@ function itemHTML(x) {
       ${!x.seen && !pend ? `<span class="pill warn">ממתין לבדיקה</span><button class="btn ghost sm" type="button" data-cseen="${x.id}">בדקתי</button>${isX ? `<button class="btn danger sm" type="button" data-cno="${x.id}">דחה</button>` : ''}` : (x.seen && x.kind !== 'req' && !isDel ? `<span class="small muted">נבדק${x.seenBy ? ' · ' + esc(x.seenBy) : ''}</span>` : '')}
       <a class="btn plain sm" href="#/acc/${encodeURIComponent(x.work)}?hl=${encodeURIComponent(x.key)}">לשורה</a></div></div>`;
 }
+// ראש מסך ״איסוף יום״, מתחת לשורת הגובים: ״עדכוני גובים״ ← ״PDF או העתקה נפרדת לכל גובה״ ← כרטיסי הסיכום (צפוי, נגבה, נשאר, הוצאות)
+export function topOrder(view) {
+  const k = view.querySelector('.kpis'); if (!k) return;
+  const els = ['#cev-card', '#wt-per-panel'].map(s => view.querySelector(s)).filter(Boolean);
+  if (els.every((e, i) => e.nextElementSibling === (els[i + 1] || k))) return; // כבר בסדר — לא מזיזים
+  els.forEach(e => k.insertAdjacentElement('beforebegin', e));
+}
 accountPanel('work', () => '', (ctx) => {
   if (!fin()) return;
   style();
   const id = ctx.a.id;
   let box = ctx.view.querySelector('#cev-card');
-  if (!box) { box = document.createElement('div'); box.className = 'card cev-card no-print'; box.id = 'cev-card'; box.innerHTML = '<div class="cev-main"></div><div class="cev-push" id="cev-push"></div>'; const h = ctx.view.querySelector('#hist'), k = ctx.view.querySelector('.kpis'); if (h) h.insertAdjacentElement('afterend', box); else (k || ctx.view.firstElementChild).insertAdjacentElement(k ? 'beforebegin' : 'afterend', box); /* למטה: אחרי ״היסטוריית סימונים ותיקונים״ */ pushBox(box.querySelector('#cev-push')); }
+  if (!box) { box = document.createElement('div'); box.className = 'card cev-card no-print'; box.id = 'cev-card'; box.innerHTML = '<div class="cev-main"></div><div class="cev-push" id="cev-push"></div>'; const k = ctx.view.querySelector('.kpis'); (k || ctx.view.firstElementChild).insertAdjacentElement(k ? 'beforebegin' : 'afterend', box); /* למעלה, מתחת לשורת הגובים */ pushBox(box.querySelector('#cev-push')); }
+  topOrder(ctx.view);
   const main = box.querySelector('.cev-main');
   const st0 = ctx.cev || (ctx.cev = { all: false }); if (!main.innerHTML && st0.html) main.innerHTML = st0.html; if (st0.L) rowMarks(ctx.view, st0.L); if (st0.M) mevMarks(ctx.view, st0.M); // אחרי ציור מחדש — אותו תוכן מיד (בלי שהלוח יתכווץ ויגדל ויזיז את הרשימה)
   const st = ctx.cev || (ctx.cev = { all: false });
