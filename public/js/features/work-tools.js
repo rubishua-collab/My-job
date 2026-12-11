@@ -52,6 +52,7 @@ accountPanel('work', (ctx) => {
     <div id="wt-share" style="margin-top:8px"></div></div>`;
 }, (ctx) => {
   const p = $('#wt-per-panel', ctx.view); if (!p) return;
+  { const k = $('.kpis', ctx.view); if (k) k.insertAdjacentElement('beforebegin', p); } // למעלה: מיד מתחת לשורת שמות הגובים (במקום ״עדכוני גובים״)
   // וואטסאפ לגובה: בהודעה גם הקישור לדף הגבייה החי שלו
   p.querySelectorAll('[data-wwa]').forEach(async (w) => { const n = w.dataset.wwa; if (!n || n === NOC_SP || !fin(App)) return; try { const r = await save('POST', '/api/clinks', { workId: ctx.a.id, c: n }, { queue: false, label: 'קישור לדף הגבייה' }); w.href = 'https://wa.me/?text=' + encodeURIComponent(wCollText(accOf(ctx.a), n) + '\n\nפתח ועדכן את דף הגבייה: ' + r.url); w.dataset.link = r.url; } catch { /* */ } });
   const acc = () => accOf(ctx.a); const box = $('#wt-share', p);

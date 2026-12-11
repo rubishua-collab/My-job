@@ -109,7 +109,7 @@ accountPanel('work', () => '', (ctx) => {
   style();
   const id = ctx.a.id;
   let box = ctx.view.querySelector('#cev-card');
-  if (!box) { box = document.createElement('div'); box.className = 'card cev-card no-print'; box.id = 'cev-card'; box.innerHTML = '<div class="cev-main"></div><div class="cev-push" id="cev-push"></div>'; const k = ctx.view.querySelector('.kpis'); (k || ctx.view.firstElementChild).insertAdjacentElement(k ? 'beforebegin' : 'afterend', box); pushBox(box.querySelector('#cev-push')); }
+  if (!box) { box = document.createElement('div'); box.className = 'card cev-card no-print'; box.id = 'cev-card'; box.innerHTML = '<div class="cev-main"></div><div class="cev-push" id="cev-push"></div>'; const h = ctx.view.querySelector('#hist'), k = ctx.view.querySelector('.kpis'); if (h) h.insertAdjacentElement('afterend', box); else (k || ctx.view.firstElementChild).insertAdjacentElement(k ? 'beforebegin' : 'afterend', box); /* למטה: אחרי ״היסטוריית סימונים ותיקונים״ */ pushBox(box.querySelector('#cev-push')); }
   const main = box.querySelector('.cev-main');
   const st0 = ctx.cev || (ctx.cev = { all: false }); if (!main.innerHTML && st0.html) main.innerHTML = st0.html; if (st0.L) rowMarks(ctx.view, st0.L); if (st0.M) mevMarks(ctx.view, st0.M); // אחרי ציור מחדש — אותו תוכן מיד (בלי שהלוח יתכווץ ויגדל ויזיז את הרשימה)
   const st = ctx.cev || (ctx.cev = { all: false });
