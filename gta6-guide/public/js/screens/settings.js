@@ -1,7 +1,8 @@
 // הגדרות: מקורות מידע, בדיקת עדכונים, פלטפורמה, כיסוי המפה, מה עדיין לא אומת, והסימונים שלי
-import { h, fmtDate, toast } from '../ui.js';
+import { h, fmtDate, toast, twice } from '../ui.js';
 import { S, st, saveState, api, load, setMark } from '../store.js';
 import { byId } from '../shared/logic.js';
+import { go } from '../app.js';
 
 const KIND_HE = { done: 'סיימתי', visited: 'ביקרתי', collected: 'נאסף', favorite: 'מועדף', dismissed: 'הוסתר' };
 
@@ -24,7 +25,11 @@ export function renderSettings(view) {
     catch (e) { toast(e.message); }
     await load({ force: true }).catch(() => {});
   }
-  view.append(h('div', { class: 'card' },
+  if (window.GTA6_STANDALONE) view.append(h('div', { class: 'card warn' },
+    h('b', null, 'גרסה שנפתחת בתוך Claude — בלי שרת'),
+    h('p', { class: 'small' }, 'בגרסה הזו האפליקציה לא יכולה לגשת בעצמה לאתרים, ולכן אין בדיקה אוטומטית כל 6 שעות. כדי לעדכן את התוכן או לחבר אתר מדריכים, כתוב לי בשיחה (למשל ״בדוק עדכונים״ או ״חבר את האתר …״). אני אריץ את הבדיקה ואפרסם גרסה מעודכנת. ההתקדמות והסימונים שלך נשמרים.'),
+    h('div', { class: 'small muted' }, `התוכן נבדק לאחרונה: ${fmtDate(d.lastOk?.finished_at, true)}`)));
+  else view.append(h('div', { class: 'card' },
     h('label', { class: 'lbl', for: 'source-url' }, 'כתובת אתר המקור'),
     h('p', { class: 'small muted' }, 'הדבק אתר מדריכים ל־GTA 6. האפליקציה תייבא רק תוכן שנגיש ומותר לקריאה (לפי robots.txt), דרך RSS או קובץ מובנה כשיש, ותשמור קישור לכל עמוד.'),
     h('div', { class: 'row' }, h('div', { class: 'grow' }, urlIn), addBtn),
@@ -42,9 +47,9 @@ export function renderSettings(view) {
       h('div', { class: 'small', style: { marginTop: '6px' } },
         !s.last_checked_at ? 'עוד לא נבדק' : s.last_error ? h('span', { style: { color: 'var(--orange)' } }, `לא זמין בבדיקה האחרונה: ${s.last_error}`) : `✓ ${s.last_status || 'נבדק'}${s.method ? ` · ${s.method}` : ''}`),
       h('div', { class: 'tiny dim' }, `בדיקה מוצלחת אחרונה: ${fmtDate(s.last_ok_at, true)}${s.map_allowed ? ' · מתיר הצגת מפה' : ''}`),
-      h('div', { class: 'row', style: { marginTop: '8px' } },
+      window.GTA6_STANDALONE ? null : h('div', { class: 'row', style: { marginTop: '8px' } },
         h('button', { class: 'btn secondary', onclick: async () => { await api(`/api/sources/${s.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: !s.enabled }) }); load({ force: true }); } }, s.enabled ? 'השבת' : 'הפעל'),
-        s.kind !== 'official' ? h('button', { class: 'btn ghost', onclick: async () => { if (confirm('להסיר את המקור ואת התוכן שיובא ממנו? הסימונים שלך נשמרים.')) { await api(`/api/sources/${s.id}`, { method: 'DELETE' }); load({ force: true }); } } }, 'הסר') : null)));
+        s.kind !== 'official' ? h('button', { class: 'btn ghost', onclick: async (e) => { if (twice(e.currentTarget, 'בטוח? לחץ שוב להסרה')) { await api(`/api/sources/${s.id}`, { method: 'DELETE' }); load({ force: true }); } } }, 'הסר') : null)));
   }
 
   // ===== פלטפורמה =====
@@ -91,5 +96,5 @@ export function renderSettings(view) {
       h('span', null, `${KIND_HE[k] || k}: `, ent ? (ent.name_he || ent.name_en) : base, id.includes('#') ? ` (${id.split('#')[1]})` : ''),
       h('button', { class: 'btn ghost', onclick: () => setMark(id, k, false) }, 'בטל'));
   })));
-  view.append(h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => { saveState({ onboarded: false }); location.hash = '#/today'; } }, 'עדכן שלב במשחק ותחומי עניין')));
+  view.append(h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => { saveState({ onboarded: false }); go('#/today'); } }, 'עדכן שלב במשחק ותחומי עניין')));
 }

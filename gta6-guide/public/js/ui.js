@@ -104,3 +104,11 @@ export function liveSheet(build) {
   window.addEventListener('gta6:refresh', onRefresh);
   return sheet(holder, { onClose: (silent) => { window.removeEventListener('gta6:refresh', onRefresh); if (!silent) window.dispatchEvent(new Event('gta6:sheetclosed')); } });
 }
+
+// אישור בשתי לחיצות (במקום חלון confirm, שלא עובד בכל מקום)
+export function twice(btn, ask) {
+  if (btn.dataset.armed) return true;
+  btn.dataset.armed = '1'; const old = btn.textContent; btn.textContent = ask;
+  setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = old; } }, 4000);
+  return false;
+}

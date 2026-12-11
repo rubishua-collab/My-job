@@ -1,5 +1,5 @@
 // מסך ״משימות״ — חיפוש בעברית/אנגלית/שפה חופשית, ורמזים מדורגים עד פתרון מלא
-import { h, verifyTag, sourcesBlock, glyphSvg, toast } from '../ui.js';
+import { h, verifyTag, sourcesBlock, glyphSvg, toast, twice } from '../ui.js';
 import { S, st, toggleMark, isMarked } from '../store.js';
 import { searchMissions, byKey, missionDone, placeXY } from '../shared/logic.js';
 import { moneyRange } from '../shared/text.js';
@@ -95,7 +95,7 @@ function stepCard(m, s, open) {
       h('div', { class: 'btns two' },
         n === 0 ? h('button', { class: 'btn primary', onclick: () => { reveal.set(sid, 1); draw(); } }, 'הצג רמז') : null,
         n > 0 && n < hints.length ? h('button', { class: 'btn secondary', onclick: () => { reveal.set(sid, n + 1); draw(); } }, 'עוד רמז') : null,
-        n !== -1 ? h('button', { class: 'btn secondary', onclick: () => { if (confirm('להציג את הפתרון המלא? (ספוילר)')) { reveal.set(sid, -1); draw(); } } }, 'הצג פתרון מלא') : null,
+        n !== -1 ? h('button', { class: 'btn secondary', onclick: (e) => { if (twice(e.currentTarget, 'ספוילר! לחץ שוב כדי להציג')) { reveal.set(sid, -1); draw(); } } }, 'הצג פתרון מלא') : null,
         n === -1 ? h('button', { class: 'btn secondary', onclick: () => { reveal.set(sid, 0); draw(); } }, 'הסתר ספוילרים') : null,
         pl && placeXY(S.data, pl) ? h('button', { class: 'btn secondary', 'data-act': 'step-map', onclick: () => go(`#/map?focus=${encodeURIComponent(pl.id)}`) }, '⌖ הנקודה במפה') : null),
     ].flat(Infinity).filter((x) => x != null));

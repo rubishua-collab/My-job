@@ -12,13 +12,20 @@ import { renderSettings } from './screens/settings.js';
 const ROUTES = { today: renderToday, missions: renderMissions, map: renderMap, money: renderMoney, codes: renderCodes, news: renderNews, settings: renderSettings };
 const TAB_OF = { news: 'today', settings: 'today' };
 
+// בגרסה שנפתחת בתוך Claude (בלי שרת) הניתוב נשמר בזיכרון ולא בכתובת
+const MEM = !!window.GTA6_STANDALONE;
+let memRoute = '#/today';
 export function parseHash() {
-  const raw = location.hash.replace(/^#\/?/, '') || 'today';
+  const raw = (MEM ? memRoute : location.hash).replace(/^#\/?/, '') || 'today';
   const [pathPart, qs] = raw.split('?');
   const [screen, ...rest] = pathPart.split('/');
   return { screen: ROUTES[screen] ? screen : 'today', arg: rest.map(decodeURIComponent).join('/') || null, q: new URLSearchParams(qs || '') };
 }
-export const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
+export const go = (hash) => {
+  if (MEM) { memRoute = hash; render(); window.scrollTo(0, 0); return; }
+  if (location.hash === hash) render(); else location.hash = hash;
+};
+if (MEM) document.addEventListener('click', (e) => { const a = e.target.closest?.('a[href^="#/"]'); if (a) { e.preventDefault(); go(a.getAttribute('href')); } });
 
 let cleanup = null;
 export function render() {
@@ -48,5 +55,5 @@ render();
 load().then(render).catch((e) => { $('#view').replaceChildren(h('div', { class: 'card bad' }, 'לא הצלחתי לטעון את הנתונים: ', e.message)); });
 setInterval(() => { if (document.visibilityState === 'visible') load().catch(() => {}); }, 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') load().catch(() => {}); });
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+if (!MEM && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
 window.gta6toast = toast;

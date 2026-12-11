@@ -87,8 +87,8 @@ test('מסלול 1: חיפוש משימה בעברית ← רמז ← הנקוד
   assert.equal(await step.getByText('סע לדיינר שבווייס סיטי').count(), 0, 'הפתרון המלא מוסתר');
   await step.getByRole('button', { name: 'עוד רמז' }).click();
   await step.getByText('אם עדיין לא קורה כלום').waitFor();
-  p.once('dialog', (dlg) => dlg.accept());
   await step.getByRole('button', { name: 'הצג פתרון מלא' }).click();
+  await step.getByRole('button', { name: /ספוילר! לחץ שוב/ }).click();
   await step.getByText('עצור לגמרי ולחץ ✕').waitFor();
   assert.equal(await step.locator('.glyph').count(), 1, 'כפתור ✕ מאומת מוצג');
   await step.locator('[data-act="step-map"]').click();
