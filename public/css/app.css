@@ -595,3 +595,9 @@ tr.final td{background:var(--teal);font-weight:700}
   .mk,.cg-acts,.td-sub .go{display:none!important}
 }
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* ״＋ הוסף טלפון״ בשורת לקוח בלי מספר (פיצול) */
+.phadd{min-height:30px;padding:2px 10px;font-size:13px;color:var(--teal-ink,#0b5d57);border-style:dashed}
+.phed{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
+.phed .in{width:150px;min-height:36px;padding:4px 8px;font-size:15px;text-align:left}
+.phed .btn{min-height:36px}
+.phed-err{flex-basis:100%;color:var(--err,#b3261e);font-weight:700;font-size:13px}

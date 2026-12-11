@@ -8,6 +8,7 @@ import { mnBlockHTML, mnAddBtnHTML, mnOpen, mnLoad, mnConfirmDelete, mnActOpen }
 import { calcPLine, ssOk } from './calc.js';
 import { calcMorning, calcCollectors, calcSplit, workGroups, calcWork, wExpList, normName, num, r2, sum, collKey, cleanColl, normStatus, normTime, CHANGE, NOC_SP } from './calc.js';
 import { normPhone, phoneProblem, fmtPhone } from './phone.js';
+import { checkPhone } from './phone-check.js';
 import { openSendSheet } from './wa-ui.js';
 import { openPrivate } from './features/wa-private.js';
 import { R } from './registry.js';
@@ -291,7 +292,7 @@ function bind(ctx) {
   $$('input.ck[data-ref]', view).forEach(c => c.onchange = () => { c.checked ? ctx.sel.add(c.dataset.ref) : ctx.sel.delete(c.dataset.ref); persist(ctx); refreshBar(ctx); });
   bindBar(ctx);
   $$('[data-row]', view).forEach(el => el.onclick = (e) => { if (e.target.closest('input,button,a,select,label,textarea,.ied')) return; rowSheet(ctx, el.dataset.row); });
-  bindInline(ctx); bindPart(ctx);
+  bindInline(ctx); bindPart(ctx); bindPhAdd(ctx);
   $$('[data-mark]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); quickMark(ctx, b); });
   $$('[data-mkretry]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); const m = ctx.mk?.get(b.dataset.mkretry); if (m) runMark(ctx, b.dataset.mkretry, m.s, m.reason, m.opId); });
   $$('[data-mkx]', view).forEach(b => b.onclick = (ev) => { ev.stopPropagation(); ctx.mk?.delete(b.dataset.mkx); redraw(ctx); });
@@ -437,6 +438,60 @@ function morningView(ctx, vis) {
   <p class="small muted">לשליחת וואטסאפ מחשבון בוקר, המספר נלקח מהיסטוריית הלקוח (פיצול/איסוף) כשיש לו מספר אחד בלבד.</p></div>`;
 }
 
+// ״＋ הוסף טלפון״ בשורת לקוח בלי מספר (פיצול): שדה במקום, שמירה מיידית בשרת לפי מזהה הלקוח (rec-phone.js).
+// מעדכן רק את המקום של הטלפון בשורה (בלי לצייר את המסך מחדש) — הגלילה והסימונים נשארים בדיוק כמו שהם
+function phAddHTML(ctx, r) {
+  if (!App.can.finance) return '<span class="neg">אין טלפון</span>';
+  return `<span class="phslot" data-phslot="${esc(r._k)}">${phSlot(ctx, r)}</span>`;
+}
+function phSlot(ctx, r) {
+  if (r.ph) return `<a class="num" href="tel:${esc(r.ph)}">${esc(fmtPhone(r.ph))}</a>`;
+  const E = ctx.phEd && ctx.phEd.key === r._k ? ctx.phEd : null;
+  if (!E) return `<button type="button" class="btn ghost sm phadd" data-phadd="${esc(r._k)}" aria-label="הוסף טלפון ל${esc(r.n)}">＋ הוסף טלפון</button>`;
+  return `<span class="phed"><input class="in num" id="phed-in" type="tel" inputmode="tel" dir="ltr" maxlength="20" placeholder="05X-XXXXXXX" value="${esc(E.v || '')}" aria-label="מספר טלפון של ${esc(r.n)}"${E.busy ? ' disabled' : ''}><button type="button" class="btn sm" data-phok${E.busy ? ' disabled' : ''}>${E.busy ? 'שומר…' : 'שמור'}</button><button type="button" class="btn ghost sm" data-phno${E.busy ? ' disabled' : ''}>ביטול</button>${E.err ? `<span class="phed-err" role="alert">${esc(E.err)}</span>` : ''}</span>`;
+}
+const phRec = (ctx, k) => (ctx.a.records || []).concat(ctx.a.xstash || []).find(x => x && x._k === k);
+function phPaint(ctx, k, focus) {
+  HOLD = null; // המשתמש עובד בשורה — לא מחזירים את הגלילה לעוגן של הציור הקודם (פתיחת המקלדת משנה את גובה המסך)
+  const slot = ctx.view.querySelector(`[data-phslot="${window.CSS.escape(k)}"]`), r = phRec(ctx, k); if (!slot || !r) return;
+  slot.innerHTML = phSlot(ctx, r); phBind(ctx, slot, k);
+  const i = $('#phed-in', slot); if (i && focus) { i.focus({ preventScroll: true }); try { i.setSelectionRange(i.value.length, i.value.length); } catch { /* */ } }
+}
+function phClose(ctx) { const k = ctx.phEd && ctx.phEd.key; ctx.phEd = null; if (k) phPaint(ctx, k); }
+function phBind(ctx, slot, k) {
+  slot.onclick = (ev) => ev.stopPropagation();
+  const b = $('[data-phadd]', slot);
+  if (b) b.onclick = () => { if (ctx.phEd && ctx.phEd.busy) return; const old = ctx.phEd && ctx.phEd.key; ctx.phEd = { key: k, v: '', err: '', busy: false, op: uid() }; if (old && old !== k) phPaint(ctx, old); phPaint(ctx, k, true); };
+  const inp = $('#phed-in', slot), E = ctx.phEd; if (!inp || !E) return;
+  inp.oninput = () => { E.v = inp.value; const x = $('.phed-err', slot); if (x) { E.err = ''; x.hidden = true; } };
+  inp.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); phSave(ctx); } else if (ev.key === 'Escape' && !E.busy) phClose(ctx); };
+  $('[data-phok]', slot).onclick = () => phSave(ctx);
+  $('[data-phno]', slot).onclick = () => { if (!E.busy) phClose(ctx); };
+}
+function bindPhAdd(ctx) { $$('[data-phslot]', ctx.view).forEach(s => phBind(ctx, s, s.dataset.phslot)); }
+async function phSave(ctx) {
+  const E = ctx.phEd; if (!E || E.busy) return;
+  const v = String(E.v || '').trim();
+  const chk = checkPhone(v), bad = !v ? 'כתוב מספר טלפון' : chk.ok ? '' : 'המספר לא תקין: ' + chk.why;
+  if (bad) { E.err = bad; return phPaint(ctx, E.key, true); }
+  if (E.sig !== v) { E.sig = v; E.op = uid(); } // אותו מספר בניסיון חוזר — אותו מזהה פעולה (לא נרשם פעמיים)
+  E.busy = true; E.err = ''; phPaint(ctx, E.key); SaveCtl.saving();
+  try {
+    const r = await save('POST', `/api/accounts/${ctx.a.id}/rec-phone`, { key: E.key, phone: v, opId: E.op }, { queue: false, label: 'הוספת טלפון' });
+    const ks = new Set(r.keys && r.keys.length ? r.keys : [E.key]);
+    (ctx.a.records || []).concat(ctx.a.xstash || []).forEach(x => { if (x && ks.has(x._k) && !x.ph) x.ph = r.ph; });
+    (ctx.items || []).forEach(it => { if (!it.phone && (ks.has(it.ref) || (it.parts || []).some(p => ks.has(p._k)))) it.phone = r.ph; }); // וואטסאפ פרטי — המספר החדש
+    let later = false; if (r.version > ctx.a._version) { later = r.version > ctx.a._version + 1; ctx.a._version = r.version; }
+    ctx.phEd = null; SaveCtl.saved();
+    ks.forEach(k => phPaint(ctx, k));
+    toast(`הטלפון נשמר${r.works ? ' · עודכן גם בדף הגבייה' : ''}${r.client ? ' · ובכרטיס הלקוח' : ''}`);
+    if (later) freshLoad(ctx).catch(() => {});
+  } catch (err) {
+    SaveCtl.failed(); E.busy = false; E.err = 'לא נשמר — ' + (err.network ? 'אין תשובה מהשרת. לחץ ״שמור״ שוב — לא יירשם פעמיים.' : err.message);
+    if (!err.network) E.op = uid();
+    phPaint(ctx, E.key, true);
+  }
+}
 // ---------- חשבון גובים ----------
 function collectorsView(ctx, vis) {
   const a = ctx.a; const c = calcCollectors(a.entries || []);
@@ -464,7 +519,7 @@ function splitView(ctx, vis) {
     <div class="m" style="flex-basis:100%"><div class="mgp-notes">הערות: ${esc(collNotes(it.parts))}</div></div>
     <div class="m" style="flex-basis:100%"><details class="mgdet2"><summary>פירוט</summary><div class="tbl-wrap"><table><thead><tr><th>גובה</th><th class="a">סכום</th><th>שעה</th><th>סטטוס</th></tr></thead><tbody>${it.parts.map(x => `<tr><td>${esc(String(x.c || '').trim() || 'ללא גובה')}</td><td class="a">${money(num(x.a))}</td><td>${esc(x.t || '')}</td><td>${esc(partStatus(x))}</td></tr>`).join('')}</tbody><tfoot><tr><td><b>סה״כ</b></td><td class="a"><b>${money(it.amount)}</b></td><td></td><td></td></tr></tfoot></table></div>${App.can.finance ? `<button class="btn plain sm" data-mgun="${esc(it.mg)}">בטל איחוד</button>` : ''}</details></div></div>`;
   const rec = (r) => `<div class="li ${ctx.sel.has(r._k) ? 'sel' : ''}" data-key="${esc(r._k)}">${ck(ctx, r._k)}<div class="t">${esc(r.n)} ${r.pp ? `<span class="pill acc">חלק ${esc(r.pp)}</span>` : ''}${r.mg && MG.get(r.mg) ? ` <span class="pill acc">חוב מאוחד · סה״כ ${money(mgTotal(MG.get(r.mg)))}</span>${ctx.coll ? ` <span class="pill acc">חלקו של ${esc(String(r.c || '').trim())} ${money(collShare(MG.get(r.mg), r.c))}</span>` : ''}` : ''}${r.h === 'קשה' ? ' <span class="pill err">קשה</span>' : ''}${r.na ? ' <span class="pill acc">לא ענו</span>' : ''}${r.cons ? ' <span class="pill acc">מאוחד</span>' : ''}</div><div class="a">${money(num(r.a))}</div>
-    <div class="m">${consBtn(r)}${r.t ? `<span class="num">${esc(r.t)}</span>` : ''}${r.ph ? `<span>${esc(fmtPhone(r.ph))}</span>` : '<span class="neg">אין טלפון</span>'}${r.gnote ? `<span class="wnote">✎ ${esc(r.gnote)}</span>` : ''}${r.note ? `<span>${esc(r.note)}</span>` : ''}</div></div>`;
+    <div class="m">${consBtn(r)}${r.t ? `<span class="num">${esc(r.t)}</span>` : ''}${r.ph ? `<a class="num" href="tel:${esc(r.ph)}">${esc(fmtPhone(r.ph))}</a>` : phAddHTML(ctx, r)}${r.gnote ? `<span class="wnote">✎ ${esc(r.gnote)}</span>` : ''}${r.note ? `<span>${esc(r.note)}</span>` : ''}</div></div>`;
   const D = a._day; const dxOf = (cn) => D ? D.exp.filter(x => collKey(cleanColl(x.c)) === collKey(cn)) : [];
   const dayBox = (cn) => { if (!D) return ''; const xs = dxOf(cn), et = r2(sum(xs.map(x => num(x.a)))), got = D.got[collKey(cn)] || 0; if (!xs.length && !got) return '';
     return `<div class="dayx">${xs.length ? `<h3 style="margin:10px 0 4px">הוצאות</h3><div class="list">${xs.map(x => `<div class="li noc"><div class="t">${x.t ? `<span class="num">${esc(x.t)}</span> · ` : ''}${esc(String(x.n || '').trim() || 'הוצאה')}</div><div class="a">${money(num(x.a))}</div></div>`).join('')}</div>` : ''}
