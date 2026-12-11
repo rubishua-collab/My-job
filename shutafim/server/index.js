@@ -22,6 +22,7 @@ import { registerEmailAuth } from './emailauth.js';
 import { registerManage } from './manage.js';
 import { registerCapital } from './capital.js';
 import { registerRouting } from './routing.js';
+import { registerDeliveries } from './deliveries.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -51,6 +52,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || path.join(here, '.
   registerClosings(app);
   registerCapital(app);
   registerRouting(app);
+  registerDeliveries(app);
   registerFiles(app);
   registerBackup(app);
   registerApprovals(app);

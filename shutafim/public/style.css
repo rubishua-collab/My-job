@@ -296,3 +296,11 @@ input.otp { unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
 .card.internal { border-inline-start: 4px solid var(--brand); }
 
 .sup-err { margin-top: 6px; }
+
+/* משלוח וגבייה */
+.dlv-box { border: 1px dashed var(--line); border-radius: 12px; padding: 10px; margin: 10px 0; }
+.dlv-box.on { border-style: solid; background: #fbfaf7; }
+.hold-row .chip.tiny { font-size: .7rem; padding: 1px 6px; }
+.sum-card .tiles { margin-bottom: 6px; }
+.tl li.void b { text-decoration: line-through; color: var(--muted); }
+.card.dlv h3 { margin-bottom: 6px; }

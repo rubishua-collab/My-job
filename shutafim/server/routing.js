@@ -281,6 +281,7 @@ export function registerRouting(app) {
     return { id, status: 'pending' };
   }
   app.routingCreate = create;
+  app.routingPurpose = PURPOSE;
 
   // העברה בפועל של שורה שאושרה וממתינה (למשל: הכסף אצל דני ומיועד להחזר לרובי)
   function approveTransfer(c, g) {

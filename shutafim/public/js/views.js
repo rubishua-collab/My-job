@@ -210,6 +210,7 @@ export async function customerView(main, id) {
         ${sl.installments.map(i => h`<tr><td>${dmy(i.due_date)}${i.is_down ? h`<div class="tiny muted">${sl.payMode === 'full' ? 'תשלום מלא' : 'מקדמה'}</div>` : ''}</td><td>${ils(i.amount)}</td><td>${ils(i.paid)}</td><td><span class="chip ${i.status}">${STATUS[i.status]}</span></td></tr>`)}
       </tbody></table></details>
       ${sl.returns.length ? h`<p class="small warn">${sl.returns.map(r => `החזרה ${dmy(r.date)}: ${r.qty} יח׳, זיכוי ${ilsT(r.credit)}${r.refund ? `, הוחזר ללקוח ${ilsT(r.refund)}` : ''} (${r.reason})`).join(' · ')}</p>` : ''}
+      <a class="btn sm sec" href="#/sale/${sl.id}" style="margin-top:8px">🚚 כרטיס המכירה: משלוח, גבייה ואיפה הכסף</a>
       ${wbtn(h`<div class="row" style="margin-top:8px;align-items:center"><button class="btn sm" data-xe="${sl.id}">➕ הוספת הוצאה</button>${sl.units ? h`<button class="btn sm sec" data-ed="${sl.id}">✏️ תיקון</button><button class="btn sm sec" data-sc="${sl.id}">לוח תשלומים</button><button class="btn sm sec" data-rt="${sl.id}">החזרה / ביטול</button>` : h`<span class="chip void">העסקה בוטלה במלואה</span>`}<span class="grow"></span>${kebab([
         { icon: '📋', label: 'שכפול (מכירה חדשה באותם פרטים)', fn: () => saleForm({ customerId: c.id, preset: { productId: sl.productId, qty: sl.qty, unitPrice: sl.unitPrice / 100 }, onDone: refresh }) },
         { icon: '📜', label: 'היסטוריית שינויים', hide: !S.me?.isOwner, fn: () => historySheet('sale', sl.id, 'היסטוריית העסקה') },

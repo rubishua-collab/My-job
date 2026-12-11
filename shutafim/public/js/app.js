@@ -54,7 +54,7 @@ async function route() {
   if (!S.me) { if (!/^#\/(login|activate)/.test(hash)) sessionStorage.setItem('after-login', hash); app.innerHTML = '<div id="main"></div>'; return loginView($('#main'), reload); }
   if (!$('nav.tabs')) shell();
   const main = $('#main');
-  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', hash.startsWith(a.dataset.tab) || (a.dataset.tab === '#/customers' && hash.startsWith('#/customer')) || (a.dataset.tab === '#/stock' && /^#\/(purchase|supplier)/.test(hash)) || (a.dataset.tab === '#/more' && /^#\/(expenses|closing|close|events|settings|audit|activity|requests|online|users|bin)/.test(hash)) || (a.dataset.tab === '#/customers' && hash.startsWith('#/receipt'))));
+  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', hash.startsWith(a.dataset.tab) || (a.dataset.tab === '#/customers' && /^#\/(customer|sale)/.test(hash)) || (a.dataset.tab === '#/stock' && /^#\/(purchase|supplier)/.test(hash)) || (a.dataset.tab === '#/more' && /^#\/(expenses|closing|close|events|settings|audit|activity|requests|online|users|bin)/.test(hash)) || (a.dataset.tab === '#/customers' && hash.startsWith('#/receipt'))));
   if (!S.keepScroll) window.scrollTo(0, 0);
   try {
     switch (parts[0]) {
@@ -82,6 +82,8 @@ async function route() {
       case 'receipt': return await receiptView(main, parts[1]);
       case 'routings': return await (await import('./routing.js')).routingsView(main, q);
       case 'routing': return await (await import('./routing.js')).routingView(main, parts[1]);
+      case 'sale': return await (await import('./delivery.js')).saleCardView(main, parts[1]);
+      case 'couriers': return await (await import('./delivery.js')).balancesView(main);
       case 'drill': await homeView(main); return drill(parts[1]);
       default: await homeView(main); refreshUnseen();
     }

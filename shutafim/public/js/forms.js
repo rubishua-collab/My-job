@@ -34,6 +34,7 @@ export async function saleForm({ customerId, onDone, preset } = {}) {
     ${field('מאיפה נמסרה הסחורה', raw(`<select id="fl">${locOptions(locs, locOf(locs, myPid()))}</select>`))}
     <div id="lots"></div>
     <div class="exp-box"><div class="row" style="align-items:center"><b class="grow">הוצאות לעסקה <span class="tiny muted">(לא חובה)</span></b><button type="button" class="btn sm" id="xadd">➕ הוספת הוצאה</button></div><ul class="list exp-draft" id="xl"></ul></div>
+    <div id="dlv"></div>
     <div class="calc" id="calc"></div>
     <h3>צורת תשלום</h3>
     <div class="seg wide" id="pm" style="margin:8px 0 12px"><button data-v="full" class="on">תשלום מלא עכשיו</button><button data-v="credit">קרדיט בתשלום אחד</button><button data-v="installments">קרדיט בתשלומים</button></div>
@@ -121,15 +122,22 @@ export async function saleForm({ customerId, onDone, preset } = {}) {
   if (preset) { if (preset.productId) { $('#pr', R).value = preset.productId; $('#pr', R).onchange(); } if (preset.qty) $('#qt', R).value = preset.qty; if (preset.unitPrice) $('#up', R).value = preset.unitPrice; calc(); lp.reload(); }
   if (!customerId) $('#cu', R).onchange = () => $('#newc', R).classList.toggle('hidden', !!v(R, 'cu'));
   renderMode(); calc();
+  // משלוח וגבייה (לא חובה): שליח, השותף שמנהל, עלות המשלוח, כמה הלקוח מסר לשליח
+  let dl = null;
+  import('./delivery.js').then(async m => { dl = await m.deliveryFields($('#dlv', R), { getOpen: () => net() + xs.reduce((a, x) => a + chargeOf(x), 0) }); })
+    .catch(e => { $('#dlv', R).innerHTML = h`<div class="err-box small">${e.message}</div>`.s; });
   bindSubmit(R, '#sv', async (key) => {
+    const delivery = dl ? dl.get() : null;
+    if (delivery && toAg(delivery.collected) > 0 && mode === 'full') throw new Error('כשהלקוח משלם לשליח, בחר צורת תשלום ״קרדיט״: הגבייה תירשם דרך המשלוח, פעם אחת.');
     const b = { productId: v(R, 'pr'), date: v(R, 'dt'), qty: v(R, 'qt'), unitPrice: v(R, 'up'), discount: v(R, 'ds'), sellerId: v(R, 'sl'), fromLoc: v(R, 'fl'), lots: lp.lots(), payMode: mode, note: v(R, 'nt'),
       expenses: xs.map(x => ({ ...x, date: x.date || v(R, 'dt') })) };
     if (customerId) b.customerId = customerId; else if (v(R, 'cu')) b.customerId = v(R, 'cu'); else b.newCustomer = { name: v(R, 'cn'), phone: v(R, 'cp') };
     if (mode === 'full') b.payment = { method: v(R, 'fm'), collector: v(R, 'fr'), destAcc: v(R, 'fd') };
     if (mode === 'credit') b.dueDate = v(R, 'cdd');
     if (mode === 'installments') { b.down = { amount: v(R, 'dn'), method: v(R, 'dm'), collector: v(R, 'dr'), destAcc: v(R, 'dd') }; b.schedule = rows.map(r => ({ due: r.due, amount: r.amount / 100 })); }
+    if (delivery) b.delivery = { ...delivery, date: v(R, 'dt') };
     const out = await api('POST', '/api/sales', b, { idem: key });
-    s.close(true); toast('המכירה נשמרה'); onDone ? onDone(out) : (location.hash = `#/customer/${out.customerId}`);
+    s.close(true); toast(out.deliveryId ? 'המכירה והמשלוח נשמרו' : 'המכירה נשמרה'); if (out.deliveryId && !onDone) { location.hash = `#/sale/${out.id}`; return; } onDone ? onDone(out) : (location.hash = `#/customer/${out.customerId}`);
   });
 }
 

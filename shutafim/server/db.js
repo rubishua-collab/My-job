@@ -14,6 +14,7 @@ export function openDb(file) {
   snapshotBefore(db, file, 'invite_links', 'pre-invite-repair');
   snapshotBeforeCol(db, file, 'invites', 'verified_channel', 'pre-whatsapp-invites');
   snapshotBefore(db, file, 'routings', 'pre-money-routing');
+  snapshotBefore(db, file, 'shipments', 'pre-shipments');
   db.exec(SCHEMA);
   migrate(db);
   return db;
@@ -185,6 +186,18 @@ CREATE TRIGGER IF NOT EXISTS settlements_no_edit BEFORE UPDATE OF at, date, amou
   db.exec(ROUTING_SCHEMA);
   // תקבולים שנרשמו לפני השדרוג נחשבים כמטופלים (לא ״ממתינים לניתוב״)
   if (!db.prepare("SELECT 1 FROM kv WHERE k='routing_since'").get()) db.prepare("INSERT INTO kv(k,v) VALUES('routing_since',?)").run(JSON.stringify(Date.now()));
+  // משלוח וגבייה למכירה: מי שלח, כמה נגבה, דמי השליח, ומעקב אחרי הכסף של כל גבייה עד שהגיע ליעדו
+  addCol(db, 'expenses', 'holder_id', 'INTEGER');
+  addCol(db, 'money_moves', 'delivery_id', 'INTEGER');
+  db.exec(`CREATE TABLE IF NOT EXISTS shipments(id INTEGER PRIMARY KEY, sale_id INTEGER NOT NULL REFERENCES sales(id), courier_id INTEGER NOT NULL REFERENCES holders(id),
+    manager_id INTEGER REFERENCES partners(id), date TEXT NOT NULL, cost INTEGER NOT NULL DEFAULT 0 CHECK(cost>=0),
+    fee_mode TEXT NOT NULL CHECK(fee_mode IN ('collection','pocket','held','cash','none')), fee_payer INTEGER,
+    receipt_id INTEGER REFERENCES receipts(id), expense_id INTEGER REFERENCES expenses(id), note TEXT, idem TEXT UNIQUE,
+    created_by INTEGER, created_at INTEGER, voided_at INTEGER, void_reason TEXT);
+  CREATE INDEX IF NOT EXISTS shipments_sale ON shipments(sale_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS shipments_receipt ON shipments(receipt_id) WHERE receipt_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS money_moves_delivery ON money_moves(delivery_id);
+  CREATE TRIGGER IF NOT EXISTS shipments_no_delete BEFORE DELETE ON shipments BEGIN SELECT RAISE(ABORT, 'רשומת משלוח לא נמחקת'); END;`);
 }
 
 const ROUTING_SCHEMA = `

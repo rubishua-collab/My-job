@@ -7,7 +7,7 @@ const nowHM = () => new Date().toLocaleTimeString('he-IL', { timeZone: 'Asia/Jer
 const q = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 export const types = () => S.meta.expenseTypes || ['משלוח / שליח', 'הובלה', 'דלק', 'נסיעות', 'אריזה', 'עמלת מכירה', 'עמלת סליקה', 'אחסנה', 'תיקונים', 'הוצאה אחרת'];
 const BEARER = { business: 'על חשבון העסק', customer: 'על חשבון הלקוח', split: 'חלוקה עם הלקוח' };
-export const srcLabel = (x) => x.source === 'pocket' ? `${pname(x.paidBy ?? x.paid_by)} מכיסו` : x.source === 'held' ? `כספי העסק אצל ${pname(x.paidBy ?? x.paid_by)}` : 'קופת העסק';
+export const srcLabel = (x) => x.source === 'hold' ? `כספי העסק אצל ${x.holderName || 'השליח'}` : x.source === 'pocket' ? `${pname(x.paidBy ?? x.paid_by)} מכיסו` : x.source === 'held' ? `כספי העסק אצל ${pname(x.paidBy ?? x.paid_by)}` : 'קופת העסק';
 // החלק של הלקוח בהוצאה (טיוטה או הוצאה שנשמרה)
 // הוצאה שנשמרה (יש לה מזהה) — סכומים באגורות; טיוטה בטופס — סכומים בשקלים כפי שהוקלדו
 export const chargeOf = (x) => x.id ? (x.charge_amount || 0) : x.bearer === 'customer' ? toAg(x.amount) : x.bearer === 'split' ? toAg(x.chargeAmount) : 0;

@@ -25,7 +25,7 @@ export function registerCapital(app) {
   // ---------- מי מחזיק כסף: עובדים וגורמים נוספים ----------
   const holder = (id) => { const h = db.prepare('SELECT * FROM holders WHERE id=?').get(Number(id)); if (!h) throw err(400, 'האדם שנבחר לא נמצא'); return h; };
   const hname = (id) => db.prepare('SELECT name FROM holders WHERE id=?').get(Number(id))?.name || '';
-  const HKIND = { employee: 'עובד', other: 'גורם אחר' };
+  const HKIND = { employee: 'עובד', courier: 'שליח', other: 'גורם אחר' };
   // חשבון כסף: קופה, בנק, אצל שותף או אצל עובד/גורם אחר
   function moneyAcc(v, label = 'החשבון') {
     const s = String(v || '');
@@ -44,13 +44,13 @@ export function registerCapital(app) {
     if (m) { const h = holder(m[1]); if (!h.active) throw err(400, `${h.name} לא פעיל`); return { key: `h:${h.id}`, name: h.name, partnerId: null, holderId: h.id, acc: `hold:${h.id}` }; }
     throw err(400, 'יש לבחור מי קיבל את הכסף מהלקוח');
   }
-  Object.assign(app, { holder, hname, moneyAcc, accName, collectorOf });
+  Object.assign(app, { holder, hname, moneyAcc, accName, collectorOf, HKIND });
   const placesAll = () => ['cash', 'bank', ...partners().map(p => `held:${p.id}`), ...db.prepare('SELECT id FROM holders ORDER BY id').all().map(h => `hold:${h.id}`)];
 
   r.get('/api/holders', () => db.prepare('SELECT * FROM holders ORDER BY active DESC, id').all().map(h => ({ ...h, kindName: HKIND[h.kind] || h.kind, balance: app.bal(`hold:${h.id}`) })));
   r.post('/api/holders', act({}, (c) => {
     const name = clean(c.body.name, 60); if (!name) throw err(400, 'יש להזין שם');
-    const kind = c.body.kind === 'other' ? 'other' : 'employee';
+    const kind = HKIND[c.body.kind] ? c.body.kind : 'employee';
     if (db.prepare('SELECT 1 FROM holders WHERE name=? AND active=1').get(name)) throw err(409, 'כבר קיים אדם בשם הזה');
     const id = Number(db.prepare('INSERT INTO holders(name,kind,phone,active,created_by,created_at) VALUES(?,?,?,1,?,?)').run(name, kind, clean(c.body.phone, 20), by(c), Date.now()).lastInsertRowid);
     c.audit({ action: 'הוספת מחזיק כסף', entity: 'holder', id, after: { name, kind } });
@@ -62,7 +62,7 @@ export function registerCapital(app) {
     const name = b.name !== undefined ? clean(b.name, 60) : h.name; if (!name) throw err(400, 'יש להזין שם');
     const active = b.active !== undefined ? (b.active ? 1 : 0) : h.active;
     if (!active && app.bal(`hold:${h.id}`) !== 0) throw err(409, `אצל ${h.name} נמצאים ${ils(app.bal(`hold:${h.id}`))} של העסק. קודם יש להעביר אותם.`);
-    db.prepare('UPDATE holders SET name=?, active=?, kind=? WHERE id=?').run(name, active, b.kind === 'other' ? 'other' : b.kind === 'employee' ? 'employee' : h.kind, h.id);
+    db.prepare('UPDATE holders SET name=?, active=?, kind=? WHERE id=?').run(name, active, HKIND[b.kind] ? b.kind : h.kind, h.id);
     c.audit({ action: 'עדכון מחזיק כסף', entity: 'holder', id: h.id, before: h, after: { name, active } });
     return { ok: true };
   }));

@@ -411,11 +411,13 @@ export function registerBusiness(app) {
       rec = recordReceipt(c, { customerId: cu.id, date, time: pay.time || null, amount, method: pay.method, receivedBy: pay.receivedBy ?? seller.id, dest: pay.dest, collector: pay.collector, destAcc: pay.destAcc, note: b.payMode === 'full' ? 'תשלום מלא בעת המכירה' : 'מקדמה',
         allocations: [{ installmentId: downRow.id, amount: downRow.amount / 100 }, ...withCharges.map(x => ({ installmentId: x.inst, amount: x.e.charge_amount / 100 }))] });
     }
+    // משלוח וגבייה שנרשמו בתוך המכירה (לא חובה): אותה פעולה, אותה טרנזקציה
+    const dl = b.delivery && app.deliveryCreate ? app.deliveryCreate(c, id, b.delivery) : null;
     const s = saleView(db.prepare('SELECT * FROM sales WHERE id=?').get(id));
     c.audit({ action: 'מכירה חדשה', entity: 'sale', id, after: { customer: cu.name, product: p.name, date, qty, unitPrice, discount, net, cost, seller: seller.name, from: app.stock.locName(fromLoc), lots: picks, payMode: b.payMode, schedule: sched.rows } });
     const modeTxt = b.payMode === 'full' ? 'שולם במלואו' : b.payMode === 'credit' ? `קרדיט ${sched.creditDays} ימים, לפירעון ב־${dmy(sched.rows[0].due)}` : `${rec ? `מקדמה ${ils(rec.alloc[0].amount)} + ` : ''}${sched.rows.filter(x => !x.down).length} תשלומים`;
     c.event({ short: `${who(c)} רשם מכירה חדשה`, detail: `מכירה ל${cu.name}: ${qty} יחידות × ${ils(unitPrice)}${discount ? ` פחות הנחה ${ils(discount)}` : ''} = ${ils(net)}. ${modeTxt}. נמסר מ${app.stock.locName(fromLoc)} (${picks.map(x => x.purchaseId ? `רכישה ${x.purchaseId}: ${x.qty}` : `${x.qty} ללא מקור`).join(', ')}).${exps.length ? `\nהוצאות לעסקה: ${exps.map(x => `${x.e.category} ${ils(x.e.amount)} (${x.v.sourceName}${x.e.charge_amount ? `, הלקוח חויב ב־${ils(x.e.charge_amount)}` : ''})`).join(', ')}. רווח לאחר הוצאות: ${ils(s.netProfit)}` : ''}`, link: `#/customer/${cu.id}` });
-    return { id, customerId: cu.id, sale: s, expenses: exps.map(x => x.id) };
+    return { id, customerId: cu.id, sale: s, expenses: exps.map(x => x.id), deliveryId: dl?.id || null };
   }));
 
   r.get('/api/sales', () => db.prepare('SELECT s.id, s.date, s.qty, s.net, s.customer_id customerId, c.name customer FROM sales s JOIN customers c ON c.id=s.customer_id ORDER BY s.date DESC, s.id DESC LIMIT 100').all());
@@ -628,7 +630,8 @@ export function registerBusiness(app) {
   const saleLabel = (sid) => { if (!sid) return ''; const s = db.prepare('SELECT s.date, s.qty, p.name FROM sales s LEFT JOIN products p ON p.id=s.product_id WHERE s.id=?').get(sid); return s ? `${dmy(s.date)} · ${s.name || ''} · ${s.qty} יח׳` : ''; };
   const expView = (e) => ({ ...e, chargeAmount: e.charge_amount || 0, businessAmount: e.amount - (e.charge_amount || 0), bearer: bearerOf(e), bearerLabel: BEARER[bearerOf(e)],
     paidByName: pname(e.paid_by), customerName: e.customer_id ? db.prepare('SELECT name FROM customers WHERE id=?').get(e.customer_id)?.name : '', saleLabel: saleLabel(e.sale_id),
-    sourceName: e.source === 'cash' ? 'קופת העסק' : e.source === 'pocket' ? `מכיסו של ${pname(e.paid_by)}` : `מכספי העסק אצל ${pname(e.paid_by)}` });
+    holderName: e.holder_id && app.hname ? app.hname(e.holder_id) : '',
+    sourceName: e.source === 'cash' ? 'קופת העסק' : e.source === 'pocket' ? `מכיסו של ${pname(e.paid_by)}` : e.source === 'hold' ? `מכספי העסק אצל ${app.hname ? app.hname(e.holder_id) : ''}` : `מכספי העסק אצל ${pname(e.paid_by)}` });
   app.expView = expView;
   // סטטוס החזר להוצאות ששותף שילם מכיסו: ההחזרים שבוצעו לשותף מכסים את ההתחייבויות לפי הסדר (הוותיקה קודם)
   function reimbMap() {
@@ -694,7 +697,7 @@ export function registerBusiness(app) {
   }
   function expLines(e) {
     const cat = clean(e.category, 40) || 'הוצאה אחרת';
-    const src = e.source === 'pocket' ? `pay:${e.paid_by}` : e.source === 'held' ? `held:${e.paid_by}` : 'cash';
+    const src = e.source === 'pocket' ? `pay:${e.paid_by}` : e.source === 'held' ? `held:${e.paid_by}` : e.source === 'hold' ? `hold:${e.holder_id}` : 'cash';
     return { cat, src, lines: [[`exp:${cat}`, e.amount], [src, -e.amount]] };
   }
   // שיוך הוצאה: כללית / ללקוח בלבד / לעסקה מסוימת של הלקוח
@@ -715,13 +718,16 @@ export function registerBusiness(app) {
     if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw err(400, 'שעה לא תקינה');
     const e = {
       date, time: time || null, amount: b.amount !== undefined ? amountPos(b.amount, 'סכום ההוצאה') : old.amount, category: clean(b.category ?? old.category, 40),
-      description: clean(b.description ?? b.note ?? old.description), source: ['cash', 'pocket', 'held'].includes(b.source ?? old.source) ? (b.source ?? old.source) : 'cash',
+      description: clean(b.description ?? b.note ?? old.description), source: ['cash', 'pocket', 'held', 'hold'].includes(b.source ?? old.source) ? (b.source ?? old.source) : 'cash',
+      holder_id: Number(b.holderId ?? old.holder_id) || null,
       paid_by: Number(b.paidBy ?? old.paid_by) || null, attachment: b.attachment !== undefined ? attachment(b.attachment) : (old.attachment ?? null),
       payee: clean(b.payee ?? old.payee, 80) || null, method: clean(b.method ?? old.method, 30) || null,
     };
     if (!e.category) throw err(400, 'יש לבחור או להקליד סוג הוצאה');
     Object.assign(e, linkOf(b, old));
-    if (e.source !== 'cash' && !e.paid_by) throw err(400, 'יש לבחור איזה שותף שילם');
+    // hold = שולם מכספי העסק שאצל עובד / שליח (למשל: השליח לקח את דמי המשלוח מתוך הגבייה)
+    if (e.source === 'hold') { if (!e.holder_id) throw err(400, 'יש לבחור אצל מי היה הכסף'); app.holder(e.holder_id); } else e.holder_id = null;
+    if (e.source !== 'cash' && e.source !== 'hold' && !e.paid_by) throw err(400, 'יש לבחור איזה שותף שילם');
     if (e.paid_by) partner(e.paid_by);
     if (e.source === 'cash') e.paid_by = e.paid_by || null;
     // מי נושא בעלות (ברירת מחדל: העסק). תאימות לאחור: chargeCustomer=true = כל הסכום על הלקוח
@@ -752,8 +758,8 @@ export function registerBusiness(app) {
   // יצירת הוצאה (משמש גם הוספה מתוך מכירה חדשה). quiet = בלי התראה נפרדת (נכללת בהתראת המכירה)
   function createExpense(c, b, { quiet = false } = {}) {
     const e = expInput(b);
-    const id = Number(db.prepare('INSERT INTO expenses(date,time,amount,category,description,paid_by,source,attachment,payee,method,created_by,created_at,sale_id,customer_id,charge,charge_amount) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(e.date, e.time, e.amount, e.category, e.description, e.paid_by, e.source, e.attachment, e.payee, e.method, by(c), Date.now(), e.sale_id, e.customer_id, e.charge_amount ? 1 : 0, e.charge_amount).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO expenses(date,time,amount,category,description,paid_by,source,attachment,payee,method,created_by,created_at,sale_id,customer_id,charge,charge_amount,holder_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(e.date, e.time, e.amount, e.category, e.description, e.paid_by, e.source, e.attachment, e.payee, e.method, by(c), Date.now(), e.sale_id, e.customer_id, e.charge_amount ? 1 : 0, e.charge_amount, e.holder_id).lastInsertRowid);
     const ch = postExpense(c, e, id);
     if (b.saveCategory !== false) rememberCategory(e.category);
     c.audit({ action: 'הוספת הוצאה', entity: 'expense', id, customerId: e.customer_id, after: { ...e, bearer: BEARER[bearerOf(e)] } });
@@ -792,8 +798,8 @@ export function registerBusiness(app) {
         if (e.charge_amount) { const ch = postCharge(c, e, old.id, cat); chargeTxn = ch.ct; instId = ch.inst; }
       }
     }
-    db.prepare('UPDATE expenses SET date=?, time=?, amount=?, category=?, description=?, paid_by=?, source=?, attachment=?, payee=?, method=?, txn_id=?, sale_id=?, customer_id=?, charge=?, charge_amount=?, charge_txn_id=?, charge_inst_id=?, version=version+1 WHERE id=?')
-      .run(e.date, e.time, e.amount, e.category, e.description, e.paid_by, e.source, e.attachment, e.payee, e.method, txn, e.sale_id, e.customer_id, e.charge_amount ? 1 : 0, e.charge_amount, chargeTxn, instId, old.id);
+    db.prepare('UPDATE expenses SET date=?, time=?, amount=?, category=?, description=?, paid_by=?, source=?, attachment=?, payee=?, method=?, txn_id=?, sale_id=?, customer_id=?, charge=?, charge_amount=?, charge_txn_id=?, charge_inst_id=?, holder_id=?, version=version+1 WHERE id=?')
+      .run(e.date, e.time, e.amount, e.category, e.description, e.paid_by, e.source, e.attachment, e.payee, e.method, txn, e.sale_id, e.customer_id, e.charge_amount ? 1 : 0, e.charge_amount, chargeTxn, instId, e.holder_id, old.id);
     if (c.body.saveCategory !== false) rememberCategory(e.category);
     const ov = expView(old), nv = expView({ ...old, ...e });
     const changes = [];
@@ -914,6 +920,7 @@ export function registerBusiness(app) {
     const used = db.prepare('SELECT category, COUNT(*) n FROM expenses WHERE voided_at IS NULL AND category IS NOT NULL GROUP BY category ORDER BY n DESC').all().map(x => x.category);
     return { methods: METHODS, holders: db.prepare('SELECT id, name, kind FROM holders WHERE active=1 ORDER BY id').all(), expenseTypes: EXP_TYPES, categories: [...new Set([...savedCats(), ...used])].filter(x => !EXP_TYPES.includes(x)), bearers: BEARER };
   });
+  app.recordReceipt = recordReceipt;
   app.srcName = srcName; app.pname = pname; app.bal = bal; app.partner = partner;
   void need; void canWrite;
 }
