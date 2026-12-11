@@ -1,0 +1,25 @@
+# פריסה ב־Render: New → Blueprint, לבחור את המאגר ולהגדיר Blueprint Path = gta6-guide/render.yaml
+# השרת חייב לרוץ כל הזמן (לא בתוכנית החינמית שנרדמת) כדי שהבדיקה כל 6 שעות תרוץ גם כשהאפליקציה סגורה.
+services:
+  - type: web
+    name: gta6-guide-he
+    runtime: docker
+    rootDir: gta6-guide
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter
+    region: frankfurt
+    healthCheckPath: /api/health
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      - key: CHECK_INTERVAL_HOURS
+        value: "6"
+      - key: APP_ACCESS_CODE
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
