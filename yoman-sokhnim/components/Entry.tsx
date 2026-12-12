@@ -265,6 +265,24 @@ export function Entry({ L, actions, busy }: { L: Ledger; actions: Actions; busy:
                     onChange={(v) => setPartner(i, { prevDebtManual: resolveManualDebt(v, chainVal) })}
                     suffix="₪"
                   />
+                  {(() => {
+                    const sp = data.splits.find((s) => s.partner === p.name.trim());
+                    if (!sp) return null;
+                    const last = sp.lines[sp.lines.length - 1].manager;
+                    return (
+                      <label className="fld paidto">
+                        <span>שינוי החוב בחשבון הזה שולם ל</span>
+                        <select value={p.paidTo ?? ''} onChange={(e) => setPartner(i, { paidTo: e.target.value || null })}>
+                          <option value="">{last} (ברירת מחדל – השורה האחרונה בפיצול)</option>
+                          {sp.lines.slice(0, -1).map((l) => (
+                            <option key={l.manager} value={l.manager}>
+                              {l.manager}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })()}
                   {x.prevDebtIsManual ? (
                     <p className="hint">
                       הוקלד ידנית (מהחשבונות הקודמים: <Money v={chainVal} />){' '}

@@ -84,7 +84,7 @@ export function Saves({ L, actions, currentId }: { L: Ledger; actions: Actions; 
         {groups.closedWeeks.map((w) => (
           <section className="card" key={w.from}>
             <h2>
-              {formatDate(w.from)} – {formatDate(w.to)}{' '}
+              {formatDate(w.from)} עד {formatDate(w.to)}{' '}
               <small>
                 סה&quot;כ <Money v={w.total} />
               </small>

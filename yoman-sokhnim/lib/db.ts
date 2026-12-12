@@ -6,6 +6,8 @@ import {
   DEFAULT_SETTINGS,
   type AccountInput,
   type AccountStatus,
+  type DebtSplit,
+  type OwesTo,
   type ExpenseLine,
   type LoserLine,
   type PartnerLine,
@@ -40,6 +42,19 @@ export interface SheetData {
   agents: Agent[];
   players: Player[];
   subAgents: SubAgent[];
+  /** פיצולי חוב לפי שותף (רק שותפים עם שורות). */
+  splits: DebtSplit[];
+  /** "חייב ל" לפי שותף. */
+  owesTo: OwesTo;
+  /** משיכות גיבוי קודמות (הטווח בלבד), מהחדשה לישנה. */
+  pulls: BackupPull[];
+}
+
+export interface BackupPull {
+  id: string;
+  from: string;
+  to: string;
+  createdAt: string;
 }
 
 interface AccountRow {
@@ -125,12 +140,15 @@ export async function updateSheet(id: string, patch: { name?: string; settings?:
 // ───────── נתוני דף ─────────
 
 export async function loadSheetData(sheetId: string): Promise<SheetData> {
-  const [acc, ag, pl, sa] = await Promise.all([
+  const [acc, ag, pl, sa, ds, bp] = await Promise.all([
     sb().from('accounts').select('id,sheet_id,agent,date,status,closes_month,data,created_at,closed_at').eq('sheet_id', sheetId).order('date').order('created_at'),
     sb().from('agents').select('name,last_partners').eq('sheet_id', sheetId).order('name'),
     sb().from('players').select('name,real_name,discount_pct,commission_pct,sub_agent').eq('sheet_id', sheetId).order('name'),
     sb().from('sub_agents').select('name,pct').eq('sheet_id', sheetId).order('name'),
+    sb().from('debt_splits').select('partner,owes_to,lines').eq('sheet_id', sheetId),
+    sb().from('backup_pulls').select('id,from_date,to_date,created_at').eq('sheet_id', sheetId).order('created_at', { ascending: false }).limit(20),
   ]);
+  const splitRows = (check(ds) ?? []) as { partner: string; owes_to: string | null; lines: { manager: string; fixed: number }[] | null }[];
   return {
     accounts: (check(acc) as AccountRow[]).map(rowToAccount),
     agents: (check(ag) ?? []).map((r: { name: string; last_partners: PartnerLine[] }) => ({ name: r.name, lastPartners: r.last_partners ?? [] })),
@@ -142,6 +160,16 @@ export async function loadSheetData(sheetId: string): Promise<SheetData> {
       subAgent: r.sub_agent,
     })),
     subAgents: (check(sa) ?? []).map((r: { name: string; pct: unknown }) => ({ name: r.name, pct: Number(r.pct) })),
+    splits: splitRows
+      .filter((r) => (r.lines ?? []).length > 0)
+      .map((r) => ({ partner: r.partner, lines: (r.lines ?? []).map((l) => ({ manager: l.manager, fixed: Number(l.fixed) || 0 })) })),
+    owesTo: Object.fromEntries(splitRows.filter((r) => r.owes_to).map((r) => [r.partner, r.owes_to as string])),
+    pulls: ((check(bp) ?? []) as { id: string; from_date: string; to_date: string; created_at: string }[]).map((r) => ({
+      id: r.id,
+      from: r.from_date,
+      to: r.to_date,
+      createdAt: r.created_at,
+    })),
   };
 }
 
@@ -245,4 +273,26 @@ export async function lastUndo(sheetId: string): Promise<UndoEntry | null> {
 
 export async function dropUndo(id: string) {
   check(await sb().from('undo_log').delete().eq('id', id));
+}
+
+// ───────── גיבויים: "חייב ל", פיצול חוב ומשיכות ─────────
+
+/** שומר "חייב ל" ופיצול חוב של שותף. שורות ריקות = בלי פיצול. */
+export async function saveDebtSplit(sheetId: string, partner: string, owesTo: string | null, lines: { manager: string; fixed: number }[]) {
+  check(
+    await sb()
+      .from('debt_splits')
+      .upsert({ sheet_id: sheetId, partner, owes_to: owesTo || null, lines, updated_at: new Date().toISOString() }, { onConflict: 'sheet_id,partner' }),
+  );
+}
+
+/** רושם משיכת גיבוי (רק הטווח). אותו טווח פעמיים = רשומה אחת, שמתעדכנת לראש הרשימה. */
+export async function recordPull(sheetId: string, from: string, to: string) {
+  const existing = check(await sb().from('backup_pulls').select('id').eq('sheet_id', sheetId).eq('from_date', from).eq('to_date', to)) as { id: string }[];
+  if (existing.length) {
+    check(await sb().from('backup_pulls').update({ created_at: new Date().toISOString() }).eq('id', existing[0].id));
+    if (existing.length > 1) check(await sb().from('backup_pulls').delete().in('id', existing.slice(1).map((r) => r.id)));
+  } else {
+    check(await sb().from('backup_pulls').insert({ sheet_id: sheetId, from_date: from, to_date: to }));
+  }
 }

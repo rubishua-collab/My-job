@@ -264,6 +264,8 @@ export interface AccountContext {
   monthlyCommissionBySubAgent: Record<string, number>;
   subAgents: SubAgentCard[];
   owesTo?: OwesTo;
+  /** פיצולי חוב: כשיש פיצול, שינוי בחוב הולך כברירת מחדל לשורה האחרונה. */
+  splits?: DebtSplit[];
 }
 
 /** חישוב חשבון אחד, כשהחובות הקודמים והעמלה החודשית כבר ידועים. */
@@ -297,7 +299,9 @@ export function calcAccount(acc: AccountInput, settings: SheetSettings, ctx: Acc
       }
     }
     const newDebt = round2(prevDebt - offset + debtIncrease);
-    const debtManager = hasDebt ? p.paidTo || ctx.owesTo?.[p.name] || backer || null : null;
+    const split = ctx.splits?.find((x) => x.partner === p.name && x.lines.length > 0);
+    const splitLast = split ? split.lines[split.lines.length - 1].manager : null;
+    const debtManager = hasDebt ? p.paidTo || splitLast || ctx.owesTo?.[p.name] || backer || null : null;
     return {
       name: p.name,
       pct: p.pct,
@@ -391,6 +395,7 @@ export interface SheetInput {
   accounts: AccountInput[];
   subAgents: SubAgent[];
   owesTo?: OwesTo;
+  splits?: DebtSplit[];
 }
 
 /**
@@ -432,6 +437,7 @@ export function calcSheet(input: SheetInput): SheetResult {
       monthlyCommissionBySubAgent: mcBySub,
       subAgents: cards,
       owesTo: input.owesTo,
+      splits: input.splits,
     });
     for (const p of r.partners) if (p.hasDebt) debts[p.name] = p.newDebt;
     monthCum.set(acc.agent, acc.closesMonth ? {} : cum);

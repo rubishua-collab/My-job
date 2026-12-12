@@ -33,6 +33,7 @@ import { Entry } from './Entry';
 import { Report } from './Report';
 import { Settings } from './Settings';
 import { Saves } from './Saves';
+import { Backups } from './Backups';
 import { ConfirmButton, Money } from './Fields';
 
 export function todayLocal(): string {
@@ -197,7 +198,7 @@ function NewSheetForm({ onCreated }: { onCreated: (s: Sheet) => void }) {
   );
 }
 
-type Tab = 'entry' | 'report' | 'saves' | 'settings';
+type Tab = 'entry' | 'report' | 'saves' | 'backups' | 'settings';
 
 export interface Actions {
   /** פותח חשבון שמור לעריכה. מה שהיה בהזנה נשמר בצד וחוזר אחרי השמירה. */
@@ -334,7 +335,7 @@ function SheetView(props: {
   const calcInput = useMemo(() => {
     if (!data || !account) return null;
     const others = data.accounts.filter((a) => a.id !== account.id);
-    return { settings, accounts: [...others, account], subAgents: data.subAgents };
+    return { settings, accounts: [...others, account], subAgents: data.subAgents, owesTo: data.owesTo, splits: data.splits };
   }, [data, account, settings]);
 
   const sheetResult = useMemo(() => (calcInput ? calcSheet(calcInput) : null), [calcInput]);
@@ -589,7 +590,7 @@ function SheetView(props: {
         {showWeek && week && (
           <div className="weekbox">
             <b>
-              רווח/הפסד השבוע ({formatDate(week.from)}–{formatDate(week.to)})
+              רווח/הפסד השבוע ({formatDate(week.from)} עד {formatDate(week.to)})
             </b>
             {week.accs.length === 0 && <p className="mut">אין חשבונות בשבוע הזה עדיין.</p>}
             {week.accs.map((a) => (
@@ -610,6 +611,7 @@ function SheetView(props: {
               ['entry', 'הזנה'],
               ['report', 'דוח'],
               ['saves', 'שמירות'],
+              ['backups', 'גיבויים'],
               ['settings', 'הגדרות'],
             ] as [Tab, string][]
           ).map(([k, t]) => (
@@ -649,6 +651,7 @@ function SheetView(props: {
         {tab === 'entry' && <Entry L={ledger} actions={actions} busy={busy} />}
         {tab === 'report' && <Report L={ledger} />}
         {tab === 'saves' && <Saves L={ledger} actions={actions} currentId={account.id} />}
+        {tab === 'backups' && <Backups L={ledger} />}
         {tab === 'settings' && <Settings L={ledger} />}
       </main>
     </div>
