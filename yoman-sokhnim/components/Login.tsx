@@ -21,7 +21,9 @@ export function Login() {
       setMsg(
         /invalid login/i.test(m)
           ? 'האימייל או הסיסמה לא נכונים'
-          : /already registered/i.test(m)
+          : /signups? not allowed|signup.*disabled/i.test(m)
+            ? 'ההרשמה לאתר סגורה. רק משתמשים קיימים יכולים להיכנס.'
+            : /already registered/i.test(m)
             ? 'האימייל הזה כבר רשום. עבור ל"כניסה".'
             : /password/i.test(m)
               ? 'הסיסמה חייבת להיות באורך 6 תווים לפחות'
