@@ -28,6 +28,7 @@ import { nextWeekAccount } from '@/lib/flow';
 import { formatDate } from '@/lib/report';
 import { Saver, isEmptyAccount, type SaveState } from '@/lib/saver';
 import { Login } from './Login';
+import { NO_ACCESS_MSG, loadAccess, logSecurity, type Access } from '@/lib/access';
 import { Entry } from './Entry';
 import { Report } from './Report';
 import { Settings } from './Settings';
@@ -86,15 +87,65 @@ export default function AppRoot() {
     sb()
       .auth.getSession()
       .then(({ data }) => setSession(data.session));
-    const { data } = sb().auth.onAuthStateChange((_e, s) => setSession(s));
+    const { data } = sb().auth.onAuthStateChange((e, s) => {
+      if (e === 'SIGNED_OUT') sessionStorage.removeItem('yoman.loginLogged');
+      setSession(s);
+    });
     return () => data.subscription.unsubscribe();
   }, []);
   if (session === undefined) return <div className="loading">טוען…</div>;
   if (!session) return <Login />;
-  return <Main key={session.user.id} />;
+  return <Gate key={session.user.id} />;
 }
 
-function Main() {
+/** בודק בשרת מה מותר למשתמש. מי שלא אושר על ידי המנהל לא רואה שום נתון. */
+function Gate() {
+  const [access, setAccess] = useState<Access | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    loadAccess()
+      .then((a) => {
+        setAccess(a);
+        const key = 'yoman.loginLogged';
+        if (!a.active) void logSecurity('access_denied');
+        else if (!sessionStorage.getItem(key)) {
+          sessionStorage.setItem(key, '1');
+          void logSecurity('login');
+        }
+      })
+      .catch((e) => setErr(String(e.message ?? e)));
+  }, []);
+  const logout = async () => {
+    sessionStorage.removeItem('yoman.loginLogged');
+    await logSecurity('logout');
+    await sb().auth.signOut();
+  };
+  if (err)
+    return (
+      <main className="login">
+        <p className="msg">לא הצלחנו לבדוק את ההרשאות. נסה לרענן.</p>
+        <button className="ghost" onClick={() => void logout()}>
+          יציאה
+        </button>
+      </main>
+    );
+  if (!access) return <div className="loading">טוען…</div>;
+  if (!access.active)
+    return (
+      <main className="login">
+        <h1>יומן סוכנים</h1>
+        <div className="card">
+          <p className="msg">{NO_ACCESS_MSG}</p>
+          <button className="ghost" onClick={() => void logout()}>
+            יציאה
+          </button>
+        </div>
+      </main>
+    );
+  return <Main access={access} onLogout={() => void logout()} />;
+}
+
+function Main({ access, onLogout }: { access: Access; onLogout: () => void }) {
   const [sheets, setSheets] = useState<Sheet[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -169,8 +220,17 @@ function Main() {
           </div>
         )}
         <h1 className="title">ברוך הבא ליומן סוכנים</h1>
-        <p className="mut">כדי להתחיל, פתח דף חשבון ראשון. דף הוא מחברת נפרדת, למשל &quot;שותפות דניאל&quot;.</p>
-        <NewSheetForm onCreated={onCreated} />
+        {access.isOwner ? (
+          <>
+            <p className="mut">כדי להתחיל, פתח דף חשבון ראשון. דף הוא מחברת נפרדת, למשל &quot;שותפות דניאל&quot;.</p>
+            <NewSheetForm onCreated={onCreated} />
+          </>
+        ) : (
+          <p className="mut">עדיין לא שויכו אליך דפי חשבון. יש לפנות למנהל המערכת.</p>
+        )}
+        <button className="ghost" onClick={onLogout}>
+          יציאה
+        </button>
       </main>
     );
   }
@@ -189,6 +249,7 @@ function Main() {
         }}
         onNewSheet={() => setShowNew(true)}
         onSheetChange={(s) => setSheets(sheets.map((x) => (x.id === s.id ? s : x)))}
+        access={access}
       />
       {showNew && (
         <div className="modal" role="dialog" aria-modal="true" aria-label="פתיחת דף חדש">
@@ -232,6 +293,7 @@ function SheetView(props: {
   onSheetChange: (s: Sheet) => void;
   manage: ManageCallbacks;
   initialNotice: string | null;
+  access: Access;
 }) {
   const { sheet } = props;
   const [showManage, setShowManage] = useState(false);
@@ -553,12 +615,16 @@ function SheetView(props: {
               ))}
             </select>
           </label>
-          <button className="ghost sm" onClick={props.onNewSheet}>
-            + דף חדש
-          </button>
-          <button className="ghost sm" onClick={() => setShowManage(true)}>
-            ניהול
-          </button>
+          {props.access.isOwner && (
+            <>
+              <button className="ghost sm" onClick={props.onNewSheet}>
+                + דף חדש
+              </button>
+              <button className="ghost sm" onClick={() => setShowManage(true)}>
+                ניהול
+              </button>
+            </>
+          )}
         </div>
         <div className="row actions">
           <button className="primary" onClick={() => void saveNow()} disabled={busy}>

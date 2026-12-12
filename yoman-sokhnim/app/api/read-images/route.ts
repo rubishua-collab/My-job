@@ -1,6 +1,6 @@
 /**
  * קריאת צילומי מסך עם Claude – רק בצד השרת. המפתח (ANTHROPIC_API_KEY) לא מגיע לדפדפן.
- * רק משתמש מחובר (בדיקת טוקן של Supabase) יכול להשתמש, כדי שאף אחד אחר לא יבזבז את המפתח.
+ * רק משתמש מחובר שיש לו הרשאה בדף ("העלאת תמונות" + "שימוש ב-Claude") יכול להשתמש. הבדיקה במסד הנתונים.
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
@@ -23,14 +23,29 @@ export async function POST(req: Request) {
 
   const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
   if (!token) return fail(401, 'צריך להתחבר מחדש.');
-  const { data: userData, error: authErr } = await createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false } }).auth.getUser(token);
+  // לקוח בשם המשתמש: כל בדיקה עוברת דרך כללי ההרשאות שבמסד הנתונים
+  const userDb = createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: { persistSession: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  const { data: userData, error: authErr } = await userDb.auth.getUser(token);
   if (authErr || !userData.user) return fail(401, 'צריך להתחבר מחדש.');
 
-  let body: { images?: { data: string; mediaType: string }[]; firstIndex?: number };
+  let body: { images?: { data: string; mediaType: string }[]; firstIndex?: number; sheetId?: string };
   try {
     body = await req.json();
   } catch {
     return fail(400, 'הבקשה לא תקינה.');
+  }
+  const sheetId = typeof body.sheetId === 'string' && /^[0-9a-f-]{36}$/i.test(body.sheetId) ? body.sheetId : null;
+  if (!sheetId) return fail(400, 'הבקשה לא תקינה.');
+  const [useClaude, upload] = await Promise.all([
+    userDb.rpc('has_perm', { p_sheet: sheetId, p_perm: 'use_claude' }),
+    userDb.rpc('has_perm', { p_sheet: sheetId, p_perm: 'upload_images' }),
+  ]);
+  if (useClaude.data !== true || upload.data !== true) {
+    await userDb.rpc('log_security', { p_action: 'unauthorized_api', p_target: 'read-images', p_details: {} });
+    return fail(403, 'אין לך הרשאה להשתמש בקריאה מתמונה בדף הזה.');
   }
   const images = body.images ?? [];
   if (images.length === 0 || images.length > MAX_IMAGES_PER_REQUEST) return fail(400, `שולחים בין 1 ל-${MAX_IMAGES_PER_REQUEST} תמונות בכל פעם.`);
@@ -65,6 +80,7 @@ export async function POST(req: Request) {
     if (e instanceof Anthropic.RateLimitError) return fail(429, 'יותר מדי בקשות כרגע. נסה שוב בעוד דקה.');
     if (e instanceof Anthropic.BadRequestError) return fail(400, 'Claude דחה את הבקשה: ' + e.message);
     if (e instanceof Anthropic.APIError) return fail(502, `שגיאה מ-Claude (${e.status}). נסה שוב.`);
-    return fail(500, 'שגיאה: ' + (e as Error).message);
+    console.error('read-images', e);
+    return fail(500, 'שגיאה בשרת. נסה שוב.');
   }
 }

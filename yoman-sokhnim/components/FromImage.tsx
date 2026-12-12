@@ -72,7 +72,7 @@ export function FromImage({ L, onInserted }: { L: Ledger; onInserted: () => void
         const res = await fetch('/api/read-images', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ images: payload, firstIndex: start + 1 }),
+          body: JSON.stringify({ images: payload, firstIndex: start + 1, sheetId: L.sheet.id }),
         });
         const json = (await res.json().catch(() => ({}))) as { result?: ReadResult; error?: string };
         if (!res.ok || !json.result) throw new Error(json.error || `שגיאה ${res.status}`);
