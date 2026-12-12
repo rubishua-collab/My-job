@@ -34,6 +34,7 @@ import { Report } from './Report';
 import { Settings } from './Settings';
 import { Saves } from './Saves';
 import { Backups } from './Backups';
+import { FromImage } from './FromImage';
 import { ConfirmButton, Money } from './Fields';
 
 export function todayLocal(): string {
@@ -198,7 +199,7 @@ function NewSheetForm({ onCreated }: { onCreated: (s: Sheet) => void }) {
   );
 }
 
-type Tab = 'entry' | 'report' | 'saves' | 'backups' | 'settings';
+type Tab = 'entry' | 'image' | 'report' | 'saves' | 'backups' | 'settings';
 
 export interface Actions {
   /** פותח חשבון שמור לעריכה. מה שהיה בהזנה נשמר בצד וחוזר אחרי השמירה. */
@@ -609,6 +610,7 @@ function SheetView(props: {
           {(
             [
               ['entry', 'הזנה'],
+              ['image', 'מתמונה'],
               ['report', 'דוח'],
               ['saves', 'שמירות'],
               ['backups', 'גיבויים'],
@@ -649,6 +651,15 @@ function SheetView(props: {
           </div>
         )}
         {tab === 'entry' && <Entry L={ledger} actions={actions} busy={busy} />}
+        {tab === 'image' && (
+          <FromImage
+            L={ledger}
+            onInserted={() => {
+              setTab('entry');
+              setNotice({ text: 'השורות מהתמונות נכנסו לחשבון. בדוק אותן במסך ההזנה.', kind: 'ok' });
+            }}
+          />
+        )}
         {tab === 'report' && <Report L={ledger} />}
         {tab === 'saves' && <Saves L={ledger} actions={actions} currentId={account.id} />}
         {tab === 'backups' && <Backups L={ledger} />}
