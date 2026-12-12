@@ -490,6 +490,15 @@ function SheetView(props: {
     return { ...r, accs, total: accs.reduce((s, a) => s + a.net, 0) };
   }, [sheetResult, account, settings.weekStartDay]);
 
+  // תקלה בשמירה → התראה למנהל (פעם אחת לכל תקלה)
+  const reportedErr = useRef(false);
+  useEffect(() => {
+    if (saver.state === 'error' && !reportedErr.current) {
+      reportedErr.current = true;
+      void logSecurity('client.save_failed', sheet.id);
+    } else if (saver.state !== 'error') reportedErr.current = false;
+  });
+
   if (!data || !account || !sheetResult) return <div className="loading">טוען את הדף…</div>;
   const result = sheetResult.byId[account.id];
   const who = (a: AccountInput) => a.agent.trim() || 'ללא סוכן';
@@ -651,15 +660,6 @@ function SheetView(props: {
 
   const ledger: Ledger = { sheet: { ...sheet, settings }, settings, data, account, result, sheetResult, chain, update, setSettings, reloadData: async () => void (await reloadData()) };
   const actions: Actions = { openForEdit, deleteAccount: deleteAccountAction, closeWeek: () => closeWeek() };
-
-  // תקלה בשמירה → התראה למנהל (פעם אחת לכל תקלה)
-  const reportedErr = useRef(false);
-  useEffect(() => {
-    if (saver.state === 'error' && !reportedErr.current) {
-      reportedErr.current = true;
-      void logSecurity('client.save_failed', sheet.id);
-    } else if (saver.state !== 'error') reportedErr.current = false;
-  });
 
   const saveLabel =
     saver.state === 'saving' ? 'שומר…' : saver.state === 'pending' ? 'יש שינויים – נשמר אוטומטית' : saver.state === 'error' ? 'השמירה נכשלה' : 'הכול שמור';
