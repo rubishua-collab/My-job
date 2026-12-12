@@ -44,12 +44,18 @@ export async function POST(req: Request) {
       await securityLog(svc, 'login.failed', p.user_id, null, { reason: 'password', ip });
       return fail(401, BAD);
     }
-    // מניעת נעילה: עד שירות המייל מוגדר, המנהל הראשי (שעדיין לא חויב בקוד) נכנס בסיסמה בלבד
-    if (isOwner && !mailConfigured()) {
+    // מניעת נעילה: כל עוד המנהל הראשי לא נכנס אף פעם עם קוד, אם המייל לא מוגדר או נכשל – נכנס בסיסמה בלבד
+    let ownerFallback = false;
+    if (isOwner) {
       const { data: enf } = await svc.from('app_settings').select('value').eq('key', 'owner_otp_enforced').maybeSingle();
-      if (enf?.value !== true) return Response.json({ direct: true, email: p.email });
+      ownerFallback = enf?.value !== true;
+      if (ownerFallback && !mailConfigured()) return Response.json({ direct: true, email: p.email });
     }
     const r = await issueCode(svc, { email: p.email, purpose: 'login', userId: p.user_id });
+    if (!r.ok && ownerFallback && r.status !== 429) {
+      await securityLog(svc, 'login.owner_fallback', p.user_id, null, { reason: 'mail_failed', ip });
+      return Response.json({ direct: true, email: p.email });
+    }
     if (!r.ok) return fail(r.status, r.error);
     return Response.json({ ok: true, email: maskEmail(p.email) });
   }

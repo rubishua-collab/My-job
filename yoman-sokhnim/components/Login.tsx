@@ -56,6 +56,8 @@ export function Login() {
     run(async () => {
       const r = await api<{ access_token: string; refresh_token: string }>('/api/auth/login', { action: 'verify', login, password, code });
       await adoptSession(r);
+      // טעינה נקייה של האתר עם החיבור המאומת
+      window.location.replace('/');
     });
 
   return (
