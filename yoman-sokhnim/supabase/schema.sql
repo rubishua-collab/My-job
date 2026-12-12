@@ -120,3 +120,8 @@ begin
     end if;
   end loop;
 end $$;
+
+-- הרשאות: משתמש מחובר יכול לגשת לטבלאות (כללי האבטחה למעלה מגבילים אותו לשורות שלו).
+-- משתמש לא מחובר (anon) לא מקבל שום גישה.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
