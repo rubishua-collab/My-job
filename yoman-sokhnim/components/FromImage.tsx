@@ -107,7 +107,7 @@ function addLines(L: Ledger, losers: LoserLine[], winners: WinnerLine[]) {
   });
 }
 
-export function FromImage({ L, isOwner, flush, onInserted }: { L: Ledger; isOwner: boolean; flush: () => Promise<void>; onInserted: () => void }) {
+export function FromImage({ L, isOwner, flush, onInserted, markReason }: { L: Ledger; isOwner: boolean; flush: () => Promise<void>; onInserted: () => void; markReason?: (reason: string) => void }) {
   const { settings, data, account } = L;
   const [imgs, setImgs] = useState<Img[]>([]);
   const [review, setReview] = useState<Review | null>(null);
@@ -270,6 +270,7 @@ export function FromImage({ L, isOwner, flush, onInserted }: { L: Ledger; isOwne
     await run('בודק ומכניס לחשבון…', async () => {
       await flush();
       const out = apply(await api({ action: 'approve', reviewId: review!.id }));
+      markReason?.('לפני הכנסה מבדיקת Claude');
       addLines(L, out.losers ?? [], out.winners ?? []);
       await flush();
       setView('work');
@@ -281,6 +282,7 @@ export function FromImage({ L, isOwner, flush, onInserted }: { L: Ledger; isOwne
     if (!review) return;
     await run('משלים את ההכנסה…', async () => {
       const m = missingLines(review, account, data.players);
+      markReason?.('לפני השלמת הכנסה מבדיקת Claude');
       addLines(L, m.losers, m.winners);
       await flush();
       setNote(`הושלמה הכנסה של ${m.keys.length} שורות.`);

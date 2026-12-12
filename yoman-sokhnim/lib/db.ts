@@ -71,6 +71,7 @@ interface AccountRow {
   data: { losers?: LoserLine[]; winners?: WinnerLine[]; expenses?: ExpenseLine[]; partners?: PartnerLine[] };
   created_at: string;
   closed_at?: string | null;
+  version?: number;
 }
 
 const num = (v: unknown): number | null => (v === null || v === undefined || v === '' ? null : Number(v));
@@ -111,6 +112,7 @@ export function rowToAccount(r: AccountRow): AccountInput {
     expenses: r.data?.expenses ?? [],
     partners: r.data?.partners ?? [],
     closedAt: r.closed_at ?? null,
+    version: r.version ?? 1,
   };
 }
 
@@ -155,7 +157,7 @@ export async function updateSheet(id: string, patch: { name?: string; settings?:
 
 export async function loadSheetData(sheetId: string): Promise<SheetData> {
   const [acc, ag, pl, sa, ds, bp] = await Promise.all([
-    sb().from('accounts').select('id,sheet_id,agent,date,status,closes_month,data,created_at,closed_at').eq('sheet_id', sheetId).order('date').order('created_at'),
+    sb().from('accounts').select('id,sheet_id,agent,date,status,closes_month,data,created_at,closed_at,version').eq('sheet_id', sheetId).order('date').order('created_at'),
     sb().from('agents').select('name,last_partners').eq('sheet_id', sheetId).order('name'),
     sb().from('players').select('name,real_name,discount_pct,commission_pct,sub_agent').eq('sheet_id', sheetId).order('name'),
     sb().from('sub_agents').select('name,pct').eq('sheet_id', sheetId).order('name'),
@@ -188,8 +190,78 @@ export async function loadSheetData(sheetId: string): Promise<SheetData> {
 }
 
 /** שמירת חשבון ברשומה שלו (לפי המזהה). אותו מזהה = אותה רשומה, גם בלחיצה כפולה. */
+/** מישהו אחר שמר את החשבון (או מחק אותו) מאז שנפתח – לא דורסים. */
+export class ConflictError extends Error {
+  constructor(public deleted: boolean) {
+    super(deleted ? 'החשבון נמחק על ידי משתמש אחר בזמן שערכת אותו.' : 'החשבון שונה על ידי משתמש אחר בזמן שערכת אותו.');
+  }
+}
+
+/**
+ * שמירה בטוחה של חשבון. base = הגרסה שהעריכה התבססה עליה (0 = חשבון חדש), null = לשמור בכל זאת
+ * (הגרסה שנדרסת נשמרת בהיסטוריית הגרסאות). מחזיר את מספר הגרסה החדש.
+ */
+export async function saveAccount(a: AccountInput, sheetId: string, base: number | null, reason?: string): Promise<number> {
+  const res = await sb().rpc('save_account', { p: accountToRow(a, sheetId), p_base: base, p_reason: reason ?? null });
+  if (res.error) {
+    const m = /conflict:(\w+)/.exec(res.error.message);
+    if (m) throw new ConflictError(m[1] === 'deleted');
+    throw new Error(res.error.message);
+  }
+  return Number(res.data);
+}
+
+/** שמירה שדורסת בכוונה (ביטול פעולה). הגרסה הקודמת נשמרת בהיסטוריה. */
 export async function upsertAccount(a: AccountInput, sheetId: string) {
-  check(await sb().from('accounts').upsert(accountToRow(a, sheetId), { onConflict: 'id' }));
+  await saveAccount(a, sheetId, null);
+}
+
+// ───────── גרסאות ─────────
+
+export interface AccountVersion {
+  id: string;
+  accountId: string;
+  version: number | null;
+  op: 'update' | 'delete';
+  reason: string | null;
+  changedBy: string | null;
+  changedAt: string;
+  account: AccountInput;
+}
+
+function toVersion(r: AccountRow & { account_id: string; op: 'update' | 'delete'; reason: string | null; changed_by: string | null; changed_at: string }): AccountVersion {
+  return {
+    id: r.id,
+    accountId: r.account_id,
+    version: r.version ?? null,
+    op: r.op,
+    reason: r.reason,
+    changedBy: r.changed_by,
+    changedAt: r.changed_at,
+    account: rowToAccount({ ...r, id: r.account_id }),
+  };
+}
+const VERSION_COLS = 'id,account_id,sheet_id,version,agent,date,status,closes_month,closed_at,created_at,data,op,reason,changed_by,changed_at';
+
+export async function accountVersions(accountId: string): Promise<AccountVersion[]> {
+  return (check(await sb().from('account_versions').select(VERSION_COLS).eq('account_id', accountId).order('changed_at', { ascending: false }).limit(200)) as never[]).map(toVersion);
+}
+
+/** חשבונות שנמחקו ועדיין לא שוחזרו (הגרסה האחרונה לפני המחיקה) */
+export async function deletedAccounts(sheetId: string, existing: Set<string>): Promise<AccountVersion[]> {
+  const rows = (check(await sb().from('account_versions').select(VERSION_COLS).eq('sheet_id', sheetId).eq('op', 'delete').order('changed_at', { ascending: false }).limit(300)) as never[]).map(toVersion);
+  const seen = new Set<string>();
+  return rows.filter((v) => !existing.has(v.accountId) && !seen.has(v.accountId) && seen.add(v.accountId));
+}
+
+export async function restoreAccountVersion(versionId: string): Promise<number> {
+  return Number(check(await sb().rpc('restore_account_version', { p_version: versionId })));
+}
+
+export async function profileNames(ids: string[]): Promise<Record<string, string>> {
+  if (!ids.length) return {};
+  const r = check(await sb().from('profiles').select('user_id,full_name,email').in('user_id', ids)) as { user_id: string; full_name: string; email: string | null }[];
+  return Object.fromEntries(r.map((p) => [p.user_id, p.full_name || p.email || 'משתמש']));
 }
 
 /** זוכר לסוכן את השותפים והאחוזים מהחשבון האחרון (בלי חוב ידני ובלי "שולם ל"). */

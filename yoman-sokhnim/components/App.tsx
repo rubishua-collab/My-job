@@ -321,6 +321,8 @@ export interface Actions {
   openForEdit: (id: string) => Promise<void>;
   deleteAccount: (id: string) => Promise<void>;
   closeWeek: () => Promise<void>;
+  /** אחרי שחזור גרסה: טוען מחדש, ואם זה החשבון שבהזנה – מציג את הגרסה המשוחזרת */
+  afterRestore: (id: string) => Promise<void>;
 }
 
 interface Stash {
@@ -400,10 +402,18 @@ function SheetView(props: {
     lastUndo(sheet.id)
       .then(setUndo)
       .catch(() => {});
+    // שינויים שלא הספיקו להישמר לפני רענון/סגירה – חוזרים לתור ונשלחים לשרת
+    const recovered = saver.recover(sheet.id);
     reloadData()
       .then((d) => {
+        if (recovered.length) {
+          const ids = new Set(recovered.map((a) => a.id));
+          setData({ ...d, accounts: [...d.accounts.filter((a) => !ids.has(a.id)), ...recovered] });
+          setNotice({ text: `נמצאו ${recovered.length === 1 ? 'שינויים' : `שינויים ב-${recovered.length} חשבונות`} שלא הספיקו להישמר – הם נשלחים עכשיו לשרת.`, kind: 'ok' });
+          saver.flush().catch(() => {});
+        }
         const openId = localStorage.getItem(LS(sheet.id));
-        const found = d.accounts.find((a) => a.id === openId);
+        const found = recovered.find((a) => a.id === openId) ?? d.accounts.find((a) => a.id === openId);
         setAccount(found ?? newAccount(todayLocal()));
         try {
           const st = localStorage.getItem(LS_STASH(sheet.id));
@@ -413,6 +423,7 @@ function SheetView(props: {
         }
       })
       .catch((e) => setNotice({ text: 'שגיאה בטעינה: ' + e.message, kind: 'err' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reloadData, sheet.id]);
 
   // שמירה לפני יציאה מהדף
@@ -427,12 +438,34 @@ function SheetView(props: {
     return () => window.removeEventListener('beforeunload', h);
   }, [saver]);
 
-  // ניסיון חוזר אוטומטי אחרי שגיאת שמירה
+  // ניסיון חוזר אוטומטי אחרי שגיאת שמירה / כשהאינטרנט חוזר
   useEffect(() => {
-    if (saver.state !== 'error') return;
+    if (saver.state !== 'error' && saver.state !== 'offline') return;
     const t = setTimeout(() => saver.flush().catch(() => {}), 8000);
-    return () => clearTimeout(t);
+    const on = () => saver.flush().catch(() => {});
+    window.addEventListener('online', on);
+    return () => (clearTimeout(t), window.removeEventListener('online', on));
   }, [saver, saver.state]);
+
+  /** התנגשות: השינויים שלי או של המשתמש השני */
+  async function resolveConflict(choice: 'mine' | 'theirs') {
+    const id = [...saver.conflicts.keys()][0];
+    if (!id) return;
+    try {
+      await saver.resolve(id, choice);
+      if (choice === 'theirs') {
+        const d = await reloadData();
+        const fresh = d.accounts.find((a) => a.id === id);
+        if (account?.id === id) show(fresh ?? newAccount(account.date));
+        setNotice({ text: fresh ? 'נטענה הגרסה העדכנית של החשבון.' : 'החשבון נמחק על ידי משתמש אחר.', kind: 'ok' });
+      } else {
+        await reloadData();
+        setNotice({ text: 'השינויים שלך נשמרו. הגרסה של המשתמש השני נשמרה בהיסטוריית הגרסאות.', kind: 'ok' });
+      }
+    } catch (e) {
+      setNotice({ text: 'השמירה נכשלה: ' + (e as Error).message, kind: 'err' });
+    }
+  }
 
   const update = useCallback(
     (fn: (a: AccountInput) => AccountInput) => {
@@ -628,6 +661,7 @@ function SheetView(props: {
         accounts: [{ id, before: target }],
       }));
       await deleteAccountDb(id);
+      saver.drop(id);
       if (account!.id === id) show(stash?.account && stash.editingId === id ? fresh(stash.account) : newAccount(target.date));
       if (stash?.editingId === id) setStash(null);
       setNotice({ text: `החשבון של ${who(target)} נמחק. אפשר לבטל עם "בטל".`, kind: 'ok' });
@@ -660,10 +694,27 @@ function SheetView(props: {
   }
 
   const ledger: Ledger = { sheet: { ...sheet, settings }, settings, data, account, result, sheetResult, chain, update, setSettings, reloadData: async () => void (await reloadData()) };
-  const actions: Actions = { openForEdit, deleteAccount: deleteAccountAction, closeWeek: () => closeWeek() };
+  async function afterRestore(id: string) {
+    await saver.flush().catch(() => {});
+    const d = await reloadData();
+    const f = d.accounts.find((a) => a.id === id);
+    if (f && account?.id === id) show(f);
+  }
+  const actions: Actions = { openForEdit, deleteAccount: deleteAccountAction, closeWeek: () => closeWeek(), afterRestore };
 
+  const savedAt = saver.lastSavedAt ? saver.lastSavedAt.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' }) : null;
   const saveLabel =
-    saver.state === 'saving' ? 'שומר…' : saver.state === 'pending' ? 'יש שינויים – נשמר אוטומטית' : saver.state === 'error' ? 'השמירה נכשלה' : 'הכול שמור';
+    saver.state === 'saving'
+      ? '🔵 שומר נתונים…'
+      : saver.state === 'pending'
+        ? '🟠 ממתין לסנכרון'
+        : saver.state === 'offline'
+          ? '🟠 ממתין לסנכרון – אין אינטרנט'
+          : saver.state === 'error'
+            ? '🔴 השמירה נכשלה'
+            : saver.state === 'conflict'
+              ? '🔴 לא נשמר – החשבון שונה על ידי משתמש אחר'
+              : `🟢 הכל שמור${savedAt ? ` · ${savedAt}` : ''}`;
 
   return (
     <div className="app">
@@ -740,7 +791,7 @@ function SheetView(props: {
         <div className="row status">
           <span className={'save ' + saver.state}>
             {saveLabel}
-            {saver.state === 'error' && (
+            {(saver.state === 'error' || saver.state === 'offline') && (
               <button className="link" onClick={() => saver.flush().catch(() => {})}>
                 נסה שוב
               </button>
@@ -760,6 +811,23 @@ function SheetView(props: {
           </span>
         </div>
         {undo && <p className="undohint">הפעולה האחרונה: {undo.label}</p>}
+        {saver.state === 'conflict' && (
+          <div className="conflict" role="alert">
+            <b>🔴 {saver.error}</b>
+            <p className="small">
+              כדי לא לדרוס את השינויים של המשתמש השני, השמירה נעצרה. השינויים שלך שמורים במכשיר עד שתבחר. בכל בחירה – הגרסה שלא נבחרה נשמרת בהיסטוריית
+              הגרסאות של החשבון ואפשר לשחזר אותה.
+            </p>
+            <div className="btnrow">
+              <button className="primary sm" onClick={() => void resolveConflict('theirs')}>
+                טען את הגרסה העדכנית
+              </button>
+              <ConfirmButton className="ghost sm" confirmText="לשמור את שלי מעל השינוי שלו? לחץ שוב" onConfirm={() => void resolveConflict('mine')}>
+                שמור את השינויים שלי בכל זאת
+              </ConfirmButton>
+            </div>
+          </div>
+        )}
         {notice && (
           <div className={'notice ' + notice.kind} role="status">
             {notice.text}
@@ -843,6 +911,7 @@ function SheetView(props: {
             L={ledger}
             isOwner={props.access.isOwner}
             flush={() => saver.flush()}
+            markReason={(r) => saver.markReason(account.id, r)}
             onInserted={() => {
               setTab('entry');
               setNotice({ text: 'הבדיקה אושרה והשורות נכנסו לחשבון. בדוק אותן במסך ההזנה.', kind: 'ok' });
@@ -850,7 +919,7 @@ function SheetView(props: {
           />
         )}
         {tab === 'report' && <Report L={ledger} />}
-        {tab === 'saves' && <Saves L={ledger} actions={actions} currentId={account.id} />}
+        {tab === 'saves' && <Saves L={ledger} actions={actions} currentId={account.id} isOwner={props.access.isOwner} />}
         {tab === 'backups' && <Backups L={ledger} />}
         {tab === 'settings' && (
           <>

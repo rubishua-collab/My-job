@@ -115,6 +115,8 @@ export interface AccountInput {
   closesMonth: boolean;
   /** מתי השבוע נסגר ("ניקוי ואיפוס לשבוע הבא"). מידע בלבד – לא משנה חישוב. */
   closedAt?: string | null;
+  /** גרסת השמירה בשרת כשהחשבון נטען (לזיהוי שינוי של משתמש אחר). לא משפיע על החישוב. */
+  version?: number;
   losers: LoserLine[];
   winners: WinnerLine[];
   expenses: ExpenseLine[];

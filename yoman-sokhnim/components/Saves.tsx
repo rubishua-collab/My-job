@@ -5,14 +5,17 @@ import { buildReport, formatDate } from '@/lib/report';
 import type { Actions, Ledger } from './App';
 import { ConfirmButton, Money } from './Fields';
 import { ClaudeHistory, useReviewedAccounts } from './ClaudeHistory';
+import { DeletedAccounts, VersionsDialog } from './Versions';
 
-export function Saves({ L, actions, currentId }: { L: Ledger; actions: Actions; currentId: string }) {
+export function Saves({ L, actions, currentId, isOwner }: { L: Ledger; actions: Actions; currentId: string; isOwner: boolean }) {
   const { data, sheetResult, settings } = L;
   const [filter, setFilter] = useState('');
   const [printText, setPrintText] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const reviewed = useReviewedAccounts(L.sheet.id);
   const [hist, setHist] = useState<SavedItem | null>(null);
+  const [vers, setVers] = useState<SavedItem | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
   const groups = useMemo(() => groupSaved(data.accounts, sheetResult, settings.weekStartDay ?? 2, filter), [data.accounts, sheetResult, settings.weekStartDay, filter]);
 
   useEffect(() => {
@@ -58,6 +61,11 @@ export function Saves({ L, actions, currentId }: { L: Ledger; actions: Actions; 
         <button className="ghost sm" onClick={() => setPrintText(text(it))}>
           PDF
         </button>
+        {isOwner && (
+          <button className="ghost sm" onClick={() => setVers(it)}>
+            גרסאות קודמות
+          </button>
+        )}
         {reviewed.has(it.acc.id) && (
           <button className="ghost sm" onClick={() => setHist(it)}>
             צפייה בבדיקת Claude
@@ -74,6 +82,7 @@ export function Saves({ L, actions, currentId }: { L: Ledger; actions: Actions; 
     <div className="saves">
       <div className="noprint">
         <h1 className="title">חשבונות שמורים</h1>
+        {msg && <p className="okmsg">{msg}</p>}
         <input className="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="חיפוש לפי שם סוכן" aria-label="חיפוש לפי שם סוכן" />
         {groups.byAgent.length === 0 && <p className="mut">אין חשבונות פתוחים{filter ? ' לחיפוש הזה' : ''}.</p>}
         {groups.byAgent.map((g) => (
@@ -103,6 +112,21 @@ export function Saves({ L, actions, currentId }: { L: Ledger; actions: Actions; 
           </section>
         ))}
       </div>
+      {isOwner && (
+        <div className="noprint">
+          <DeletedAccounts L={L} refresh={actions.afterRestore} onRestored={setMsg} />
+        </div>
+      )}
+      {vers && (
+        <VersionsDialog
+          L={L}
+          accountId={vers.acc.id}
+          title={`${vers.acc.agent || 'ללא סוכן'} ${formatDate(vers.acc.date)}`}
+          refresh={actions.afterRestore}
+          onClose={() => setVers(null)}
+          onRestored={(m) => (setMsg(m), setVers(null))}
+        />
+      )}
       {hist && <ClaudeHistory sheetId={L.sheet.id} accountId={hist.acc.id} title={`${hist.acc.agent} ${formatDate(hist.acc.date)}`} onClose={() => setHist(null)} />}
       {printText !== null && (
         <pre className="reporttext print-only" dir="rtl">

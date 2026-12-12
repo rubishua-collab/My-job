@@ -319,3 +319,13 @@ table.cmp button.link { min-height: 0; padding: 2px 4px; }
 .rules textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: inherit; font-size: 16px; }
 .history .chat { max-height: none; }
 .modal > .card.history { width: min(900px, 100%); }
+
+/* ───── שלב 6: שמירה וגרסאות ───── */
+.save.conflict, .save.error { color: var(--neg); font-weight: 600; }
+.save.pending, .save.offline { color: #c76a00; }
+.save.saving { color: var(--focus); }
+.conflict { border: 2px solid var(--neg); border-radius: 12px; padding: 10px 12px; margin: 8px 0; background: light-dark(#fff1f1, #2a1414); }
+.conflict p { margin: 6px 0; }
+.versions .ver { border-bottom: 1px solid var(--line); padding: 8px 0; }
+.versions .ver .small { color: var(--mut); }
+.modal > .card.versions { width: min(640px, 100%); }
