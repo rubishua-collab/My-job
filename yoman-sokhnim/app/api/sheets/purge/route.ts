@@ -64,6 +64,24 @@ export async function POST(req: Request) {
       const heb = /[֐-׿]/.test(error.message) ? ' ' + error.message : '';
       return fail(500, 'המחיקה לא בוצעה. שום דבר לא נמחק.' + heb);
     }
+    // תמונות בדיקות Claude של הדפים שנמחקו
+    let imagesLeft = 0;
+    for (const t of targets) {
+      try {
+        const { data: dirs } = await svc.storage.from('review-images').list(t.id, { limit: 1000 });
+        for (const d of dirs ?? []) {
+          const { data: files } = await svc.storage.from('review-images').list(`${t.id}/${d.name}`, { limit: 1000 });
+          const paths = (files ?? []).map((f) => `${t.id}/${d.name}/${f.name}`);
+          if (paths.length) {
+            const { error: rmErr } = await svc.storage.from('review-images').remove(paths);
+            if (rmErr) imagesLeft += paths.length;
+          }
+        }
+      } catch {
+        imagesLeft++;
+      }
+    }
+    if (imagesLeft) await securityLog(svc, 'sheet.purge_images_left', who.userId, null, { count: imagesLeft });
     return Response.json({ ok: true, deleted: data });
   }
 

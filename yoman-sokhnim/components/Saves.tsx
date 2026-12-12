@@ -4,12 +4,15 @@ import { groupSaved, type SavedItem } from '@/lib/flow';
 import { buildReport, formatDate } from '@/lib/report';
 import type { Actions, Ledger } from './App';
 import { ConfirmButton, Money } from './Fields';
+import { ClaudeHistory, useReviewedAccounts } from './ClaudeHistory';
 
 export function Saves({ L, actions, currentId }: { L: Ledger; actions: Actions; currentId: string }) {
   const { data, sheetResult, settings } = L;
   const [filter, setFilter] = useState('');
   const [printText, setPrintText] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const reviewed = useReviewedAccounts(L.sheet.id);
+  const [hist, setHist] = useState<SavedItem | null>(null);
   const groups = useMemo(() => groupSaved(data.accounts, sheetResult, settings.weekStartDay ?? 2, filter), [data.accounts, sheetResult, settings.weekStartDay, filter]);
 
   useEffect(() => {
@@ -55,6 +58,11 @@ export function Saves({ L, actions, currentId }: { L: Ledger; actions: Actions; 
         <button className="ghost sm" onClick={() => setPrintText(text(it))}>
           PDF
         </button>
+        {reviewed.has(it.acc.id) && (
+          <button className="ghost sm" onClick={() => setHist(it)}>
+            צפייה בבדיקת Claude
+          </button>
+        )}
         <ConfirmButton className="del sm" confirmText="למחוק? לחץ שוב" onConfirm={() => void actions.deleteAccount(it.acc.id)}>
           מחיקה
         </ConfirmButton>
@@ -95,6 +103,7 @@ export function Saves({ L, actions, currentId }: { L: Ledger; actions: Actions; 
           </section>
         ))}
       </div>
+      {hist && <ClaudeHistory sheetId={L.sheet.id} accountId={hist.acc.id} title={`${hist.acc.agent} ${formatDate(hist.acc.date)}`} onClose={() => setHist(null)} />}
       {printText !== null && (
         <pre className="reporttext print-only" dir="rtl">
           {printText}

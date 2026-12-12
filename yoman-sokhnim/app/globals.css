@@ -275,3 +275,47 @@ button.choice.danger b { color: var(--neg); }
   body.printing > *:not(#printbox) { display: none !important; }
   body.printing #printbox { display: block; }
 }
+
+/* ───── שלב 5: בדיקת Claude ───── */
+.review textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: inherit; font-size: 16px; }
+.review .progress { height: 12px; border-radius: 6px; background: var(--line); overflow: hidden; margin: 8px 0; }
+.review .progress > div { height: 100%; background: var(--pos); transition: width .3s; }
+.review .counts { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; color: var(--mut); }
+.review .busy { font-weight: 600; color: var(--focus); }
+.qcard { border: 1px solid var(--line); border-inline-start: 5px solid var(--neg); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+.qcard p { margin: 4px 0; }
+.qcard.st-clarify { border-inline-start-color: #f08c00; }
+.qcard.st-processing { border-inline-start-color: var(--focus); }
+.qcard.st-resolved { border-inline-start-color: var(--pos); }
+.qcard.st-excluded { border-inline-start-color: #9aa6b2; opacity: .8; }
+.qhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.qcard .answer { background: light-dark(#eef6ff, #182333); border-radius: 8px; padding: 6px 8px; }
+.qform { display: grid; gap: 8px; margin-top: 8px; }
+.opts { display: grid; gap: 6px; }
+button.opt { flex-direction: column; align-items: flex-start; text-align: start; gap: 2px; }
+button.opt span { font-size: 13px; color: var(--mut); font-weight: 400; }
+button.opt.sel { border: 2px solid var(--focus); background: light-dark(#eef3ff, #17223a); }
+.upload.sm span { font-size: 14px; }
+.qrow { display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); padding: 4px 0; }
+.thumbs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; }
+button.thumb { padding: 2px; min-height: 0; flex-direction: column; flex: 0 0 auto; }
+button.thumb img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; }
+table.cmp { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.cmp th, table.cmp td { border-bottom: 1px solid var(--line); padding: 5px 4px; text-align: start; vertical-align: top; }
+table.cmp tr.chg td, table.cmp td.chg { background: light-dark(#fff6d6, #3a3214); }
+table.cmp tr.off td { opacity: .55; text-decoration: line-through; }
+table.cmp button.link { min-height: 0; padding: 2px 4px; }
+.editrow { display: grid; gap: 8px; margin-top: 10px; padding: 10px; border: 1px dashed var(--focus); border-radius: 10px; }
+.chat { display: grid; gap: 6px; max-height: 360px; overflow-y: auto; margin-bottom: 8px; }
+.chat p { margin: 0; padding: 6px 10px; border-radius: 10px; white-space: pre-wrap; }
+.chat p.me { background: light-dark(#eef3ff, #17223a); }
+.chat p.ai { background: light-dark(#f1f3f5, #1e252d); }
+.zoom { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.85); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 10px; color: #fff; }
+.zoom img { max-width: 100%; max-height: 88vh; object-fit: contain; touch-action: pinch-zoom; }
+.link.danger { color: var(--neg); }
+.rules .rule { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 8px 0; }
+.rules .rule.off { opacity: .6; }
+.rules .rule pre, .history pre { white-space: pre-wrap; font: inherit; margin: 4px 0; }
+.rules textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: inherit; font-size: 16px; }
+.history .chat { max-height: none; }
+.modal > .card.history { width: min(900px, 100%); }

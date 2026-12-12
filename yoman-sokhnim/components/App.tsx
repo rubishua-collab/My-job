@@ -38,6 +38,7 @@ import { Notifications, useUnread } from './Notifications';
 import { Saves } from './Saves';
 import { Backups } from './Backups';
 import { FromImage } from './FromImage';
+import { ClaudeRules } from './ClaudeRules';
 import { Manage, type ManageProps } from './Manage';
 import { NewSheetForm } from './NewSheet';
 import { ArchiveDialog, ArchiveTab, DeleteChoice } from './Archive';
@@ -838,17 +839,25 @@ function SheetView(props: {
         {tab === 'entry' && <Entry L={ledger} actions={actions} busy={busy} />}
         {tab === 'image' && (
           <FromImage
+            key={account.id}
             L={ledger}
+            isOwner={props.access.isOwner}
+            flush={() => saver.flush()}
             onInserted={() => {
               setTab('entry');
-              setNotice({ text: 'השורות מהתמונות נכנסו לחשבון. בדוק אותן במסך ההזנה.', kind: 'ok' });
+              setNotice({ text: 'הבדיקה אושרה והשורות נכנסו לחשבון. בדוק אותן במסך ההזנה.', kind: 'ok' });
             }}
           />
         )}
         {tab === 'report' && <Report L={ledger} />}
         {tab === 'saves' && <Saves L={ledger} actions={actions} currentId={account.id} />}
         {tab === 'backups' && <Backups L={ledger} />}
-        {tab === 'settings' && <Settings L={ledger} />}
+        {tab === 'settings' && (
+          <>
+            <Settings L={ledger} />
+            {props.access.isOwner && <ClaudeRules sheetId={sheet.id} sheetName={sheet.name} sites={settings.sites} />}
+          </>
+        )}
         {tab === 'archive' && props.access.isOwner && (
           <ArchiveTab archived={props.archived} onRestored={props.events.onRestored} onPurged={props.events.onPurged} />
         )}
