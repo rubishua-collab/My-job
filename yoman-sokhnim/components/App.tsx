@@ -11,13 +11,29 @@ import {
   type SheetResult,
   type SheetSettings,
 } from '@/lib/calc';
-import { createSheet, listSheets, loadSheetData, updateSheet, type Sheet, type SheetData } from '@/lib/db';
+import {
+  createSheet,
+  deleteAccount as deleteAccountDb,
+  dropUndo,
+  lastUndo,
+  listSheets,
+  loadSheetData,
+  pushUndo,
+  updateSheet,
+  upsertAccount,
+  type Sheet,
+  type SheetData,
+  type UndoEntry,
+} from '@/lib/db';
+import { nextWeekAccount } from '@/lib/flow';
+import { formatDate } from '@/lib/report';
 import { Saver, isEmptyAccount, type SaveState } from '@/lib/saver';
 import { Login } from './Login';
 import { Entry } from './Entry';
 import { Report } from './Report';
 import { Settings } from './Settings';
-import { Money } from './Fields';
+import { Saves } from './Saves';
+import { ConfirmButton, Money } from './Fields';
 
 export function todayLocal(): string {
   const d = new Date();
@@ -45,6 +61,7 @@ export function newAccount(date: string): AccountInput {
 
 const LS = (sheetId: string) => `yoman.openAccount.${sheetId}`;
 const LS_SHEET = 'yoman.activeSheet';
+const LS_STASH = (sheetId: string) => `yoman.stash.${sheetId}`;
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 export interface Ledger {
@@ -180,7 +197,22 @@ function NewSheetForm({ onCreated }: { onCreated: (s: Sheet) => void }) {
   );
 }
 
-type Tab = 'entry' | 'report' | 'settings';
+type Tab = 'entry' | 'report' | 'saves' | 'settings';
+
+export interface Actions {
+  /** פותח חשבון שמור לעריכה. מה שהיה בהזנה נשמר בצד וחוזר אחרי השמירה. */
+  openForEdit: (id: string) => Promise<void>;
+  deleteAccount: (id: string) => Promise<void>;
+  closeWeek: () => Promise<void>;
+}
+
+interface Stash {
+  /** החשבון שהיה בהזנה לפני שנפתח חשבון שמור לעריכה */
+  account: AccountInput;
+  /** החשבון שנפתח לעריכה ומצבו לפני העריכה (לביטול) */
+  editingId: string;
+  before: AccountInput;
+}
 
 function SheetView(props: {
   sheet: Sheet;
@@ -195,12 +227,24 @@ function SheetView(props: {
   const [account, setAccount] = useState<AccountInput | null>(null);
   const [tab, setTab] = useState<Tab>('entry');
   const [, force] = useState(0);
-  const [notice, setNotice] = useState<{ text: string; kind: 'ok' | 'err' } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; kind: 'ok' | 'err' | 'warn'; retry?: () => void } | null>(null);
   const [busy, setBusy] = useState(false);
   const [showWeek, setShowWeek] = useState(false);
+  const [undo, setUndo] = useState<UndoEntry | null>(null);
+  const [stash, setStashState] = useState<Stash | null>(null);
+  const [closeWarn, setCloseWarn] = useState(false);
   const saverRef = useRef<Saver | null>(null);
   if (!saverRef.current) saverRef.current = new Saver(() => force((n) => n + 1));
   const saver = saverRef.current;
+
+  const setStash = useCallback(
+    (s: Stash | null) => {
+      setStashState(s);
+      if (s) localStorage.setItem(LS_STASH(sheet.id), JSON.stringify(s));
+      else localStorage.removeItem(LS_STASH(sheet.id));
+    },
+    [sheet.id],
+  );
 
   const reloadData = useCallback(async () => {
     const d = await loadSheetData(sheet.id);
@@ -209,11 +253,20 @@ function SheetView(props: {
   }, [sheet.id]);
 
   useEffect(() => {
+    lastUndo(sheet.id)
+      .then(setUndo)
+      .catch(() => {});
     reloadData()
       .then((d) => {
         const openId = localStorage.getItem(LS(sheet.id));
         const found = d.accounts.find((a) => a.id === openId);
         setAccount(found ?? newAccount(todayLocal()));
+        try {
+          const st = localStorage.getItem(LS_STASH(sheet.id));
+          if (st) setStashState(JSON.parse(st));
+        } catch {
+          /* אין שמירה בצד */
+        }
       })
       .catch((e) => setNotice({ text: 'שגיאה בטעינה: ' + e.message, kind: 'err' }));
   }, [reloadData, sheet.id]);
@@ -255,6 +308,15 @@ function SheetView(props: {
     [saver, sheet.id],
   );
 
+  /** מחליף את החשבון שבהזנה (בלי לשנות אותו). */
+  const show = useCallback(
+    (a: AccountInput) => {
+      setAccount(a);
+      localStorage.setItem(LS(sheet.id), a.id);
+    },
+    [sheet.id],
+  );
+
   const settingsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const setSettings = useCallback(
     (s: SheetSettings) => {
@@ -287,45 +349,165 @@ function SheetView(props: {
 
   if (!data || !account || !sheetResult) return <div className="loading">טוען את הדף…</div>;
   const result = sheetResult.byId[account.id];
+  const who = (a: AccountInput) => a.agent.trim() || 'ללא סוכן';
+  /** הגרסה העדכנית של חשבון שנשמר בצד (אם נשמר במסד הנתונים מאז). */
+  const fresh = (a: AccountInput) => data!.accounts.find((x) => x.id === a.id) ?? a;
 
-  const ledger: Ledger = { sheet: { ...sheet, settings }, settings, data, account, result, sheetResult, chain, update, setSettings, reloadData: async () => void (await reloadData()) };
-
-  async function saveNow(): Promise<boolean> {
-    if (!account) return false;
+  async function guard<T>(fn: () => Promise<T>, failText: string, retry?: () => void): Promise<T | undefined> {
     setBusy(true);
     try {
-      if (account.status === 'draft' && !isEmptyAccount(account)) {
-        const next = { ...account, status: 'saved' as const };
-        // שומרים את הגרסה הנוכחית במלואה, כולל שדה שעדיין מוקלד
-        setAccount(next);
-        setData((d) => (d ? { ...d, accounts: [...d.accounts.filter((a) => a.id !== next.id), next] } : d));
-        saver.queue(next, sheet.id);
-      } else if (!isEmptyAccount(account)) {
-        saver.queue(account, sheet.id);
-      }
-      await saver.flush();
-      if (!isEmptyAccount(account)) {
-        const who = account.agent.trim() || 'ללא סוכן';
-        setNotice({ text: `החשבון של ${who} נשמר · ${hhmm(new Date())}`, kind: 'ok' });
-      } else setNotice({ text: 'אין מה לשמור – החשבון ריק', kind: 'ok' });
-      void reloadData();
-      return true;
+      return await fn();
     } catch (e) {
-      setNotice({ text: 'השמירה נכשלה. הנתונים נשארו על המסך.', kind: 'err' });
-      return false;
+      setNotice({ text: `${failText} (${(e as Error).message})`, kind: 'err', retry });
+      return undefined;
     } finally {
       setBusy(false);
     }
   }
 
+  /** "שמירת דף": שומר את החשבון הפתוח (כולל שדה שעדיין מוקלד). חשבון חדש נוצר פעם אחת. */
+  async function saveNow(): Promise<boolean> {
+    const cur = account!;
+    const ok = await guard(
+      async () => {
+        let toSave = cur;
+        if (cur.status === 'draft' && !isEmptyAccount(cur)) {
+          toSave = { ...cur, status: 'saved' };
+          setAccount(toSave);
+          setData((d) => (d ? { ...d, accounts: [...d.accounts.filter((a) => a.id !== toSave.id), toSave] } : d));
+        }
+        if (!isEmptyAccount(toSave)) saver.queue(toSave, sheet.id);
+        await saver.flush();
+        // חזרה מעריכת חשבון שמור: מה שהיה בהזנה חוזר
+        if (stash && stash.editingId === toSave.id) {
+          setUndo(await pushUndo(sheet.id, 'edit', `עריכת החשבון של ${who(toSave)} (${formatDate(toSave.date)})`, {
+            accounts: [{ id: toSave.id, before: stash.before }],
+            reopenId: toSave.id,
+          }));
+          show(fresh(stash.account));
+          setStash(null);
+        }
+        setNotice({
+          text: isEmptyAccount(toSave) ? 'אין מה לשמור – החשבון ריק' : `החשבון של ${who(toSave)} נשמר · ${hhmm(new Date())}`,
+          kind: 'ok',
+        });
+        await reloadData();
+        return true;
+      },
+      'השמירה נכשלה. הנתונים נשארו על המסך.',
+      () => void saveNow(),
+    );
+    return !!ok;
+  }
+
+  /** "ניקוי דף": שומר קודם, ורק אחרי הצלחה פותח חשבון ריק באותו תאריך. */
   async function clearPage() {
+    const cur = account!;
+    const wasEditing = stash?.editingId === cur.id;
     const ok = await saveNow();
-    if (!ok || !account) return;
-    const fresh = newAccount(account.date);
-    setAccount(fresh);
-    localStorage.setItem(LS(sheet.id), fresh.id);
+    if (!ok) return;
+    if (wasEditing) return; // חזרנו למה שהיה בהזנה
+    const fresh = newAccount(cur.date);
+    if (!isEmptyAccount(cur)) {
+      try {
+        setUndo(await pushUndo(sheet.id, 'clear', `ניקוי הדף של ${who(cur)}`, { accounts: [], reopenId: cur.id }));
+      } catch {
+        /* הניקוי הצליח גם בלי רישום לביטול */
+      }
+    }
+    show(fresh);
     setTab('entry');
   }
+
+  /** "ניקוי ואיפוס לשבוע הבא": סוגר את השבוע ופותח את החשבון הבא עם החובות החדשים. */
+  async function closeWeek(force = false) {
+    const cur = account!;
+    if (!cur.agent.trim()) return setNotice({ text: 'קודם בוחרים סוכן לחשבון', kind: 'warn' });
+    if (cur.status === 'closed' && !force) return setCloseWarn(true);
+    setCloseWarn(false);
+    const closed: AccountInput = { ...cur, status: 'closed', closedAt: cur.closedAt ?? new Date().toISOString() };
+    const next = nextWeekAccount(closed, uid(), new Date().toISOString());
+    await guard(
+      async () => {
+        setAccount(closed);
+        setData((d) => (d ? { ...d, accounts: [...d.accounts.filter((a) => a.id !== closed.id), closed] } : d));
+        saver.queue(closed, sheet.id);
+        await saver.flush();
+        setUndo(await pushUndo(sheet.id, 'close', `סגירת השבוע של ${who(closed)} (${formatDate(closed.date)})`, {
+          accounts: [{ id: closed.id, before: cur }],
+          reopenId: closed.id,
+          createdId: next.id,
+        }));
+        if (stash?.editingId === closed.id) {
+          show(fresh(stash.account));
+          setStash(null);
+        } else show(next);
+        setNotice({ text: `השבוע של ${who(closed)} נסגר · ${hhmm(new Date())}. נפתח חשבון לשבוע הבא עם החובות החדשים.`, kind: 'ok' });
+        setTab('entry');
+        await reloadData();
+      },
+      'סגירת השבוע נכשלה. הנתונים נשארו על המסך.',
+      () => void closeWeek(force),
+    );
+  }
+
+  async function openForEdit(id: string) {
+    const target = data!.accounts.find((a) => a.id === id);
+    if (!target) return;
+    await guard(async () => {
+      await saver.flush();
+      if (account!.id !== id) {
+        // מה שהיה בהזנה נשמר בצד (אם כבר עורכים חשבון אחר – שומרים את מה שהיה במקור)
+        const base = stash ? stash.account : account!;
+        setStash({ account: base, editingId: id, before: target });
+      }
+      show(target);
+      setTab('entry');
+    }, 'לא הצלחתי לפתוח את החשבון');
+  }
+
+  async function deleteAccountAction(id: string) {
+    const target = data!.accounts.find((a) => a.id === id);
+    if (!target) return;
+    await guard(async () => {
+      await saver.flush().catch(() => {});
+      setUndo(await pushUndo(sheet.id, 'delete', `מחיקת החשבון של ${who(target)} (${formatDate(target.date)})`, {
+        accounts: [{ id, before: target }],
+      }));
+      await deleteAccountDb(id);
+      if (account!.id === id) show(stash?.account && stash.editingId === id ? fresh(stash.account) : newAccount(target.date));
+      if (stash?.editingId === id) setStash(null);
+      setNotice({ text: `החשבון של ${who(target)} נמחק. אפשר לבטל עם "בטל".`, kind: 'ok' });
+      await reloadData();
+    }, 'המחיקה נכשלה');
+  }
+
+  /** "בטל": מבטל את הפעולה האחרונה (מחיקה, סגירת שבוע, עריכה, ניקוי). */
+  async function undoLast() {
+    if (!undo) return;
+    await guard(async () => {
+      await saver.flush().catch(() => {});
+      for (const { id, before } of undo.before.accounts) {
+        if (before) await upsertAccount(before, sheet.id);
+        else await deleteAccountDb(id);
+      }
+      const d = await loadSheetData(sheet.id);
+      if (undo.before.createdId) {
+        const created = d.accounts.find((a) => a.id === undo.before.createdId);
+        if (created && created.losers.length + created.winners.length + created.expenses.length === 0) await deleteAccountDb(created.id);
+      }
+      await dropUndo(undo.id);
+      setUndo(await lastUndo(sheet.id).catch(() => null));
+      const fresh = await reloadData();
+      const reopen = undo.before.reopenId ? fresh.accounts.find((a) => a.id === undo.before.reopenId) : null;
+      if (reopen) show(reopen);
+      else if (!fresh.accounts.some((a) => a.id === account!.id) && !isEmptyAccount(account!)) show(newAccount(account!.date));
+      setNotice({ text: `בוטל: ${undo.label}`, kind: 'ok' });
+    }, 'הביטול נכשל');
+  }
+
+  const ledger: Ledger = { sheet: { ...sheet, settings }, settings, data, account, result, sheetResult, chain, update, setSettings, reloadData: async () => void (await reloadData()) };
+  const actions: Actions = { openForEdit, deleteAccount: deleteAccountAction, closeWeek: () => closeWeek() };
 
   const saveLabel =
     saver.state === 'saving' ? 'שומר…' : saver.state === 'pending' ? 'יש שינויים – נשמר אוטומטית' : saver.state === 'error' ? 'השמירה נכשלה' : 'הכול שמור';
@@ -361,10 +543,10 @@ function SheetView(props: {
           </button>
         </div>
         <div className="row actions">
-          <button className="primary" onClick={saveNow} disabled={busy}>
+          <button className="primary" onClick={() => void saveNow()} disabled={busy}>
             שמירת דף
           </button>
-          <button className="secondary" onClick={clearPage} disabled={busy}>
+          <button className="secondary" onClick={() => void clearPage()} disabled={busy}>
             ניקוי דף
           </button>
         </div>
@@ -377,17 +559,25 @@ function SheetView(props: {
               </button>
             )}
           </span>
-          {week && (
-            <button className="weekchip" onClick={() => setShowWeek((v) => !v)} aria-expanded={showWeek}>
-              השבוע: <Money v={week.total} />
-            </button>
-          )}
+          <span className="toolbtns">
+            {undo && (
+              <ConfirmButton className="ghost sm" confirmText="לחץ שוב לביטול" disabled={busy} onConfirm={() => void undoLast()}>
+                ↶ בטל
+              </ConfirmButton>
+            )}
+            {week && (
+              <button className="weekchip" onClick={() => setShowWeek((v) => !v)} aria-expanded={showWeek}>
+                השבוע: <Money v={week.total} />
+              </button>
+            )}
+          </span>
         </div>
+        {undo && <p className="undohint">הפעולה האחרונה: {undo.label}</p>}
         {notice && (
           <div className={'notice ' + notice.kind} role="status">
             {notice.text}
-            {notice.kind === 'err' && (
-              <button className="link" onClick={saveNow}>
+            {notice.retry && (
+              <button className="link" onClick={notice.retry}>
                 נסה שוב
               </button>
             )}
@@ -399,7 +589,7 @@ function SheetView(props: {
         {showWeek && week && (
           <div className="weekbox">
             <b>
-              רווח/הפסד השבוע ({week.from.split('-').reverse().join('.')}–{week.to.split('-').reverse().join('.')})
+              רווח/הפסד השבוע ({formatDate(week.from)}–{formatDate(week.to)})
             </b>
             {week.accs.length === 0 && <p className="mut">אין חשבונות בשבוע הזה עדיין.</p>}
             {week.accs.map((a) => (
@@ -408,6 +598,10 @@ function SheetView(props: {
                 <Money v={a.net} />
               </div>
             ))}
+            <div className="kv total">
+              <span>סה&quot;כ</span>
+              <Money v={week.total} strong />
+            </div>
           </div>
         )}
         <nav className="tabs" role="tablist">
@@ -415,6 +609,7 @@ function SheetView(props: {
             [
               ['entry', 'הזנה'],
               ['report', 'דוח'],
+              ['saves', 'שמירות'],
               ['settings', 'הגדרות'],
             ] as [Tab, string][]
           ).map(([k, t]) => (
@@ -425,8 +620,35 @@ function SheetView(props: {
         </nav>
       </header>
       <main className="wrap">
-        {tab === 'entry' && <Entry L={ledger} />}
+        {stash && stash.editingId === account.id && (
+          <div className="editbanner">
+            <p>
+              ✏️ עורך את החשבון של <b>{who(account)}</b> מ-{formatDate(account.date)}
+              {account.status === 'closed' ? ' (שבוע סגור)' : ''}. השינויים נשמרים ברשומה שלו ונספרים פעם אחת. מה שהיה בהזנה (
+              {who(stash.account)}) מחכה בצד.
+            </p>
+            <div className="btnrow">
+              <button className="primary sm" onClick={() => void saveNow()} disabled={busy}>
+                שמור וחזור להזנה
+              </button>
+            </div>
+          </div>
+        )}
+        {closeWarn && (
+          <div className="notice warn" role="alert">
+            ⚠ החשבון הזה כבר נסגר ב-{account.closedAt ? formatDate(account.closedAt.slice(0, 10)) : 'עבר'}. סגירה נוספת לא תספור אותו פעמיים, רק תשמור את השינויים
+            ותפתח חשבון לשבוע הבא.
+            <button className="link" onClick={() => void closeWeek(true)}>
+              סגור בכל זאת
+            </button>
+            <button className="link" onClick={() => setCloseWarn(false)}>
+              ביטול
+            </button>
+          </div>
+        )}
+        {tab === 'entry' && <Entry L={ledger} actions={actions} busy={busy} />}
         {tab === 'report' && <Report L={ledger} />}
+        {tab === 'saves' && <Saves L={ledger} actions={actions} currentId={account.id} />}
         {tab === 'settings' && <Settings L={ledger} />}
       </main>
     </div>

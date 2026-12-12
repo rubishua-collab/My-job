@@ -140,3 +140,30 @@ form.inline input { flex: 1; }
   .top, .noprint, .netbar { display: none !important; }
   .reporttext { border: 0; padding: 0; }
 }
+
+/* שלב 3: שמירות, ביטול, עריכה */
+.toolbtns { display: inline-flex; gap: 6px; align-items: center; }
+.toolbtns button.armed { background: var(--neg); color: #fff; border-color: var(--neg); }
+.undohint { max-width: 760px; margin: -4px auto 6px; font-size: 13px; color: var(--mut); }
+.notice.warn, .editbanner { background: light-dark(#fff7d6, #2b2510); color: light-dark(#6b4e00, #ffd84a); }
+.notice.warn { flex-wrap: wrap; }
+.editbanner { border: 1px solid #e0b800; border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+.editbanner p { margin: 0; }
+.kv.total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; font-weight: 700; }
+.search { margin-bottom: 6px; }
+.sectitle { margin-top: 24px; }
+.saved { border-top: 1px solid var(--line); padding: 10px 0 6px; }
+.saved:first-of-type { border-top: 0; }
+.saved.current { background: light-dark(#fffbea, #1d1a0c); margin-inline: -14px; padding-inline: 14px; }
+.savedhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.savedhead .grow { flex: 1; }
+.saved .btnrow { margin-top: 6px; }
+.tag { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: light-dark(#eef0f3, #262d35); color: var(--mut); }
+.tag.closed { background: var(--ink); color: var(--bg); }
+.tag.now { background: var(--hi); color: #101418; }
+.closeweek { margin-top: 18px; border-color: var(--hi); }
+.print-only { display: none; }
+@media print {
+  .print-only { display: block; }
+  .saves > .noprint { display: none; }
+}

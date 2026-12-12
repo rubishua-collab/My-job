@@ -1,11 +1,11 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { resolveManualDebt, type ExpenseLine, type LoserLine, type PartnerLine, type WinnerLine } from '@/lib/calc';
-import type { Ledger } from './App';
+import type { Actions, Ledger } from './App';
 import { uid } from './App';
 import { ConfirmButton, Money, NumField, TextField } from './Fields';
 
-export function Entry({ L }: { L: Ledger }) {
+export function Entry({ L, actions, busy }: { L: Ledger; actions: Actions; busy: boolean }) {
   const { account: a, result: r, settings: S, data, update, chain } = L;
   const backer = S.backerName.trim();
 
@@ -349,6 +349,16 @@ export function Entry({ L }: { L: Ledger }) {
           <option key={s.name} value={s.name} />
         ))}
       </datalist>
+
+      <section className="card closeweek">
+        <h2>סגירת שבוע</h2>
+        <p className="hint">
+          החשבון נשמר בהיסטוריה, החובות מתעדכנים והעמלה החודשית נצברת. נפתח חשבון של {a.agent.trim() || 'הסוכן'} לשבוע הבא עם החובות החדשים.
+        </p>
+        <ConfirmButton className="secondary big" confirmText="לחץ שוב לסגירת השבוע" onConfirm={() => void actions.closeWeek()}>
+          {busy ? 'רגע…' : 'ניקוי ואיפוס לשבוע הבא'}
+        </ConfirmButton>
+      </section>
 
       <div className="netbar" aria-live="polite">
         <span>תוצאה נטו</span>

@@ -83,7 +83,7 @@ export function TextField(props: {
 }
 
 /** כפתור שדורש לחיצה שנייה לאישור. */
-export function ConfirmButton(props: { onConfirm: () => void; children: React.ReactNode; confirmText?: string; className?: string }) {
+export function ConfirmButton(props: { onConfirm: () => void; children: React.ReactNode; confirmText?: string; className?: string; disabled?: boolean }) {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     if (!armed) return;
@@ -94,6 +94,7 @@ export function ConfirmButton(props: { onConfirm: () => void; children: React.Re
     <button
       type="button"
       className={(props.className ?? '') + (armed ? ' armed' : '')}
+      disabled={props.disabled}
       onClick={() => {
         if (armed) {
           setArmed(false);

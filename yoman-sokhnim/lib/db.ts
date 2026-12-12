@@ -51,6 +51,7 @@ interface AccountRow {
   closes_month: boolean;
   data: { losers?: LoserLine[]; winners?: WinnerLine[]; expenses?: ExpenseLine[]; partners?: PartnerLine[] };
   created_at: string;
+  closed_at?: string | null;
 }
 
 const num = (v: unknown): number | null => (v === null || v === undefined || v === '' ? null : Number(v));
@@ -80,6 +81,7 @@ export function rowToAccount(r: AccountRow): AccountInput {
     winners: r.data?.winners ?? [],
     expenses: r.data?.expenses ?? [],
     partners: r.data?.partners ?? [],
+    closedAt: r.closed_at ?? null,
   };
 }
 
@@ -93,6 +95,7 @@ export function accountToRow(a: AccountInput, sheetId: string) {
     closes_month: a.closesMonth,
     data: { losers: a.losers, winners: a.winners, expenses: a.expenses, partners: a.partners },
     created_at: a.createdAt,
+    closed_at: a.closedAt ?? null,
     updated_at: new Date().toISOString(),
   };
 }
@@ -123,7 +126,7 @@ export async function updateSheet(id: string, patch: { name?: string; settings?:
 
 export async function loadSheetData(sheetId: string): Promise<SheetData> {
   const [acc, ag, pl, sa] = await Promise.all([
-    sb().from('accounts').select('id,sheet_id,agent,date,status,closes_month,data,created_at').eq('sheet_id', sheetId).order('date').order('created_at'),
+    sb().from('accounts').select('id,sheet_id,agent,date,status,closes_month,data,created_at,closed_at').eq('sheet_id', sheetId).order('date').order('created_at'),
     sb().from('agents').select('name,last_partners').eq('sheet_id', sheetId).order('name'),
     sb().from('players').select('name,real_name,discount_pct,commission_pct,sub_agent').eq('sheet_id', sheetId).order('name'),
     sb().from('sub_agents').select('name,pct').eq('sheet_id', sheetId).order('name'),
@@ -196,4 +199,50 @@ export async function upsertSubAgent(sheetId: string, s: SubAgent) {
 
 export async function deleteSubAgent(sheetId: string, name: string) {
   check(await sb().from('sub_agents').delete().eq('sheet_id', sheetId).eq('name', name));
+}
+
+// ───────── מחיקה ויומן ביטולים ─────────
+
+export async function deleteAccount(id: string) {
+  check(await sb().from('accounts').delete().eq('id', id));
+}
+
+export async function setAccountClosedAt(id: string, closedAt: string | null) {
+  check(await sb().from('accounts').update({ closed_at: closedAt }).eq('id', id));
+}
+
+/** מה היה לפני פעולה – כדי שאפשר יהיה לבטל אותה. before=null: החשבון לא היה קיים. */
+export interface UndoBefore {
+  accounts: { id: string; before: AccountInput | null }[];
+  /** החשבון שהיה פתוח בהזנה לפני הפעולה (לפתוח אותו שוב בביטול). */
+  reopenId?: string | null;
+  /** חשבון חדש שנפתח אחרי הפעולה – נמחק בביטול אם עדיין ריק. */
+  createdId?: string | null;
+}
+
+export interface UndoEntry {
+  id: string;
+  action: string;
+  label: string;
+  before: UndoBefore;
+  createdAt: string;
+}
+
+export async function pushUndo(sheetId: string, action: string, label: string, before: UndoBefore): Promise<UndoEntry> {
+  const r = check(
+    await sb().from('undo_log').insert({ sheet_id: sheetId, action, label, before }).select('id,action,label,before,created_at').single(),
+  ) as { id: string; action: string; label: string; before: UndoBefore; created_at: string };
+  return { id: r.id, action: r.action, label: r.label, before: r.before, createdAt: r.created_at };
+}
+
+export async function lastUndo(sheetId: string): Promise<UndoEntry | null> {
+  const data = check(
+    await sb().from('undo_log').select('id,action,label,before,created_at').eq('sheet_id', sheetId).order('created_at', { ascending: false }).limit(1),
+  ) as { id: string; action: string; label: string; before: UndoBefore; created_at: string }[];
+  const r = data?.[0];
+  return r ? { id: r.id, action: r.action, label: r.label, before: r.before, createdAt: r.created_at } : null;
+}
+
+export async function dropUndo(id: string) {
+  check(await sb().from('undo_log').delete().eq('id', id));
 }

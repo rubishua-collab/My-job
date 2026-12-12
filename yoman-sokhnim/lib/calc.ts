@@ -113,6 +113,8 @@ export interface AccountInput {
   status: AccountStatus;
   /** "סגור חודש בחשבון הזה" – העמלה החודשית של סוכני המשנה של הסוכן יורדת כאן. */
   closesMonth: boolean;
+  /** מתי השבוע נסגר ("ניקוי ואיפוס לשבוע הבא"). מידע בלבד – לא משנה חישוב. */
+  closedAt?: string | null;
   losers: LoserLine[];
   winners: WinnerLine[];
   expenses: ExpenseLine[];
@@ -399,7 +401,9 @@ export interface SheetInput {
 export function calcSheet(input: SheetInput): SheetResult {
   const { settings } = input;
   const subPct = new Map(input.subAgents.map((s) => [s.name, s.pct]));
-  const sorted = [...input.accounts].sort(compareAccounts);
+  // כל חשבון נספר פעם אחת לפי המזהה שלו (הגרסה האחרונה ברשימה גוברת)
+  const unique = [...new Map(input.accounts.map((a) => [a.id, a])).values()];
+  const sorted = unique.sort(compareAccounts);
   const debts: Record<string, number> = {};
   const monthCum = new Map<string, Record<string, number>>(); // לפי סוכן
   const results: AccountResult[] = [];
