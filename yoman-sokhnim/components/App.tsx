@@ -32,6 +32,7 @@ import { NO_ACCESS_MSG, loadAccess, logSecurity, type Access } from '@/lib/acces
 import { Entry } from './Entry';
 import { Report } from './Report';
 import { Settings } from './Settings';
+import { Users } from './Users';
 import { Saves } from './Saves';
 import { Backups } from './Backups';
 import { FromImage } from './FromImage';
@@ -135,7 +136,7 @@ function Gate() {
       <main className="login">
         <h1>יומן סוכנים</h1>
         <div className="card">
-          <p className="msg">{NO_ACCESS_MSG}</p>
+          <p className="msg">{access.sessionOk ? NO_ACCESS_MSG : 'החיבור הזה לא אומת בקוד מהמייל. יש לצאת ולהיכנס מחדש.'}</p>
           <button className="ghost" onClick={() => void logout()}>
             יציאה
           </button>
@@ -268,7 +269,7 @@ function Main({ access, onLogout }: { access: Access; onLogout: () => void }) {
 
 type ManageCallbacks = Pick<ManageProps, 'onRenamed' | 'onContentReplaced' | 'onRestoredNew' | 'onSheetDeleted' | 'onAllDeleted'>;
 
-type Tab = 'entry' | 'image' | 'report' | 'saves' | 'backups' | 'settings';
+type Tab = 'entry' | 'image' | 'report' | 'saves' | 'backups' | 'settings' | 'users';
 
 export interface Actions {
   /** פותח חשבון שמור לעריכה. מה שהיה בהזנה נשמר בצד וחוזר אחרי השמירה. */
@@ -697,6 +698,7 @@ function SheetView(props: {
               ['saves', 'שמירות'],
               ['backups', 'גיבויים'],
               ['settings', 'הגדרות'],
+              ...(props.access.isOwner ? [['users', 'משתמשים']] : []),
             ] as [Tab, string][]
           ).map(([k, t]) => (
             <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
@@ -746,6 +748,13 @@ function SheetView(props: {
         {tab === 'saves' && <Saves L={ledger} actions={actions} currentId={account.id} />}
         {tab === 'backups' && <Backups L={ledger} />}
         {tab === 'settings' && <Settings L={ledger} />}
+        {tab === 'users' && props.access.isOwner && (
+          <Users
+            sheets={props.sheets}
+            agentNames={data.agents.map((a) => a.name)}
+            partnerNames={[...new Set(data.agents.flatMap((a) => a.lastPartners.map((p) => p.name)).filter(Boolean))]}
+          />
+        )}
       </main>
       {showManage && (
         <Manage

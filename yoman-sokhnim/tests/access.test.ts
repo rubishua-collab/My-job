@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PERMS, can, type Access } from '../lib/access';
 
-const base: Access = { isOwner: false, active: true, status: 'active', role: 'agent', fullName: 'x', sheets: {} };
+const base: Access = { isOwner: false, ownerAccount: false, sessionOk: true, active: true, status: 'active', role: 'agent', fullName: 'x', sheets: {} };
 
 describe('הרשאות', () => {
   it('יש בדיוק 18 הרשאות, בלי כפילויות', () => {

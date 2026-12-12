@@ -211,3 +211,29 @@ button.chip { min-height: 32px; padding: 2px 10px; font-size: 13px; border-radiu
 button.dangerbtn { background: var(--neg); color: #fff; border-color: var(--neg); width: 100%; }
 .upload.small { min-height: 44px; }
 .newpartner { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 6px 8px; align-items: end; border-top: 1px dashed var(--line); padding-top: 6px; margin-top: 6px; }
+
+/* ───── שדרוג: כניסה עם קוד, הזמנות, משתמשים והרשאות ───── */
+.codeinput { font-size: 28px; letter-spacing: 10px; text-align: center; font-variant-numeric: tabular-nums; }
+.login .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.users h2 { margin: 6px 0; }
+.users h3 { margin: 18px 0 6px; }
+.users .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.users .grow { flex: 1; }
+.inviteform .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+@media (max-width: 520px) { .inviteform .grid2 { grid-template-columns: 1fr; } }
+.chk { display: flex; align-items: center; gap: 6px; margin: 10px 0; flex-wrap: wrap; }
+.sheetperms { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 10px; }
+.sheetperm { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.perms { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-top: 8px; }
+.perms label { display: flex; align-items: center; gap: 6px; font-size: 14px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); cursor: pointer; }
+.perms label.on { border-color: var(--pos); background: color-mix(in srgb, var(--pos) 10%, transparent); }
+.perms .permall { grid-column: 1 / -1; font-weight: 700; }
+.sentpanel .linkbox { width: 100%; font-size: 13px; margin: 6px 0; }
+.sentpanel .btnrow, .inviteform .btnrow, .usercard .btnrow { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tbl th, .tbl td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.tbl th { color: var(--mut); font-weight: 500; white-space: nowrap; }
+.tbl td.acts { white-space: nowrap; }
+.tbl td.acts button { margin: 2px; }
+.mut.sm, p.sm { font-size: 13px; }

@@ -31,6 +31,10 @@ export type Perm = (typeof PERMS)[number][0];
 
 export interface Access {
   isOwner: boolean;
+  /** החשבון הוא של המנהל הראשי (גם אם החיבור עוד לא אומת) */
+  ownerAccount: boolean;
+  /** החיבור אומת בקוד מהמייל (או שאינו נדרש) */
+  sessionOk: boolean;
   active: boolean;
   status: string | null;
   role: string | null;
@@ -44,6 +48,8 @@ export async function loadAccess(): Promise<Access> {
   const d = (data ?? {}) as Record<string, unknown>;
   return {
     isOwner: d.is_owner === true,
+    ownerAccount: d.owner_account === true,
+    sessionOk: d.session_ok === true,
     active: d.active === true,
     status: (d.status as string) ?? null,
     role: (d.role as string) ?? null,
