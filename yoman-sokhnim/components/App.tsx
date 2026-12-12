@@ -29,10 +29,12 @@ import { formatDate } from '@/lib/report';
 import { Saver, isEmptyAccount, type SaveState } from '@/lib/saver';
 import { Login } from './Login';
 import { NO_ACCESS_MSG, loadAccess, logSecurity, type Access } from '@/lib/access';
+import { getPage, setPage, startPresence } from '@/lib/presence';
 import { Entry } from './Entry';
 import { Report } from './Report';
 import { Settings } from './Settings';
 import { Users } from './Users';
+import { Notifications, useUnread } from './Notifications';
 import { Saves } from './Saves';
 import { Backups } from './Backups';
 import { FromImage } from './FromImage';
@@ -146,7 +148,20 @@ function Gate() {
   return <Main access={access} onLogout={() => void logout()} />;
 }
 
+/** דיווח פעילות וניתוק אחרי חוסר פעילות – פעיל כל עוד משתמש מחובר */
+function usePresence(access: Access) {
+  useEffect(() => {
+    return startPresence({
+      idleMinutes: access.idleMinutes,
+      enforceIdle: access.otpEnforced,
+      getPage,
+      onEnded: () => void sb().auth.signOut(),
+    });
+  }, [access.idleMinutes, access.otpEnforced]);
+}
+
 function Main({ access, onLogout }: { access: Access; onLogout: () => void }) {
+  usePresence(access);
   const [sheets, setSheets] = useState<Sheet[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -298,10 +313,16 @@ function SheetView(props: {
 }) {
   const { sheet } = props;
   const [showManage, setShowManage] = useState(false);
+  const [showNotes, setShowNotes] = useState(false);
+  const [unread, refreshUnread] = useUnread(props.access.isOwner);
   const [settings, setSettingsState] = useState<SheetSettings>(sheet.settings);
   const [data, setData] = useState<SheetData | null>(null);
   const [account, setAccount] = useState<AccountInput | null>(null);
   const [tab, setTab] = useState<Tab>('entry');
+  useEffect(() => {
+    const names: Record<Tab, string> = { entry: 'הזנה', image: 'מתמונה', report: 'דוח', saves: 'שמירות', backups: 'גיבויים', settings: 'הגדרות', users: 'משתמשים' };
+    setPage(`${sheet.name} · ${names[tab]}`);
+  }, [tab, sheet.name]);
   const [, force] = useState(0);
   const [notice, setNotice] = useState<{ text: string; kind: 'ok' | 'err' | 'warn'; retry?: () => void } | null>(
     props.initialNotice ? { text: props.initialNotice, kind: 'ok' } : null,
@@ -587,6 +608,15 @@ function SheetView(props: {
   const ledger: Ledger = { sheet: { ...sheet, settings }, settings, data, account, result, sheetResult, chain, update, setSettings, reloadData: async () => void (await reloadData()) };
   const actions: Actions = { openForEdit, deleteAccount: deleteAccountAction, closeWeek: () => closeWeek() };
 
+  // תקלה בשמירה → התראה למנהל (פעם אחת לכל תקלה)
+  const reportedErr = useRef(false);
+  useEffect(() => {
+    if (saver.state === 'error' && !reportedErr.current) {
+      reportedErr.current = true;
+      void logSecurity('client.save_failed', sheet.id);
+    } else if (saver.state !== 'error') reportedErr.current = false;
+  });
+
   const saveLabel =
     saver.state === 'saving' ? 'שומר…' : saver.state === 'pending' ? 'יש שינויים – נשמר אוטומטית' : saver.state === 'error' ? 'השמירה נכשלה' : 'הכול שמור';
 
@@ -623,6 +653,9 @@ function SheetView(props: {
               </button>
               <button className="ghost sm" onClick={() => setShowManage(true)}>
                 ניהול
+              </button>
+              <button className="ghost sm bell" onClick={() => setShowNotes(true)} aria-label={`התראות${unread ? ` (${unread} חדשות)` : ''}`}>
+                🔔{unread > 0 && <span className="badge">{unread}</span>}
               </button>
             </>
           )}
@@ -750,12 +783,23 @@ function SheetView(props: {
         {tab === 'settings' && <Settings L={ledger} />}
         {tab === 'users' && props.access.isOwner && (
           <Users
+            idleMinutes={props.access.idleMinutes}
             sheets={props.sheets}
             agentNames={data.agents.map((a) => a.name)}
             partnerNames={[...new Set(data.agents.flatMap((a) => a.lastPartners.map((p) => p.name)).filter(Boolean))]}
           />
         )}
       </main>
+      {showNotes && (
+        <Notifications
+          notifyOff={props.access.notifyOff}
+          onClose={() => {
+            setShowNotes(false);
+            refreshUnread();
+          }}
+          onChanged={refreshUnread}
+        />
+      )}
       {showManage && (
         <Manage
           L={ledger}

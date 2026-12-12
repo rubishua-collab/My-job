@@ -42,6 +42,10 @@ export async function POST(req: Request) {
     const uid = await checkPassword(p.email, password);
     if (!uid) {
       await securityLog(svc, 'login.failed', p.user_id, null, { reason: 'password', ip });
+      // 3 ניסיונות כושלים ברבע שעה → התראה למנהל (פעם אחת)
+      const since = new Date(Date.now() - 15 * 60_000).toISOString();
+      const { count } = await svc.from('security_log').select('id', { count: 'exact', head: true }).eq('actor', p.user_id).eq('action', 'login.failed').gte('at', since);
+      if (count === 3) await securityLog(svc, 'login.failed_repeated', p.user_id, null, { ip });
       return fail(401, BAD);
     }
     // מניעת נעילה: כל עוד המנהל הראשי לא נכנס אף פעם עם קוד, אם המייל לא מוגדר או נכשל – נכנס בסיסמה בלבד

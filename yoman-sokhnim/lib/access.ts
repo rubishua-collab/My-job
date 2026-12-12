@@ -40,6 +40,11 @@ export interface Access {
   role: string | null;
   fullName: string | null;
   sheets: Record<string, Partial<Record<Perm, boolean>>>;
+  /** אחרי כמה דקות בלי פעילות מתנתקים */
+  idleMinutes: number;
+  /** האם החיבור מחויב בקוד (ולכן גם בניתוק אחרי חוסר פעילות) */
+  otpEnforced: boolean;
+  notifyOff: string[];
 }
 
 export async function loadAccess(): Promise<Access> {
@@ -55,6 +60,9 @@ export async function loadAccess(): Promise<Access> {
     role: (d.role as string) ?? null,
     fullName: (d.full_name as string) ?? null,
     sheets: (d.sheets as Access['sheets']) ?? {},
+    idleMinutes: Number(d.idle_minutes) || 60,
+    otpEnforced: d.owner_account === true ? d.owner_otp_enforced === true : true,
+    notifyOff: Array.isArray(d.notify_off) ? (d.notify_off as string[]) : [],
   };
 }
 
@@ -66,7 +74,7 @@ export function can(a: Access | null | undefined, sheetId: string, perm: Perm): 
 }
 
 /** רישום ביומן האבטחה. לא שומר סיסמאות או קודים. שגיאה כאן לא עוצרת את האתר. */
-export async function logSecurity(action: 'login' | 'logout' | 'access_denied', target?: string): Promise<void> {
+export async function logSecurity(action: 'login' | 'logout' | 'access_denied' | 'client.save_failed' | 'client.idle_logout', target?: string): Promise<void> {
   try {
     await sb().rpc('log_security', { p_action: action, p_target: target ?? null, p_details: { ua: navigator.userAgent.slice(0, 200) } });
   } catch {

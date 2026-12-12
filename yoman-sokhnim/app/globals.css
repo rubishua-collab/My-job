@@ -237,3 +237,19 @@ button.dangerbtn { background: var(--neg); color: #fff; border-color: var(--neg)
 .tbl td.acts { white-space: nowrap; }
 .tbl td.acts button { margin: 2px; }
 .mut.sm, p.sm { font-size: 13px; }
+/* ───── שלב 3: משתמשים מחוברים והתראות ───── */
+.online { margin-bottom: 12px; }
+.onlinecount { font-weight: 700; }
+.idlesetting { margin: 8px 0 14px; align-items: flex-end; }
+.bell { position: relative; }
+.bell .badge { position: absolute; top: -6px; inset-inline-start: -6px; background: var(--neg); color: #fff; border-radius: 999px; font-size: 11px; min-width: 18px; height: 18px; line-height: 18px; text-align: center; padding: 0 4px; }
+.modal > .card.notes { width: min(640px, 100%); }
+.notes .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.notes .grow { flex: 1; }
+.notes .filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; align-items: center; font-size: 14px; }
+.notes .btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
+.notelist { list-style: none; padding: 0; margin: 8px 0 0; }
+.notelist li { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.notelist li.unread { font-weight: 500; }
+.notelist li.unread::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--focus); margin-top: 8px; flex: none; }
+.notelist li.read { color: var(--mut); }

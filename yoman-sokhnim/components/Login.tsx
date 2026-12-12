@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, adoptSession } from '@/lib/api';
 import { sb } from '@/lib/supabase';
 import { CodeInput } from './CodeInput';
+import { LOGOUT_NOTICE } from '@/lib/presence';
 
 type Step = 'cred' | 'code' | 'reset1' | 'reset2' | 'resetDone';
 
@@ -17,6 +18,15 @@ export function Login() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; ok?: boolean } | null>(null);
   const [cooldown, setCooldown] = useState(0);
+
+  // הודעה אחרי ניתוק אוטומטי (חוסר פעילות / חסימה)
+  useEffect(() => {
+    const n = sessionStorage.getItem(LOGOUT_NOTICE);
+    if (n) {
+      sessionStorage.removeItem(LOGOUT_NOTICE);
+      setMsg({ text: n });
+    }
+  }, []);
 
   useEffect(() => {
     if (cooldown <= 0) return;

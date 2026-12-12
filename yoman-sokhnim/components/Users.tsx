@@ -1,5 +1,6 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Online } from './Online';
 import { sb } from '@/lib/supabase';
 import { api } from '@/lib/api';
 import { PERMS, type Perm } from '@/lib/access';
@@ -339,8 +340,16 @@ function InviteForm({
   );
 }
 
-function UserCard({ p, sheets, isOwnerRow, onChanged }: { p: ProfileRow; sheets: Sheet[]; isOwnerRow: boolean; onChanged: (msg: string) => void }) {
+function UserCard({ p, sheets, isOwnerRow, onChanged, focus }: { p: ProfileRow; sheets: Sheet[]; isOwnerRow: boolean; onChanged: (msg: string) => void; focus: boolean }) {
   const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focus && !isOwnerRow) {
+      ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (!open) void openPerms();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
   const [perms, setPerms] = useState<SheetPerms | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -390,7 +399,7 @@ function UserCard({ p, sheets, isOwnerRow, onChanged }: { p: ProfileRow; sheets:
     }, `ההרשאות של ${p.full_name} נשמרו ונכנסו לתוקף מיד.`);
 
   return (
-    <div className="card usercard">
+    <div className="card usercard" ref={ref}>
       <div className="row">
         <div className="grow">
           <b>{p.full_name || p.email}</b> {p.username && <span className="mut" dir="ltr">@{p.username}</span>}
@@ -455,7 +464,36 @@ function UserCard({ p, sheets, isOwnerRow, onChanged }: { p: ProfileRow; sheets:
   );
 }
 
-export function Users({ sheets, agentNames, partnerNames }: { sheets: Sheet[]; agentNames: string[]; partnerNames: string[] }) {
+function IdleSetting({ initial }: { initial: number }) {
+  const [v, setV] = useState(initial);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  return (
+    <div className="row idlesetting">
+      <label className="fld grow">
+        <span>ניתוק אוטומטי אחרי חוסר פעילות</span>
+        <select
+          value={v}
+          onChange={async (e) => {
+            const m = Number(e.target.value);
+            const { error } = await sb().rpc('set_idle_minutes', { p_minutes: m });
+            if (error) return setMsg({ text: error.message, ok: false });
+            setV(m);
+            setMsg({ text: 'נשמר. ייכנס לתוקף בכניסה הבאה של כל משתמש.', ok: true });
+          }}
+        >
+          {[15, 30, 60, 120, 240, 480, 720].map((m) => (
+            <option key={m} value={m}>
+              {m < 60 ? `${m} דקות` : m === 60 ? 'שעה' : `${m / 60} שעות`}
+            </option>
+          ))}
+        </select>
+      </label>
+      {msg && <span className={msg.ok ? 'okmsg' : 'msg'}>{msg.text}</span>}
+    </div>
+  );
+}
+
+export function Users({ sheets, agentNames, partnerNames, idleMinutes }: { sheets: Sheet[]; agentNames: string[]; partnerNames: string[]; idleMinutes: number }) {
   const [invites, setInvites] = useState<InviteRow[] | null>(null);
   const [profiles, setProfiles] = useState<ProfileRow[]>([]);
   const [mailOn, setMailOn] = useState(false);
@@ -463,6 +501,7 @@ export function Users({ sheets, agentNames, partnerNames }: { sheets: Sheet[]; a
   const [sent, setSent] = useState<Sent | null>(null);
   const [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [focusUser, setFocusUser] = useState<{ id: string; n: number } | null>(null);
 
   const load = useCallback(async () => {
     const [inv, prof] = await Promise.all([
@@ -523,6 +562,8 @@ export function Users({ sheets, agentNames, partnerNames }: { sheets: Sheet[]; a
           </button>
         )}
       </div>
+      <Online onEditPerms={(id) => setFocusUser((f) => ({ id, n: (f?.n ?? 0) + 1 }))} onChanged={(text) => { setNotice({ text, ok: true }); void load(); }} />
+      <IdleSetting initial={idleMinutes} />
       {!mailOn && (
         <p className="notice warn">
           שירות המייל עוד לא הוגדר בשרת: אפשר ליצור הזמנות ולשלוח בוואטסאפ, אבל המוזמן יוכל להפעיל את החשבון רק אחרי שהמייל יוגדר (קוד האימות נשלח
@@ -638,6 +679,7 @@ export function Users({ sheets, agentNames, partnerNames }: { sheets: Sheet[]; a
           p={p}
           sheets={sheets}
           isOwnerRow={p.role === 'owner'}
+          focus={focusUser?.id === p.user_id}
           onChanged={(text) => {
             setNotice({ text, ok: true });
             void load();
