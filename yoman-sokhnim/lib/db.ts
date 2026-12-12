@@ -2,6 +2,7 @@
  * גישה למסד הנתונים (Supabase). כאן רק קריאה וכתיבה – בלי חישובים.
  */
 import { sb } from './supabase';
+import type { SheetFile } from './sheetFile';
 import {
   DEFAULT_SETTINGS,
   type AccountInput,
@@ -295,4 +296,90 @@ export async function recordPull(sheetId: string, from: string, to: string) {
   } else {
     check(await sb().from('backup_pulls').insert({ sheet_id: sheetId, from_date: from, to_date: to }));
   }
+}
+
+// ───────── ניהול דפים: איפוס, מחיקה, שחזור ─────────
+// כל פעולה בודקת בסוף שהיא באמת הושלמה, ורק אז מחזירה הצלחה.
+
+async function countRows(table: string, sheetId: string): Promise<number> {
+  const res = await sb().from(table).select('id', { count: 'exact', head: true }).eq('sheet_id', sheetId);
+  if (res.error) throw new Error(res.error.message);
+  return res.count ?? 0;
+}
+
+/** ניקוי גיבויים: היסטוריית המשיכות והגדרות "חייב ל" ופיצול החוב. החשבונות והחובות לא משתנים. */
+export async function clearBackups(sheetId: string) {
+  check(await sb().from('backup_pulls').delete().eq('sheet_id', sheetId));
+  check(await sb().from('debt_splits').delete().eq('sheet_id', sheetId));
+  if ((await countRows('backup_pulls', sheetId)) + (await countRows('debt_splits', sheetId)) > 0) throw new Error('הניקוי לא הושלם');
+}
+
+/** איפוס דף: מוחק את כל החשבונות, המשיכות ויומן הביטולים. נשארים: הגדרות, סוכנים ושותפים, שחקנים, סוכני משנה, "חייב ל" ופיצולים. */
+export async function resetSheet(sheetId: string) {
+  check(await sb().from('accounts').delete().eq('sheet_id', sheetId));
+  check(await sb().from('backup_pulls').delete().eq('sheet_id', sheetId));
+  check(await sb().from('undo_log').delete().eq('sheet_id', sheetId));
+  if ((await countRows('accounts', sheetId)) > 0) throw new Error('האיפוס לא הושלם – חלק מהחשבונות עדיין קיימים');
+}
+
+/** מחיקת דף עם כל מה שבו (המסד מוחק את כל השורות של הדף יחד איתו). */
+export async function deleteSheet(sheetId: string) {
+  check(await sb().from('sheets').delete().eq('id', sheetId));
+  const left = check(await sb().from('sheets').select('id').eq('id', sheetId)) as { id: string }[];
+  if (left.length) throw new Error('הדף לא נמחק');
+}
+
+export async function deleteAllSheets() {
+  const all = check(await sb().from('sheets').select('id')) as { id: string }[];
+  if (all.length) check(await sb().from('sheets').delete().in('id', all.map((s) => s.id)));
+  const left = check(await sb().from('sheets').select('id')) as { id: string }[];
+  if (left.length) throw new Error(`נשארו ${left.length} דפים שלא נמחקו`);
+}
+
+/** כותב את תוכן קובץ הגיבוי לתוך דף (ריק או אחרי איפוס). החשבונות כבר עם מזהים חדשים. */
+async function writeSheetContent(sheetId: string, f: SheetFile, accounts: AccountInput[]) {
+  const now = new Date().toISOString();
+  const chunk = <T,>(xs: T[], n = 200) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+  for (const part of chunk(accounts.map((a) => accountToRow(a, sheetId)))) check(await sb().from('accounts').insert(part));
+  if (f.agents.length)
+    check(await sb().from('agents').upsert(f.agents.map((a) => ({ sheet_id: sheetId, name: a.name, last_partners: a.lastPartners, updated_at: now })), { onConflict: 'sheet_id,name' }));
+  if (f.players.length)
+    check(
+      await sb()
+        .from('players')
+        .upsert(
+          f.players.map((p) => ({ sheet_id: sheetId, name: p.name, real_name: p.realName, discount_pct: p.discountPct, commission_pct: p.commissionPct, sub_agent: p.subAgent, updated_at: now })),
+          { onConflict: 'sheet_id,name' },
+        ),
+    );
+  if (f.subAgents.length) check(await sb().from('sub_agents').upsert(f.subAgents.map((s) => ({ sheet_id: sheetId, name: s.name, pct: s.pct })), { onConflict: 'sheet_id,name' }));
+  if (f.debtSplits.length)
+    check(
+      await sb()
+        .from('debt_splits')
+        .upsert(f.debtSplits.map((d) => ({ sheet_id: sheetId, partner: d.partner, owes_to: d.owesTo, lines: d.lines, updated_at: now })), { onConflict: 'sheet_id,partner' }),
+    );
+  if (f.pulls.length) check(await sb().from('backup_pulls').insert(f.pulls.map((p) => ({ sheet_id: sheetId, from_date: p.from, to_date: p.to }))));
+  const got = await countRows('accounts', sheetId);
+  if (got !== accounts.length) throw new Error(`נכתבו ${got} חשבונות מתוך ${accounts.length}`);
+}
+
+/** שחזור כדף חדש. אם משהו נכשל באמצע – הדף החדש נמחק, כדי שלא יישאר דף חלקי. */
+export async function restoreAsNewSheet(f: SheetFile, accounts: AccountInput[], name: string): Promise<Sheet> {
+  const sheet = await createSheet(name, f.sheet.startDate ?? accounts[0]?.date ?? new Date().toISOString().slice(0, 10), f.sheet.settings);
+  try {
+    await writeSheetContent(sheet.id, f, accounts);
+  } catch (e) {
+    await sb().from('sheets').delete().eq('id', sheet.id);
+    throw e;
+  }
+  return sheet;
+}
+
+/** שחזור לתוך הדף הנוכחי: מחליף את כל התוכן שלו בתוכן הקובץ (השם נשאר). */
+export async function restoreIntoSheet(sheetId: string, f: SheetFile, accounts: AccountInput[]) {
+  for (const t of ['accounts', 'agents', 'players', 'sub_agents', 'debt_splits', 'backup_pulls', 'undo_log'])
+    check(await sb().from(t).delete().eq('sheet_id', sheetId));
+  check(await sb().from('sheets').update({ settings: mergeSettings(f.sheet.settings), start_date: f.sheet.startDate, updated_at: new Date().toISOString() }).eq('id', sheetId));
+  await writeSheetContent(sheetId, f, accounts);
 }

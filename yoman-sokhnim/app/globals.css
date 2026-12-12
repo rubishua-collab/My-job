@@ -199,3 +199,15 @@ button.chip { min-height: 32px; padding: 2px 10px; font-size: 13px; border-radiu
 .readrow { border-top: 1px solid var(--line); padding: 10px 0; }
 .readrow.off { opacity: .5; }
 .readrow.unsure { background: light-dark(#fff6e5, #2a2210); margin-inline: -14px; padding-inline: 14px; }
+
+/* שלב 6: דפים וניהול */
+.manage { width: min(560px, 100%); }
+.modal > .card.manage { width: min(560px, 100%); }
+.msec { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 6px; }
+.msec h3 { margin: 0 0 6px; }
+.msec .row input { flex: 1; min-width: 0; }
+.msec > input { width: 100%; margin: 6px 0; }
+.msec.danger { border-top: 2px solid var(--neg); }
+button.dangerbtn { background: var(--neg); color: #fff; border-color: var(--neg); width: 100%; }
+.upload.small { min-height: 44px; }
+.newpartner { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 6px 8px; align-items: end; border-top: 1px dashed var(--line); padding-top: 6px; margin-top: 6px; }

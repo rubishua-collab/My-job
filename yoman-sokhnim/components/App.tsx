@@ -12,7 +12,6 @@ import {
   type SheetSettings,
 } from '@/lib/calc';
 import {
-  createSheet,
   deleteAccount as deleteAccountDb,
   dropUndo,
   lastUndo,
@@ -35,6 +34,8 @@ import { Settings } from './Settings';
 import { Saves } from './Saves';
 import { Backups } from './Backups';
 import { FromImage } from './FromImage';
+import { Manage, type ManageProps } from './Manage';
+import { NewSheetForm } from './NewSheet';
 import { ConfirmButton, Money } from './Fields';
 
 export function todayLocal(): string {
@@ -98,6 +99,9 @@ function Main() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
+  /** אחרי איפוס/שחזור – טוענים את הדף מחדש מאפס, עם הודעה */
+  const [reload, setReload] = useState<{ n: number; notice: string | null }>({ n: 0, notice: null });
+  const [topNotice, setTopNotice] = useState<string | null>(null);
 
   useEffect(() => {
     listSheets()
@@ -119,9 +123,51 @@ function Main() {
     setShowNew(false);
   };
 
+  const forgetLocal = (id: string) => {
+    localStorage.removeItem(LS(id));
+    localStorage.removeItem(LS_STASH(id));
+  };
+  const switchTo = (id: string | null) => {
+    setActiveId(id);
+    if (id) localStorage.setItem(LS_SHEET, id);
+    else localStorage.removeItem(LS_SHEET);
+  };
+  const manage: ManageCallbacks = {
+    onRenamed: (s) => setSheets(sheets.map((x) => (x.id === s.id ? s : x))),
+    onRestoredNew: (s) => {
+      setSheets([...sheets, s]);
+      setReload((r) => ({ n: r.n + 1, notice: `הקובץ שוחזר כדף חדש: "${s.name}".` }));
+      switchTo(s.id);
+    },
+    onContentReplaced: (text) => {
+      if (activeId) forgetLocal(activeId);
+      setReload((r) => ({ n: r.n + 1, notice: text }));
+    },
+    onSheetDeleted: (id) => {
+      const gone = sheets.find((x) => x.id === id);
+      forgetLocal(id);
+      const rest = sheets.filter((x) => x.id !== id);
+      setSheets(rest);
+      setReload((r) => ({ n: r.n + 1, notice: `הדף "${gone?.name ?? ''}" נמחק.` }));
+      setTopNotice(rest.length ? null : `הדף "${gone?.name ?? ''}" נמחק. אין יותר דפים.`);
+      switchTo(rest[0]?.id ?? null);
+    },
+    onAllDeleted: () => {
+      sheets.forEach((x) => forgetLocal(x.id));
+      setSheets([]);
+      setTopNotice('כל הדפים נמחקו.');
+      switchTo(null);
+    },
+  };
+
   if (sheets.length === 0 || !activeId) {
     return (
       <main className="wrap">
+        {topNotice && (
+          <div className="notice ok" role="status">
+            {topNotice}
+          </div>
+        )}
         <h1 className="title">ברוך הבא ליומן סוכנים</h1>
         <p className="mut">כדי להתחיל, פתח דף חשבון ראשון. דף הוא מחברת נפרדת, למשל &quot;שותפות דניאל&quot;.</p>
         <NewSheetForm onCreated={onCreated} />
@@ -132,9 +178,11 @@ function Main() {
   return (
     <>
       <SheetView
-        key={sheet.id}
+        key={`${sheet.id}-${reload.n}`}
         sheet={sheet}
         sheets={sheets}
+        manage={manage}
+        initialNotice={reload.notice}
         onSwitch={(id) => {
           setActiveId(id);
           localStorage.setItem(LS_SHEET, id);
@@ -157,47 +205,7 @@ function Main() {
   );
 }
 
-function NewSheetForm({ onCreated }: { onCreated: (s: Sheet) => void }) {
-  const [name, setName] = useState('');
-  const [date, setDate] = useState(todayLocal());
-  const [backer, setBacker] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  return (
-    <form
-      className="card stack"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (!name.trim()) return setMsg('צריך לתת שם לדף');
-        setBusy(true);
-        try {
-          onCreated(await createSheet(name.trim(), date, { backerName: backer.trim() }));
-        } catch (er) {
-          setMsg('לא נשמר: ' + (er as Error).message);
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <label className="fld">
-        <span>שם הדף</span>
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="שותפות דניאל" />
-      </label>
-      <label className="fld">
-        <span>תאריך התחלה</span>
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-      </label>
-      <label className="fld">
-        <span>שם המגבה</span>
-        <input value={backer} onChange={(e) => setBacker(e.target.value)} placeholder="דניאל" />
-      </label>
-      {msg && <p className="msg">{msg}</p>}
-      <button className="primary big" disabled={busy}>
-        {busy ? 'פותח…' : 'פתח דף'}
-      </button>
-    </form>
-  );
-}
+type ManageCallbacks = Pick<ManageProps, 'onRenamed' | 'onContentReplaced' | 'onRestoredNew' | 'onSheetDeleted' | 'onAllDeleted'>;
 
 type Tab = 'entry' | 'image' | 'report' | 'saves' | 'backups' | 'settings';
 
@@ -222,14 +230,19 @@ function SheetView(props: {
   onSwitch: (id: string) => void;
   onNewSheet: () => void;
   onSheetChange: (s: Sheet) => void;
+  manage: ManageCallbacks;
+  initialNotice: string | null;
 }) {
   const { sheet } = props;
+  const [showManage, setShowManage] = useState(false);
   const [settings, setSettingsState] = useState<SheetSettings>(sheet.settings);
   const [data, setData] = useState<SheetData | null>(null);
   const [account, setAccount] = useState<AccountInput | null>(null);
   const [tab, setTab] = useState<Tab>('entry');
   const [, force] = useState(0);
-  const [notice, setNotice] = useState<{ text: string; kind: 'ok' | 'err' | 'warn'; retry?: () => void } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; kind: 'ok' | 'err' | 'warn'; retry?: () => void } | null>(
+    props.initialNotice ? { text: props.initialNotice, kind: 'ok' } : null,
+  );
   const [busy, setBusy] = useState(false);
   const [showWeek, setShowWeek] = useState(false);
   const [undo, setUndo] = useState<UndoEntry | null>(null);
@@ -543,6 +556,9 @@ function SheetView(props: {
           <button className="ghost sm" onClick={props.onNewSheet}>
             + דף חדש
           </button>
+          <button className="ghost sm" onClick={() => setShowManage(true)}>
+            ניהול
+          </button>
         </div>
         <div className="row actions">
           <button className="primary" onClick={() => void saveNow()} disabled={busy}>
@@ -665,6 +681,19 @@ function SheetView(props: {
         {tab === 'backups' && <Backups L={ledger} />}
         {tab === 'settings' && <Settings L={ledger} />}
       </main>
+      {showManage && (
+        <Manage
+          L={ledger}
+          sheetsCount={props.sheets.length}
+          flush={() => saver.flush()}
+          onClose={() => setShowManage(false)}
+          {...props.manage}
+          onRenamed={(s) => {
+            props.manage.onRenamed(s);
+            props.onSheetChange(s);
+          }}
+        />
+      )}
     </div>
   );
 }
