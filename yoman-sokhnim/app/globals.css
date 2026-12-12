@@ -253,3 +253,25 @@ button.dangerbtn { background: var(--neg); color: #fff; border-color: var(--neg)
 .notelist li.unread { font-weight: 500; }
 .notelist li.unread::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--focus); margin-top: 8px; flex: none; }
 .notelist li.read { color: var(--mut); }
+/* ───── שלב 4: ארכיון ומחיקה לצמיתות ───── */
+.menuwrap { position: relative; display: inline-block; }
+.menu { position: absolute; top: calc(100% + 4px); inset-inline-start: 0; z-index: 40; background: var(--card, light-dark(#fff, #161b20)); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px #0003; min-width: 210px; padding: 4px; display: flex; flex-direction: column; }
+.menu button { background: none; border: 0; text-align: start; padding: 10px 12px; border-radius: 8px; font-size: 15px; min-height: 44px; color: var(--ink); }
+.menu button:hover, .menu button:focus-visible { background: light-dark(#f0f2f4, #222930); }
+.menu button.danger { color: var(--neg); }
+button.choice { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: start; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: none; min-height: 64px; color: var(--ink); }
+button.choice span { font-size: 13px; color: var(--mut); font-weight: 400; }
+button.choice.danger { border: 2px solid var(--neg); }
+button.choice.danger b { color: var(--neg); }
+.modal > .card.purge { width: min(560px, 100%); border: 3px solid var(--neg); }
+.purgewarn { background: var(--neg); color: #fff; padding: 12px; border-radius: 10px; font-weight: 700; margin: 0; line-height: 1.5; }
+.modal > .card.history { width: min(720px, 100%); }
+.history .savedhead.link { width: 100%; display: flex; gap: 8px; align-items: center; text-decoration: none; color: var(--ink); background: none; border: 0; padding: 4px 0; }
+.archive .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.archive .filters input:not([type=checkbox]), .archive .filters select { min-height: 40px; }
+.debtline { display: inline-block; margin-inline-end: 8px; }
+#printbox { display: none; }
+@media print {
+  body.printing > *:not(#printbox) { display: none !important; }
+  body.printing #printbox { display: block; }
+}

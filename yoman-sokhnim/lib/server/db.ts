@@ -57,7 +57,7 @@ export async function securityLog(svc: SupabaseClient, action: string, actor: st
 }
 
 /** בודק שהבקשה מגיעה מהמנהל הראשי בחיבור מאומת */
-export async function requireOwner(req: Request): Promise<{ userId: string; token: string } | Response> {
+export async function requireOwner(req: Request): Promise<{ userId: string; email: string; token: string } | Response> {
   const token = bearer(req);
   if (!token) return fail(401, 'צריך להתחבר מחדש.');
   const db = userDb(token);
@@ -68,7 +68,7 @@ export async function requireOwner(req: Request): Promise<{ userId: string; toke
     await db.rpc('log_security', { p_action: 'unauthorized_api', p_target: new URL(req.url).pathname, p_details: {} });
     return fail(403, 'הפעולה מותרת למנהל הראשי בלבד.');
   }
-  return { userId: u.user.id, token };
+  return { userId: u.user.id, email: u.user.email ?? '', token };
 }
 
 export function maskEmail(email: string): string {

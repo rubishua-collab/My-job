@@ -1,6 +1,6 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { clearBackups, deleteAllSheets, deleteSheet, loadSheetData, resetSheet, restoreAsNewSheet, restoreIntoSheet, updateSheet, type Sheet } from '@/lib/db';
+import { clearBackups, loadSheetData, resetSheet, restoreAsNewSheet, restoreIntoSheet, updateSheet, type Sheet } from '@/lib/db';
 import { formatDate } from '@/lib/report';
 import { buildSheetFile, DELETE_ALL_PHRASE, fileName, parseSheetFile, previewSheetFile, resetPreview, withNewIds, type FilePreview, type SheetFile } from '@/lib/sheetFile';
 import { todayLocal, uid, type Ledger } from './App';
@@ -15,8 +15,8 @@ export interface ManageProps {
   /** התוכן של הדף הנוכחי השתנה מבחוץ (איפוס/שחזור) – טוענים אותו מחדש. */
   onContentReplaced: (text: string) => void;
   onRestoredNew: (s: Sheet) => void;
-  onSheetDeleted: (id: string) => void;
-  onAllDeleted: () => void;
+  /** פותח את חלון המחיקה לצמיתות המאובטח (סיסמה + קוד במייל) */
+  onPurgeRequest: (all: boolean) => void;
   sheetsCount: number;
 }
 
@@ -29,8 +29,6 @@ export function Manage(p: ManageProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
   const [restore, setRestore] = useState<{ file: SheetFile; preview: FilePreview; newName: string } | null>(null);
-  const [typedName, setTypedName] = useState('');
-  const [typedAll, setTypedAll] = useState('');
 
   const savedAccounts = data.accounts;
   const rp = useMemo(() => resetPreview(savedAccounts, data.pulls.length), [savedAccounts, data.pulls.length]);
@@ -266,40 +264,20 @@ export function Manage(p: ManageProps) {
         <section className="msec danger">
           <h3>מחיקת הדף</h3>
           <p className="hint">
-            מוחק את הדף &quot;{sheet.name}&quot; וכל מה שבו, לתמיד. כדי לאשר, הקלד את שם הדף:
+            לשמירת ההיסטוריה: תפריט ⋮ ← 📦 העברה לארכיון. מחיקה לצמיתות של &quot;{sheet.name}&quot; דורשת הקלדת שם הדף, סיסמה וקוד מהמייל.
           </p>
-          <input value={typedName} onChange={(e) => setTypedName(e.target.value)} placeholder={sheet.name} aria-label="הקלד את שם הדף" />
-          <button
-            className="dangerbtn"
-            disabled={busyAny || typedName.trim() !== sheet.name.trim()}
-            onClick={() =>
-              void run('delete', async () => {
-                await deleteSheet(sheet.id);
-                p.onSheetDeleted(sheet.id);
-              })
-            }
-          >
-            {busy === 'delete' ? 'מוחק…' : 'מחק את הדף'}
+          <button className="dangerbtn" disabled={busyAny} onClick={() => p.onPurgeRequest(false)}>
+            מחיקת הדף לצמיתות…
           </button>
         </section>
 
         <section className="msec danger">
           <h3>מחיקת כל הדפים</h3>
           <p className="hint">
-            מוחק את כל {p.sheetsCount} הדפים שלך, כולל הדף הזה, לתמיד. כדי לאשר, הקלד: <b>{DELETE_ALL_PHRASE}</b>
+            מוחק את כל {p.sheetsCount} הדפים (כולל מה שבארכיון) לצמיתות. דורש הקלדת <b>{DELETE_ALL_PHRASE}</b>, סיסמה וקוד מהמייל.
           </p>
-          <input value={typedAll} onChange={(e) => setTypedAll(e.target.value)} aria-label="הקלד את משפט האישור" />
-          <button
-            className="dangerbtn"
-            disabled={busyAny || typedAll.trim() !== DELETE_ALL_PHRASE}
-            onClick={() =>
-              void run('delete-all', async () => {
-                await deleteAllSheets();
-                p.onAllDeleted();
-              })
-            }
-          >
-            {busy === 'delete-all' ? 'מוחק…' : 'מחק את כל הדפים'}
+          <button className="dangerbtn" disabled={busyAny} onClick={() => p.onPurgeRequest(true)}>
+            מחיקת כל הדפים לצמיתות…
           </button>
         </section>
       </div>

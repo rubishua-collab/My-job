@@ -23,6 +23,9 @@ export interface Sheet {
   startDate: string | null;
   settings: SheetSettings;
   createdAt: string;
+  /** מתי הועבר לארכיון (null = דף פעיל) */
+  archivedAt: string | null;
+  archiveReason: string | null;
 }
 
 export interface Agent {
@@ -81,8 +84,18 @@ export function mergeSettings(s: Partial<SheetSettings> | null | undefined): She
   return { ...DEFAULT_SETTINGS, ...(s ?? {}) };
 }
 
-function toSheet(r: { id: string; name: string; start_date: string | null; settings: Partial<SheetSettings>; created_at: string }): Sheet {
-  return { id: r.id, name: r.name, startDate: r.start_date, settings: mergeSettings(r.settings), createdAt: r.created_at };
+type SheetRow = { id: string; name: string; start_date: string | null; settings: Partial<SheetSettings>; created_at: string; archived_at?: string | null; archive_reason?: string | null };
+const SHEET_COLS = 'id,name,start_date,settings,created_at,archived_at,archive_reason';
+function toSheet(r: SheetRow): Sheet {
+  return {
+    id: r.id,
+    name: r.name,
+    startDate: r.start_date,
+    settings: mergeSettings(r.settings),
+    createdAt: r.created_at,
+    archivedAt: r.archived_at ?? null,
+    archiveReason: r.archive_reason ?? null,
+  };
 }
 
 export function rowToAccount(r: AccountRow): AccountInput {
@@ -119,8 +132,8 @@ export function accountToRow(a: AccountInput, sheetId: string) {
 // ───────── דפים ─────────
 
 export async function listSheets(): Promise<Sheet[]> {
-  const data = check(await sb().from('sheets').select('id,name,start_date,settings,created_at').order('created_at'));
-  return (data ?? []).map(toSheet);
+  const data = check(await sb().from('sheets').select(SHEET_COLS).order('created_at'));
+  return ((data ?? []) as SheetRow[]).map(toSheet);
 }
 
 export async function createSheet(name: string, startDate: string, settings: Partial<SheetSettings>): Promise<Sheet> {
@@ -128,10 +141,10 @@ export async function createSheet(name: string, startDate: string, settings: Par
     await sb()
       .from('sheets')
       .insert({ name, start_date: startDate, settings: mergeSettings(settings) })
-      .select('id,name,start_date,settings,created_at')
+      .select(SHEET_COLS)
       .single(),
   );
-  return toSheet(data!);
+  return toSheet(data as SheetRow);
 }
 
 export async function updateSheet(id: string, patch: { name?: string; settings?: SheetSettings }) {
@@ -322,18 +335,38 @@ export async function resetSheet(sheetId: string) {
   if ((await countRows('accounts', sheetId)) > 0) throw new Error('האיפוס לא הושלם – חלק מהחשבונות עדיין קיימים');
 }
 
-/** מחיקת דף עם כל מה שבו (המסד מוחק את כל השורות של הדף יחד איתו). */
-export async function deleteSheet(sheetId: string) {
-  check(await sb().from('sheets').delete().eq('id', sheetId));
-  const left = check(await sb().from('sheets').select('id').eq('id', sheetId)) as { id: string }[];
-  if (left.length) throw new Error('הדף לא נמחק');
+// מחיקת דף נעשית רק דרך מחיקה לצמיתות מאומתת (סיסמה + קוד במייל) – ראו components/Purge.tsx.
+
+/** העברה לארכיון: הדף נשמר כולו, לקריאה בלבד, והשותפים מאבדים גישה עד לשחזור. */
+export async function archiveSheet(sheetId: string, reason: string) {
+  check(await sb().rpc('archive_sheet', { p_sheet: sheetId, p_reason: reason }));
 }
 
-export async function deleteAllSheets() {
-  const all = check(await sb().from('sheets').select('id')) as { id: string }[];
-  if (all.length) check(await sb().from('sheets').delete().in('id', all.map((s) => s.id)));
-  const left = check(await sb().from('sheets').select('id')) as { id: string }[];
-  if (left.length) throw new Error(`נשארו ${left.length} דפים שלא נמחקו`);
+/** שחזור מהארכיון. keep = המשתמשים שהמנהל אישר להחזיר להם גישה. */
+export async function restoreSheet(sheetId: string, keep: string[]): Promise<number> {
+  return Number(check(await sb().rpc('restore_sheet', { p_sheet: sheetId, p_keep: keep })));
+}
+
+export interface SheetMemberInfo {
+  userId: string;
+  name: string;
+  status: string;
+}
+
+/** המשתמשים שיש להם הרשאה לדף (למנהל) */
+export async function sheetMembers(sheetId: string): Promise<SheetMemberInfo[]> {
+  const m = check(await sb().from('sheet_members').select('user_id').eq('sheet_id', sheetId)) as { user_id: string }[];
+  if (!m.length) return [];
+  const p = check(await sb().from('profiles').select('user_id,full_name,email,status').in('user_id', m.map((x) => x.user_id))) as {
+    user_id: string;
+    full_name: string;
+    email: string | null;
+    status: string;
+  }[];
+  return m.map((x) => {
+    const pr = p.find((y) => y.user_id === x.user_id);
+    return { userId: x.user_id, name: pr?.full_name || pr?.email || 'משתמש', status: pr?.status ?? '' };
+  });
 }
 
 /** כותב את תוכן קובץ הגיבוי לתוך דף (ריק או אחרי איפוס). החשבונות כבר עם מזהים חדשים. */

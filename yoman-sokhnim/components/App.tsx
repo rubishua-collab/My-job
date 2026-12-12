@@ -40,6 +40,8 @@ import { Backups } from './Backups';
 import { FromImage } from './FromImage';
 import { Manage, type ManageProps } from './Manage';
 import { NewSheetForm } from './NewSheet';
+import { ArchiveDialog, ArchiveTab, DeleteChoice } from './Archive';
+import { PurgeDialog } from './Purge';
 import { ConfirmButton, Money } from './Fields';
 
 export function todayLocal(): string {
@@ -163,6 +165,8 @@ function usePresence(access: Access) {
 function Main({ access, onLogout }: { access: Access; onLogout: () => void }) {
   usePresence(access);
   const [sheets, setSheets] = useState<Sheet[] | null>(null);
+  /** דפים בארכיון (רק המנהל הראשי רואה אותם) */
+  const [archived, setArchived] = useState<Sheet[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
@@ -172,8 +176,10 @@ function Main({ access, onLogout }: { access: Access; onLogout: () => void }) {
 
   useEffect(() => {
     listSheets()
-      .then((list) => {
+      .then((all) => {
+        const list = all.filter((s) => !s.archivedAt);
         setSheets(list);
+        setArchived(all.filter((s) => s.archivedAt));
         const saved = localStorage.getItem(LS_SHEET);
         setActiveId(list.find((s) => s.id === saved)?.id ?? list[0]?.id ?? null);
       })
@@ -210,20 +216,34 @@ function Main({ access, onLogout }: { access: Access; onLogout: () => void }) {
       if (activeId) forgetLocal(activeId);
       setReload((r) => ({ n: r.n + 1, notice: text }));
     },
-    onSheetDeleted: (id) => {
+  };
+  const sheetEvents: SheetEvents = {
+    onArchived: (id) => {
       const gone = sheets.find((x) => x.id === id);
-      forgetLocal(id);
       const rest = sheets.filter((x) => x.id !== id);
+      if (gone) setArchived([...archived, { ...gone, archivedAt: new Date().toISOString() }]);
       setSheets(rest);
-      setReload((r) => ({ n: r.n + 1, notice: `הדף "${gone?.name ?? ''}" נמחק.` }));
-      setTopNotice(rest.length ? null : `הדף "${gone?.name ?? ''}" נמחק. אין יותר דפים.`);
+      const text = `הדף "${gone?.name ?? ''}" הועבר לארכיון. כל הנתונים נשמרו, ואפשר לשחזר אותו מלשונית "ארכיון שותפים".`;
+      setReload((r) => ({ n: r.n + 1, notice: text }));
+      setTopNotice(rest.length ? null : text);
       switchTo(rest[0]?.id ?? null);
     },
-    onAllDeleted: () => {
-      sheets.forEach((x) => forgetLocal(x.id));
-      setSheets([]);
-      setTopNotice('כל הדפים נמחקו.');
-      switchTo(null);
+    onRestored: (s, kept) => {
+      setArchived(archived.filter((x) => x.id !== s.id));
+      setSheets([...sheets, { ...s, archivedAt: null, archiveReason: null }]);
+      setReload((r) => ({ n: r.n + 1, notice: `הדף "${s.name}" שוחזר מהארכיון${kept ? ` (גישה הוחזרה ל-${kept} משתמשים)` : ''}.` }));
+      switchTo(s.id);
+    },
+    onPurged: (ids) => {
+      const names = [...sheets, ...archived].filter((x) => ids.includes(x.id)).map((x) => `"${x.name}"`);
+      ids.forEach(forgetLocal);
+      const rest = sheets.filter((x) => !ids.includes(x.id));
+      setSheets(rest);
+      setArchived(archived.filter((x) => !ids.includes(x.id)));
+      const text = `${names.join(', ')} נמחק${ids.length > 1 ? 'ו' : ''} לצמיתות.`;
+      setReload((r) => ({ n: r.n + 1, notice: text }));
+      setTopNotice(rest.length ? null : text);
+      if (!activeId || ids.includes(activeId)) switchTo(rest[0]?.id ?? null);
     },
   };
 
@@ -244,6 +264,7 @@ function Main({ access, onLogout }: { access: Access; onLogout: () => void }) {
         ) : (
           <p className="mut">עדיין לא שויכו אליך דפי חשבון. יש לפנות למנהל המערכת.</p>
         )}
+        {access.isOwner && archived.length > 0 && <ArchiveTab archived={archived} onRestored={sheetEvents.onRestored} onPurged={sheetEvents.onPurged} />}
         <button className="ghost" onClick={onLogout}>
           יציאה
         </button>
@@ -257,6 +278,8 @@ function Main({ access, onLogout }: { access: Access; onLogout: () => void }) {
         key={`${sheet.id}-${reload.n}`}
         sheet={sheet}
         sheets={sheets}
+        archived={archived}
+        events={sheetEvents}
         manage={manage}
         initialNotice={reload.notice}
         onSwitch={(id) => {
@@ -282,9 +305,15 @@ function Main({ access, onLogout }: { access: Access; onLogout: () => void }) {
   );
 }
 
-type ManageCallbacks = Pick<ManageProps, 'onRenamed' | 'onContentReplaced' | 'onRestoredNew' | 'onSheetDeleted' | 'onAllDeleted'>;
+type ManageCallbacks = Pick<ManageProps, 'onRenamed' | 'onContentReplaced' | 'onRestoredNew'>;
 
-type Tab = 'entry' | 'image' | 'report' | 'saves' | 'backups' | 'settings' | 'users';
+interface SheetEvents {
+  onArchived: (id: string) => void;
+  onRestored: (s: Sheet, kept: number) => void;
+  onPurged: (ids: string[]) => void;
+}
+
+type Tab = 'entry' | 'image' | 'report' | 'saves' | 'backups' | 'settings' | 'users' | 'archive';
 
 export interface Actions {
   /** פותח חשבון שמור לעריכה. מה שהיה בהזנה נשמר בצד וחוזר אחרי השמירה. */
@@ -304,6 +333,8 @@ interface Stash {
 function SheetView(props: {
   sheet: Sheet;
   sheets: Sheet[];
+  archived: Sheet[];
+  events: SheetEvents;
   onSwitch: (id: string) => void;
   onNewSheet: () => void;
   onSheetChange: (s: Sheet) => void;
@@ -314,13 +345,26 @@ function SheetView(props: {
   const { sheet } = props;
   const [showManage, setShowManage] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [dialog, setDialog] = useState<null | 'archive' | 'delete'>(null);
+  const [purge, setPurge] = useState<{ sheets: Sheet[]; all: boolean } | null>(null);
+  // סגירת התפריט בלחיצה מחוץ לו
+  useEffect(() => {
+    if (!menu) return;
+    const h = () => setMenu(false);
+    const t = setTimeout(() => document.addEventListener('click', h, { once: true }), 0);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('click', h);
+    };
+  }, [menu]);
   const [unread, refreshUnread] = useUnread(props.access.isOwner);
   const [settings, setSettingsState] = useState<SheetSettings>(sheet.settings);
   const [data, setData] = useState<SheetData | null>(null);
   const [account, setAccount] = useState<AccountInput | null>(null);
   const [tab, setTab] = useState<Tab>('entry');
   useEffect(() => {
-    const names: Record<Tab, string> = { entry: 'הזנה', image: 'מתמונה', report: 'דוח', saves: 'שמירות', backups: 'גיבויים', settings: 'הגדרות', users: 'משתמשים' };
+    const names: Record<Tab, string> = { entry: 'הזנה', image: 'מתמונה', report: 'דוח', saves: 'שמירות', backups: 'גיבויים', settings: 'הגדרות', users: 'משתמשים', archive: 'ארכיון שותפים' };
     setPage(`${sheet.name} · ${names[tab]}`);
   }, [tab, sheet.name]);
   const [, force] = useState(0);
@@ -648,6 +692,30 @@ function SheetView(props: {
           </label>
           {props.access.isOwner && (
             <>
+              <span className="menuwrap">
+                <button className="ghost sm" onClick={() => setMenu((v) => !v)} aria-haspopup="menu" aria-expanded={menu} aria-label="תפריט הדף">
+                  ⋮
+                </button>
+                {menu && (
+                  <div className="menu" role="menu" onClick={() => setMenu(false)}>
+                    <button role="menuitem" onClick={() => setShowManage(true)}>
+                      ✏️ עריכת שם הדף
+                    </button>
+                    <button role="menuitem" onClick={() => setTab('settings')}>
+                      ⚙️ הגדרות הדף
+                    </button>
+                    <button role="menuitem" onClick={() => setTab('users')}>
+                      👥 ניהול הרשאות לדף
+                    </button>
+                    <button role="menuitem" onClick={() => setDialog('archive')}>
+                      📦 העברה לארכיון
+                    </button>
+                    <button role="menuitem" className="danger" onClick={() => setDialog('delete')}>
+                      🗑️ מחיקת דף
+                    </button>
+                  </div>
+                )}
+              </span>
               <button className="ghost sm" onClick={props.onNewSheet}>
                 + דף חדש
               </button>
@@ -731,7 +799,7 @@ function SheetView(props: {
               ['saves', 'שמירות'],
               ['backups', 'גיבויים'],
               ['settings', 'הגדרות'],
-              ...(props.access.isOwner ? [['users', 'משתמשים']] : []),
+              ...(props.access.isOwner ? [['users', 'משתמשים'], ['archive', 'ארכיון שותפים']] : []),
             ] as [Tab, string][]
           ).map(([k, t]) => (
             <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
@@ -781,6 +849,9 @@ function SheetView(props: {
         {tab === 'saves' && <Saves L={ledger} actions={actions} currentId={account.id} />}
         {tab === 'backups' && <Backups L={ledger} />}
         {tab === 'settings' && <Settings L={ledger} />}
+        {tab === 'archive' && props.access.isOwner && (
+          <ArchiveTab archived={props.archived} onRestored={props.events.onRestored} onPurged={props.events.onPurged} />
+        )}
         {tab === 'users' && props.access.isOwner && (
           <Users
             idleMinutes={props.access.idleMinutes}
@@ -790,6 +861,25 @@ function SheetView(props: {
           />
         )}
       </main>
+      {dialog === 'archive' && (
+        <ArchiveDialog sheet={sheet} flush={() => saver.flush()} onClose={() => setDialog(null)} onDone={() => (setDialog(null), props.events.onArchived(sheet.id))} />
+      )}
+      {dialog === 'delete' && (
+        <DeleteChoice
+          sheet={sheet}
+          onClose={() => setDialog(null)}
+          onArchive={() => setDialog('archive')}
+          onPurge={() => (setDialog(null), setPurge({ sheets: [sheet], all: false }))}
+        />
+      )}
+      {purge && (
+        <PurgeDialog
+          sheets={purge.sheets}
+          all={purge.all}
+          onClose={() => setPurge(null)}
+          onDone={(ids) => (setPurge(null), props.events.onPurged(ids))}
+        />
+      )}
       {showNotes && (
         <Notifications
           notifyOff={props.access.notifyOff}
@@ -803,10 +893,14 @@ function SheetView(props: {
       {showManage && (
         <Manage
           L={ledger}
-          sheetsCount={props.sheets.length}
+          sheetsCount={props.sheets.length + props.archived.length}
           flush={() => saver.flush()}
           onClose={() => setShowManage(false)}
           {...props.manage}
+          onPurgeRequest={(all) => {
+            setShowManage(false);
+            setPurge(all ? { sheets: [...props.sheets, ...props.archived], all: true } : { sheets: [sheet], all: false });
+          }}
           onRenamed={(s) => {
             props.manage.onRenamed(s);
             props.onSheetChange(s);
